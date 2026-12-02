@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from conventiondrift.checkers.pool import Analysis, analyze
+from conventiondrift.checkers.pool import Analysis, analyze, context_changed_paths
 from conventiondrift.components import Checker, Extractor
 from conventiondrift.core import BasePhaseDone
 from conventiondrift.defaults import DEFAULT_EXCLUDES
@@ -37,6 +37,7 @@ class BaseSide:
     """
 
     phase: BasePhaseDone
+    sha: str
     config: SideConfig | None
     discovery: Discovery
     analysis: Analysis
@@ -50,6 +51,7 @@ class HeadSide:
     discovery: Discovery
     extraction: Extraction
     analysis: Analysis
+    base: BaseSide
 
 
 def read_head(
@@ -94,7 +96,29 @@ def read_head(
         manifests=discovery.manifest_files,
         repo_root=repo_root,
     )
-    return HeadSide(policy=policy, discovery=discovery, extraction=extraction, analysis=analysis)
+    # Compare-mode incremental base: content that did not change on the head side is reused from
+    # the base analysis by identity, and an entry-point flip is what forces a re-analysis. An
+    # unchanged run therefore does no second pass at all.
+    if mode == "compare":
+        changed = _changed_head_paths(git, base.sha, sha)
+        flips = context_changed_paths(
+            (f.path for f in discovery.py_files),
+            discovery.entry_points,
+            base.discovery.entry_points,
+        )
+        if not (changed | flips):
+            analysis = base.analysis
+    return HeadSide(
+        policy=policy, discovery=discovery, extraction=extraction, analysis=analysis, base=base
+    )
+
+
+def _changed_head_paths(git: TreeReader, base_sha: str, head_sha: str) -> frozenset[str]:
+    """Head paths that may differ from base: added, modified, renamed-to, copied-to."""
+    changes = getattr(git, "changed_files", None)
+    if changes is None:
+        return frozenset()
+    return frozenset(new for status, _old, new in changes(base_sha, head_sha) if new)
 
 
 def read_base(
@@ -129,4 +153,4 @@ def read_base(
         manifests=discovery.manifest_files,
         repo_root=repo_root,
     )
-    return BaseSide(phase=phase, config=config, discovery=discovery, analysis=analysis)
+    return BaseSide(phase=phase, sha=sha, config=config, discovery=discovery, analysis=analysis)
