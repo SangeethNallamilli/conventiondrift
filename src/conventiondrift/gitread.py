@@ -840,9 +840,73 @@ def _cancel_blocked_read(reader: threading.Thread) -> None:
         kernel32.CloseHandle(handle)
 
 
+_CLOSE_ERROR_MAX = 120
+_REPORT_SLOT: "queue.Queue[str]" = queue.Queue(maxsize=1)
+_REPORTER_LOCK = threading.Lock()
+_REPORTER_STARTED = False
+
+
+def _close_report_line(exc: BaseException) -> str:
+    """The one-line, class-only diagnostic text for ``exc`` (no message, path or bytes)."""
+    name = type(exc).__name__
+    if not (name.isascii() and name.isidentifier()):
+        name = "Exception"
+    return f"gitread: close failed: {name[:_CLOSE_ERROR_MAX]}\n"
+
+
+def _reporter_loop() -> None:
+    """Deliver close reports from one slot; the writer must never block a close."""
+    while True:
+        text = _REPORT_SLOT.get()
+        if sys.is_finalizing():  # shutdown: diagnostics go silent, never block or emit
+            return
+        with contextlib.suppress(Exception):  # best effort: never a bound
+            sys.stderr.write(text)
+            sys.stderr.flush()
+
+
+def _drain_close_reports(timeout: float = 1.0) -> None:
+    """Test hook: wait (bounded) until the queued report has been delivered."""
+    deadline = time.monotonic() + timeout
+    while not _REPORT_SLOT.empty() and time.monotonic() < deadline:
+        time.sleep(0.005)
+
+
+def _report_close_error(exc: BaseException) -> None:
+    """Report one close-path failure as a bounded, sanitised stderr line (SR I-93-1).
+
+    C3's contract is that a close failure never changes a run's result, so this cannot raise,
+    return anything, or reach the report: one fixed-shape line naming only the exception class
+    (never its message, argv, path or traceback) keeps arbitrary bytes out of the diagnostic.
+    Delivery is off the caller's thread (Macroscope finding on #110): a lazy module-level daemon
+    reporter takes the line from a one-slot queue, so a full or stalled stderr can never extend a
+    close's deadline. The queue drops a line when its slot is taken, and the daemon may lose a
+    line at interpreter exit - diagnostics are best effort, never a bound.
+    """
+    global _REPORTER_STARTED
+    if sys.is_finalizing():  # TE/Macroscope ruling: silence at shutdown is the contract
+        return
+    try:
+        _REPORT_SLOT.put_nowait(_close_report_line(exc))
+    except queue.Full:
+        return
+    except BaseException:  # noqa: BLE001 - reporting must never break the close path
+        return
+    if _REPORTER_STARTED:
+        return
+    with _REPORTER_LOCK:
+        try:
+            threading.Thread(target=_reporter_loop, daemon=True).start()
+            _REPORTER_STARTED = True
+        except RuntimeError:  # no thread to be had (shutdown or OS refusal): drop the line
+            return
+
+
 def _close_raw(raw: object) -> None:
-    with contextlib.suppress(OSError, ValueError):
+    try:
         cast(io.RawIOBase, raw).close()
+    except (OSError, ValueError) as exc:
+        _report_close_error(exc)
 
 
 def _close_raw_of(stream: object) -> None:
@@ -913,6 +977,16 @@ def _start_daemon(seconds: float, step: Callable[[], None]) -> bool | None:
     return True
 
 
+def _drain_then(
+    stream: object, cap: int, chunks: list[bytes], over: threading.Event, done: threading.Event
+) -> None:
+    """:func:`_drain` plus a completion Event, so a waiter never needs ``join`` (TE N1)."""
+    try:
+        _drain(stream, cap, chunks, over)  # type: ignore[arg-type]
+    finally:
+        done.set()
+
+
 def _close_unblocked(stream: object) -> None:
     """The close that can't block, for when no thread can run :func:`_close_pipe`.
 
@@ -924,16 +998,47 @@ def _close_unblocked(stream: object) -> None:
         _close_raw_of(stream)
 
 
-def _close_when_done(stream: object, reader: threading.Thread) -> None:
+def _close_when_done(stream: object, reader: threading.Thread) -> bool:
     """Close one of git's pipes, waiting at most :data:`_CLOSE_PIPE_SECONDS`.
 
     The close itself (:func:`_close_pipe`) runs under :func:`_within`, so no step
     of it can hold the caller for a pipe holder's lifetime; past the bound it
     finishes on its own and the pipe is still closed.
     """
-    _within(
+    return _within(
         _CLOSE_PIPE_SECONDS, lambda: _close_pipe(stream, reader), lambda: _close_unblocked(stream)
     )
+
+
+def _close_pipes(pairs: Sequence[tuple[object, threading.Thread]]) -> bool:
+    """Close several pipes under ONE bounded thread (CR1 S3), reporting each step's errors.
+
+    The result is honoured (CR1 S1): False means the group did not finish within the bound, so
+    the caller must not wait again on these pipes; the still-running close finishes on its own.
+    """
+
+    def closer(stream: object, reader: threading.Thread) -> Callable[[], None]:
+        def run() -> None:
+            _close_pipe(stream, reader)
+
+        return run
+
+    steps: list[Callable[[], None]] = [closer(stream, reader) for stream, reader in pairs]
+
+    def run_all() -> None:
+        for step in steps:
+            try:
+                step()
+            except Exception as exc:  # noqa: BLE001 - one bad pipe must not skip the next
+                _report_close_error(exc)
+
+    def fallback() -> None:
+        # No thread can run (shutdown or OS refusal): close what cannot block, for every pipe,
+        # so a failure on the first never leaves the second open (Macroscope Low findings).
+        for stream, _reader in pairs:
+            _close_unblocked(stream)
+
+    return _within(_CLOSE_PIPE_SECONDS * max(1, len(steps)), run_all, fallback)
 
 
 def _close_pipe(stream: object, reader: threading.Thread) -> None:
@@ -953,18 +1058,18 @@ def _close_pipe(stream: object, reader: threading.Thread) -> None:
     if os.name == "nt" and reader.is_alive():
         _cancel_blocked_read(reader)
     if not reader.is_alive():
-        with contextlib.suppress(OSError):
+        try:
             pipe.close()
+        except OSError as exc:
+            _report_close_error(exc)
         return
     raw = getattr(pipe, "raw", None)
     if raw is None:
         return
-    if os.name == "nt":
-        # No thread at shutdown or when the OS refuses one: the OS closes it (N2).
-        with contextlib.suppress(RuntimeError):
-            threading.Thread(target=_close_raw, args=(raw,), daemon=True).start()
-    else:
-        _close_raw(raw)
+    # CR1 S2: one close path. This function already runs inside ``_within``'s daemon thread, so
+    # a raw close that waits on Windows is bounded by the caller's wait, and no second thread is
+    # spawned here.
+    _close_raw(raw)
 
 
 def _run_bounded(
@@ -985,6 +1090,8 @@ def _run_bounded(
     whole and never put in a message. stdin is ``DEVNULL``. A process that can't
     start raises ``GitUnavailable``.
     """
+    if sys.is_finalizing():  # CR1 S4: no reader thread may outlive shutdown
+        raise GitUnavailable("git is not started during interpreter shutdown")
     try:
         proc = subprocess.Popen(  # noqa: S603 (argv list, resolved git, no shell)
             list(argv),
@@ -1002,22 +1109,30 @@ def _run_bounded(
     assert proc.stdout is not None and proc.stderr is not None  # noqa: S101 (PIPE above)
     chunks: list[bytes] = []
     over = threading.Event()
+    done = [threading.Event(), threading.Event()]
     readers = [
-        threading.Thread(target=_drain, args=(proc.stdout, max_stdout, chunks, over), daemon=True),
-        threading.Thread(target=_drain, args=(proc.stderr, -1, [], threading.Event()), daemon=True),
+        threading.Thread(
+            target=_drain_then, args=(proc.stdout, max_stdout, chunks, over, done[0]), daemon=True
+        ),
+        threading.Thread(
+            target=_drain_then,
+            args=(proc.stderr, -1, [], threading.Event(), done[1]),
+            daemon=True,
+        ),
     ]
     for reader in readers:
         reader.start()
     deadline = _clock() + timeout
     failure: str | None = None
     try:
-        for reader in readers:
-            reader.join(max(0.0, deadline - _clock()))
+        # TE N1: wait on each reader's own Event, never ``join`` + ``is_alive`` - the latter's
+        # internal join is untimed on CPython 3.13+, which would break the bound.
+        for finished in done:
+            if not finished.wait(max(0.0, deadline - _clock())):
+                failure = "timed out"
+                break
             if over.is_set():
                 failure = "output too large"
-                break
-            if reader.is_alive():
-                failure = "timed out"
                 break
         if failure is None:
             try:
@@ -1029,8 +1144,7 @@ def _run_bounded(
             _kill_tree(proc, job)
         elif job is not None:
             job.close()
-        _close_when_done(proc.stdout, readers[0])
-        _close_when_done(proc.stderr, readers[1])
+        _close_pipes([(proc.stdout, readers[0]), (proc.stderr, readers[1])])
     if failure is not None:
         # Fixed text: never the argv (which may hold a REV), stdout or stderr.
         raise ComponentError(_COMPONENT, f"git {label} {failure}")
@@ -1094,18 +1208,21 @@ class _BatchProcess:
         except (OSError, ValueError) as exc:
             raise self._error("stopped") from exc
 
-    def close_stdin(self) -> None:
+    def close_stdin(self) -> bool:
         """Close git's stdin, waiting at most :data:`_CLOSE_STDIN_SECONDS` (D-TL-104).
 
         A pipe holder outside git's group keeps the other end open, so the close
-        runs under :func:`_within`; past the bound it finishes on its own.
+        runs under :func:`_within`; past the bound it finishes on its own. The
+        result is returned so the caller can cut further waits short (CR1 S1).
         """
         stdin = self._proc.stdin  # its raw close never blocks: no thread reads it
-        _within(_CLOSE_STDIN_SECONDS, self._close_stdin, lambda: _close_raw_of(stdin))
+        return _within(_CLOSE_STDIN_SECONDS, self._close_stdin, lambda: _close_raw_of(stdin))
 
     def _close_stdin(self) -> None:
-        with contextlib.suppress(OSError):
+        try:
             cast(io.BufferedIOBase, self._proc.stdin).close()
+        except OSError as exc:
+            _report_close_error(exc)
 
     def _fill(self, deadline: float) -> bool:
         """Wait for the next stdout chunk; False at end of output."""
@@ -1162,9 +1279,27 @@ class _BatchProcess:
         """
         self._stop.set()
         _kill_tree(self._proc, self._job)
-        self.close_stdin()
-        _close_when_done(self._proc.stdout, self._threads[0])
-        _close_when_done(self._proc.stderr, self._threads[1])
+        # One bounded thread for all three closes (CR1 S3). A timed-out group is reported and
+        # not waited on again (CR1 S1): the closes finish on their own.
+        steps: list[Callable[[], None]] = [
+            self._close_stdin,
+            lambda: _close_pipe(self._proc.stdout, self._threads[0]),
+            lambda: _close_pipe(self._proc.stderr, self._threads[1]),
+        ]
+
+        def run_all() -> None:
+            for step in steps:
+                step()
+
+        def fallback_close() -> None:
+            # Same rule as the per-stream fallbacks this replaced: stdin's raw close never
+            # blocks on any platform, a pipe's raw close only where it is safe to try.
+            _close_raw_of(self._proc.stdin)
+            _close_unblocked(self._proc.stdout)
+            _close_unblocked(self._proc.stderr)
+
+        if not _within(_CLOSE_STDIN_SECONDS + 2 * _CLOSE_PIPE_SECONDS, run_all, fallback_close):
+            _report_close_error(TimeoutError("batch close exceeded its bound"))
 
 
 def _start_batch(
@@ -1176,6 +1311,8 @@ def _start_batch(
     builds ``argv`` with :meth:`GitReader._command`), with piped stdin and stdout.
     A process that can't start raises ``GitUnavailable``.
     """
+    if sys.is_finalizing():  # CR1 S4: pump/drain threads must not outlive shutdown
+        raise GitUnavailable("git is not started during interpreter shutdown")
     try:
         proc = subprocess.Popen(  # noqa: S603 (argv list, resolved git, no shell)
             list(argv),
