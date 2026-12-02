@@ -1,4 +1,4 @@
-"""SR-015: the base-phase token has one production construction site, and only base data feeds it."""
+"""SR-015: the base-phase token has one production construction site, fed by base data only."""
 
 from __future__ import annotations
 

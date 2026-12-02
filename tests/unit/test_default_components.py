@@ -6,8 +6,8 @@ import dataclasses
 
 from render_support import item, policy, result
 
-from conventiondrift.components import default_components
 from conventiondrift.pipeline.builders import render_context, window_for
+from conventiondrift.pipeline.wiring import default_components
 from conventiondrift.render.default import DefaultRenderer
 
 CONTEXT = render_context(

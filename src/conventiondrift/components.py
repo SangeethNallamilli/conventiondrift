@@ -12,7 +12,7 @@ from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import Literal, Protocol
 
 from conventiondrift.model import (
     CheckerId,
@@ -40,9 +40,6 @@ from conventiondrift.model import (
 from conventiondrift.model import (
     SummarySink as SummarySink,
 )
-
-if TYPE_CHECKING:  # the runtime import is lazy, like the other defaults it feeds
-    from conventiondrift.render.context import RenderContext
 
 TreeEntry = tuple[str, str, int | None, str]
 """(mode, oid, size, path); size is None for gitlinks."""
@@ -231,27 +228,3 @@ class Components:
     github_client: Callable[[str, str], GitHubClient] | None = None
     github_base_url: str | None = None
     sinks: Sinks | None = None
-
-
-def default_components(context: RenderContext) -> Components:
-    """The production seams (I-2). Imports are lazy so importing this module stays cheap.
-
-    Five seams are concrete defaults (git reader, checker registry, extractor, history,
-    renderer). ``github_client``, ``github_base_url`` and ``sinks`` stay ``None`` by design:
-    they are resolved at publish time from the run's environment (the token client and the
-    runner sinks), so there is no environment-free default to build here - the publish stage
-    documents that, and the eight-field test pins it.
-    """
-    from conventiondrift.checkers import registry
-    from conventiondrift.gitread import GitReader
-    from conventiondrift.history import GitHistory
-    from conventiondrift.render.default import DefaultRenderer
-    from conventiondrift.rules.mapping import RuleExtractor
-
-    return Components(
-        git_reader=GitReader,
-        checkers=registry(),
-        extractor=RuleExtractor(),
-        history=GitHistory(),
-        renderer=DefaultRenderer(context),
-    )

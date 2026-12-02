@@ -53,9 +53,11 @@ def side_results(
                 thresholds=policy.thresholds,
             )
         except ValueError as exc:
-            # decide() raises for impossible thresholds; that is a component failure, never a
-            # verdict (T-028). Per rule, so one bad rule cannot stop the whole side.
-            raise ComponentError("verdicts", "invalid verdict thresholds") from exc
+            # decide() raises for impossible thresholds or inconsistent counts. That is a
+            # component failure, never a verdict (T-028), so it stops the run here and is
+            # reported as ComponentError("verdicts"); the rule id is safe to name because it is
+            # a path plus a line, never rule text or file contents (AC-N4.2).
+            raise ComponentError("verdicts", f"verdict calculation failed for {rule.id}") from exc
         out.append((rule, verdict))
     return tuple(out)
 

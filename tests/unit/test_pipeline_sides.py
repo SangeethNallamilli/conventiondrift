@@ -7,6 +7,7 @@ import pytest
 from conventiondrift.checkers import registry
 from conventiondrift.core import BasePhaseDone
 from conventiondrift.discover import Discovery
+from conventiondrift.model import Policy
 from conventiondrift.pipeline.sides import BaseSide, read_base, read_head
 
 SHA = "a" * 40
@@ -40,7 +41,7 @@ def test_read_base_returns_the_base_material_with_a_base_only_phase_gate() -> No
     assert side.analysis.files_parsed == 1
 
 
-def _run(base_cfg: bytes, head_cfg: bytes | None, fail_on: str | None):
+def _run(base_cfg: bytes, head_cfg: bytes | None, fail_on: str | None) -> Policy:
     from conventiondrift.policy import Inputs
     from conventiondrift.rules.mapping import RuleExtractor
 
@@ -77,13 +78,15 @@ def test_build_policy_is_called_once_per_run_and_compare_passes_the_base(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from conventiondrift.pipeline import sides as module
-    from conventiondrift.policy import Inputs
+    from conventiondrift.policy import Inputs, Mode, PolicySide
+    from conventiondrift.policy import build_policy as real
     from conventiondrift.rules.mapping import RuleExtractor
 
     calls: list[object] = []
-    real = module.build_policy
 
-    def counting(mode, inputs, *, head, base=None):
+    def counting(
+        mode: Mode, inputs: Inputs, *, head: PolicySide, base: PolicySide | None = None
+    ) -> Policy:
         calls.append(base)
         return real(mode, inputs, head=head, base=base)
 
@@ -91,13 +94,14 @@ def test_build_policy_is_called_once_per_run_and_compare_passes_the_base(
     rules = b"# r\n"
     files = {"AGENTS.md": rules}
     base = read_base(git=FakeGit(files), sha=SHA, checkers=registry(), repo_root="/repo")
-    for mode, expect_base in (("compare", True), ("head-only", False)):
+    modes: tuple[tuple[Mode, bool], ...] = (("compare", True), ("head-only", False))
+    for mode, expect_base in modes:
         calls.clear()
         read_head(
             git=FakeGit(files),
             sha=SHA,
             mode=mode,
-            inputs=Inputs(),  # type: ignore[arg-type]
+            inputs=Inputs(),
             checkers=registry(),
             extractor=RuleExtractor(),
             base=base,
@@ -112,7 +116,7 @@ def test_an_unchanged_compare_reuses_the_base_analysis_object() -> None:
     from conventiondrift.rules.mapping import RuleExtractor
 
     class SameGit(FakeGit):
-        def changed_files(self, base_sha: str, head_sha: str):
+        def changed_files(self, base_sha: str, head_sha: str) -> list[object]:
             return []
 
     files = {"AGENTS.md": b"# r\n", "src/app.py": b"import requests\n"}

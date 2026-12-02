@@ -22,8 +22,14 @@ def test_compare_needs_a_base_and_a_merge_base() -> None:
         ({"base": None}, "no merge base"),
     ],
 )
-def test_each_head_only_reason_is_distinct(facts: dict, reason: str) -> None:
-    args = {"argv": [], "entry": "action", "base": "main", "head": "pr", "merge_base": "a" * 40}
+def test_each_head_only_reason_is_distinct(facts: dict[str, object], reason: str) -> None:
+    args: dict[str, object] = {
+        "argv": [],
+        "entry": "action",
+        "base": "main",
+        "head": "pr",
+        "merge_base": "a" * 40,
+    }
     args.update(facts)
     resolved = resolve_mode(**args)  # type: ignore[arg-type]
     assert (resolved.mode, resolved.head_only_reason) == ("head-only", reason)

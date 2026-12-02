@@ -123,3 +123,4 @@ def test_impossible_thresholds_surface_as_a_component_error() -> None:
             [_rule(scope="src")], _analysis(Site("src/a.py", 1, 0, "requests")), bad, registry()
         )
     assert caught.value.component == "verdicts"
+    assert "AGENTS.md:9" in caught.value.message  # the failing rule is named, not anonymous

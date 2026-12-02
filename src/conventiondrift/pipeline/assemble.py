@@ -10,6 +10,7 @@ from typing import Literal
 
 from conventiondrift.model import (
     Conflict,
+    InstructionFile,
     InternalError,
     Policy,
     Result,
@@ -46,6 +47,7 @@ def assemble(
     window_end: datetime | None,
     policy: Policy,
     rule_results: Sequence[RuleResult],
+    instruction_files: Sequence[InstructionFile],
     analyzer_python: str = sys.version.split()[0],
     head_kind: Literal["pr_head", "checkout"] | None = None,
     read_only_reason: Literal["fork", "dependabot"] | None = None,
@@ -77,7 +79,7 @@ def assemble(
         head_only_reason=head_only_reason,
         window=window,
         policy=policy,
-        instruction_files=(),
+        instruction_files=tuple(sorted(instruction_files, key=lambda f: f.path)),
         skipped_files=tuple(sorted(skipped, key=lambda s: (s.path, s.reason))),
         rule_results=tuple(sorted(rule_results, key=_order)),
         conflicts=tuple(conflicts),

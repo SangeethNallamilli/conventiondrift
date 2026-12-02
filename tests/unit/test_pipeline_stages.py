@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from conventiondrift.model import SideResult
 from conventiondrift.pipeline import run_stages, stages
 from conventiondrift.pipeline.builders import report_counts, window_for
 
@@ -52,18 +53,24 @@ def test_an_available_window_carries_its_end_and_days() -> None:
     "kwargs",
     [{"end": None}, {"end": datetime(2026, 11, 12, tzinfo=UTC), "reason": "C8 failed"}],
 )
-def test_an_unavailable_window_is_a_modelled_state_not_an_empty_one(kwargs: dict) -> None:
-    window = window_for(kwargs["end"], 90, reason=kwargs.get("reason"))
+def test_an_unavailable_window_is_a_modelled_state_not_an_empty_one(
+    kwargs: dict[str, object],
+) -> None:
+    end = kwargs["end"]
+    reason = kwargs.get("reason")
+    assert end is None or isinstance(end, datetime)
+    assert reason is None or isinstance(reason, str)
+    window = window_for(end, 90, reason=reason)
     assert window.available is False
     assert window.unavailable_reason == "no history"
 
 
 def test_report_counts_split_stale_new_and_changed() -> None:
-    def side(verdict: str) -> object:
-        from conventiondrift.model import Counts, SideResult
+    def side() -> SideResult:
+        from conventiondrift.model import Counts, SideResult, Verdict
 
         return SideResult(
-            verdict=verdict,  # type: ignore[arg-type]
+            verdict=Verdict.STALE,
             sites=(),
             overall=Counts(0, 0, 0),
             recent=None,
@@ -79,8 +86,8 @@ def test_report_counts_split_stale_new_and_changed() -> None:
         "AGENTS.md:9",
         rule("a"),
         rule("a"),
-        side("stale"),
-        side("stale"),
+        side(),
+        side(),
         (),
         0,
         False,
@@ -92,8 +99,8 @@ def test_report_counts_split_stale_new_and_changed() -> None:
         "AGENTS.md:10",
         rule("b"),
         rule("c"),
-        side("stale"),
-        side("stale"),
+        side(),
+        side(),
         (),
         0,
         False,
@@ -108,13 +115,13 @@ def test_report_counts_split_stale_new_and_changed() -> None:
 
 def test_an_ignored_rule_is_listed_but_cannot_count_or_gate() -> None:
     """T-028 ruling: ignored rules keep their verdict but move neither counts nor exit code."""
-    from conventiondrift.model import Counts, Rule, RuleResult, SideResult
+    from conventiondrift.model import Counts, Rule, RuleResult, SideResult, Verdict
     from conventiondrift.pipeline.builders import report_counts
 
     def rule(text: str, *, ignored: bool) -> Rule:
         return Rule("AGENTS.md:9", "AGENTS.md", 9, (), text, text, None, None, "", ignored, False)
 
-    stale = SideResult("stale", (), Counts(0, 0, 0), None, "no history")  # type: ignore[arg-type]
+    stale = SideResult(Verdict.STALE, (), Counts(0, 0, 0), None, "no history")
     ignored = RuleResult(
         "AGENTS.md:9",
         rule("a", ignored=True),
@@ -148,6 +155,7 @@ def test_an_ignored_rule_is_listed_but_cannot_count_or_gate() -> None:
 
 def test_an_unavailable_window_renders_as_unavailable_not_as_zero() -> None:
     from render_support import item, policy, result
+
     from conventiondrift.pipeline.builders import render_context, window_for
     from conventiondrift.render.summary import render_summary
 

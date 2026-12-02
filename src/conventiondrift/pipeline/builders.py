@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 
-from conventiondrift.model import ReportCounts, RuleResult, Window
+from conventiondrift.model import ReportCounts, RuleResult, Verdict, Window
 from conventiondrift.render.context import RenderContext, WindowAnchor
 
 __all__ = ["render_context", "report_counts", "window_anchor", "window_for"]
@@ -39,7 +39,8 @@ def report_counts(
         if _ignored(item):
             continue
         verdict = item.head.verdict if item.head is not None else None
-        if verdict is not None and str(getattr(verdict, "value", verdict)).lower() == "stale":
+        # ``Verdict`` is a StrEnum of the exact I-9 strings, so identity is the exact test.
+        if verdict is Verdict.STALE:
             stale += 1
             if item.case is not None:
                 new_stale += 1
