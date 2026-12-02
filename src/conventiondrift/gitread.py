@@ -863,19 +863,14 @@ def _write_report(text: str) -> None:
 
     A buffered ``sys.stderr.write`` holds the buffered stderr lock while it blocks on a full
     pipe, and interpreter shutdown then cannot acquire that lock - a hang, not an error. A
-    single small ``os.write`` (under PIPE_BUF, so atomic) never takes it. Only when there is no
-    usable descriptor - pytest's capsys, or a replaced stderr - does it fall back to the buffered
-    path, which exists for tests only and is still behind the caller's finalising check.
+    single small ``os.write`` (under PIPE_BUF, so atomic) never takes it, so **no code path here
+    touches buffered stderr**: when there is no usable descriptor (a replaced stream, pytest's
+    capsys) the line is DROPPED - diagnostics are best effort - and counted as delivered so a
+    drain cannot wait for a write that will never happen.
     """
     encoded = text.encode("utf-8", "backslashreplace")
-    try:
+    with contextlib.suppress(AttributeError, OSError, ValueError):
         os.write(sys.stderr.fileno(), encoded)
-        return
-    except (AttributeError, OSError, ValueError):
-        pass
-    with contextlib.suppress(Exception):  # tests only: a replaced stderr with no descriptor
-        sys.stderr.write(text)
-        sys.stderr.flush()
 
 
 def _reporter_loop() -> None:

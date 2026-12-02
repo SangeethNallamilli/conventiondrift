@@ -16,10 +16,10 @@ from conventiondrift import gitread
 from conventiondrift.errors import GitUnavailable
 
 
-def test_a_close_failure_is_one_sanitised_line(capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_close_failure_is_one_sanitised_line(capfd: pytest.CaptureFixture[str]) -> None:
     gitread._report_close_error(OSError("bad\ndetail with \x00 bytes and some/path"))
     gitread._drain_close_reports()
-    err = capsys.readouterr().err
+    err = capfd.readouterr().err
     assert err.count("\n") == 1
     assert "gitread: close failed: OSError" in err
     assert "detail" not in err and "some/path" not in err  # never the message, bytes or path
@@ -137,18 +137,21 @@ def test_a_stalled_stderr_cannot_extend_the_close_deadline(monkeypatch: pytest.M
 
 
 _BLOCKED_STDERR_CHILD = r"""
-import os, sys
+import os, sys, threading, time
 from conventiondrift import gitread
 
 read_fd, write_fd = os.pipe()
-os.dup2(write_fd, 2)  # stderr is now a pipe this process never reads
-os.set_blocking(write_fd, False)
-while True:  # fill it to capacity without blocking the setup
-    try:
+
+
+def fill() -> None:
+    # Portable fill, no non-blocking mode: this daemon blocks on write once the pipe is full.
+    while True:
         os.write(write_fd, b"x" * 4096)
-    except BlockingIOError:
-        break
-os.set_blocking(write_fd, True)
+
+
+os.dup2(write_fd, 2)  # stderr is now a pipe this process never reads
+threading.Thread(target=fill, daemon=True).start()
+time.sleep(0.2)  # the pipe is full before the report; the filler now blocks forever
 gitread._report_close_error(OSError("late"))
 gitread._drain_close_reports(1.0)
 sys.exit(0)
