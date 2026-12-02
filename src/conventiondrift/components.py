@@ -7,7 +7,6 @@ bundle that tests pass to ``core.run``. Every field left as ``None`` means
 
 from __future__ import annotations
 
-
 import ast
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -254,5 +253,5 @@ def default_components(context: RenderContext) -> Components:
         checkers=registry(),
         extractor=RuleExtractor(),
         history=GitHistory(),
-        renderer=DefaultRenderer(context)
+        renderer=DefaultRenderer(context),
     )
