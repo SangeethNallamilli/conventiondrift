@@ -34,6 +34,19 @@
 # nightly/promote is guarded by a ruleset (only the GitHub Actions app may
 # create, update or delete it), and this job also re-checks its contents
 # and pins auto-merge to the exact SHA it built (H-52-1).
+#
+# CON-74 (2026-12-02): both PRs are created by GITHUB_TOKEN, so their
+# pull_request-triggered ci runs are held for approval (action_required)
+# and a workflow_dispatch run's check carries no PR association, which
+# main's and rd's protection never count (PR #104 stayed blocked with a
+# fully green matrix). After opening/reusing each PR this job approves
+# the held pull_request ci run (POST /actions/runs/{id}/approve; the
+# repo allows GITHUB_TOKEN to approve pull-request workflows), so the
+# PR's OWN ci check reports on the head and counts for protection. It
+# also skips both halves when the trees are identical: after a squash
+# promotion main is strictly "ahead" while carrying release/develop's
+# exact content, and commit-ancestry checks would re-promote nothing
+# every night.
 name: nightly-promote
 
 on:
@@ -94,6 +107,22 @@ jobs:
             echo "release/develop has everything main has (compare behind_by: 0); nothing to sync"
             exit 0
           fi
+          # CON-74 F3: after a squash promotion main is strictly ahead
+          # (the squash commit) while carrying release/develop's exact
+          # content, so behind_by > 0 with nothing to merge — and a PR
+          # with an empty diff can never merge. Skip when the trees are
+          # identical, and retire any now-empty open sync PR.
+          files="$(gh api "repos/$REPO/compare/main...release/develop" --jq '.files | length')"
+          if [ "$files" = "0" ]; then
+            echo "main and release/develop have identical trees (promotion bookkeeping only); nothing to sync"
+            open_sync_pr="$(gh pr list --repo "$REPO" --head "sync/main-into-release-develop" --base release/develop --state open --json number --jq '.[0].number // empty')"
+            if [ -n "$open_sync_pr" ]; then
+              gh pr close "$open_sync_pr" --repo "$REPO" \
+                --comment "Closing: main and release/develop have identical trees — the previous squash promotion already carried this content. Nothing to sync (CON-74 F3)."
+              echo "closed empty sync PR #$open_sync_pr"
+            fi
+            exit 0
+          fi
           echo "main is $behind commits ahead of the merge base; building the sync branch"
           SB="sync/main-into-release-develop"
           rd_sha="$(gh api "repos/$REPO/git/ref/heads/release/develop" --jq .object.sha)"
@@ -108,6 +137,7 @@ jobs:
           # none is expected.
           gh api -X POST "repos/$REPO/merges" -f base="$SB" -f head=main \
             -f commit_message="$(printf 'Merge main into %s for the nightly sync\n\n%s' "$SB" "$SOB")" >/dev/null
+          sb_built="$(gh api "repos/$REPO/git/ref/heads/$SB" --jq .object.sha)"
           pr="$(gh pr list --repo "$REPO" --head "$SB" --base release/develop --state open --json number --jq '.[0].number // empty')"
           if [ -z "$pr" ]; then
             url="$(gh pr create --repo "$REPO" --base release/develop --head "$SB" \
@@ -115,19 +145,64 @@ jobs:
               --body "Automated nightly sync (owner request 2026-11-26): a merge of main into release/develop, so release/develop is current with main — history included. Auto-merges once release/develop's own gates are met — the required ci check and any review the branch's ruleset asks for.")"
             pr="${url##*/}"
           fi
-          if gh api -X PUT "repos/$REPO/pulls/$pr/auto-merge" \
-            -f merge_method=merge \
-            -f commit_title="Merge main into release/develop (nightly sync) (#$pr)" \
-            -f commit_message="$(printf 'Merge main into release/develop to keep it current (nightly sync)\n\nSigned-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>')" \
-            > /dev/null; then
-            echo "sync PR #$pr: merge-commit auto-merge enabled"
+          # CON-74 F2/F4: the sync PR is created by GITHUB_TOKEN, so its
+          # pull_request-triggered ci run is held for approval and its
+          # check never reports unattended — and a dispatched run's check
+          # carries no PR association, so protection would never count it.
+          # Approve the held pull_request run instead (the repo allows
+          # GITHUB_TOKEN to approve pull-request workflows); its `ci`
+          # check then reports on the PR head and counts for rd's
+          # protection, and the armed auto-merge fires when it is green.
+          run_id=""
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            run_id="$(gh api "repos/$REPO/actions/runs?head_sha=$sb_built&event=pull_request&status=action_required" --jq '.workflow_runs[0].id // empty')"
+            [ -n "$run_id" ] && break
+            sleep 10
+          done
+          if [ -n "$run_id" ]; then
+            gh api -X POST "repos/$REPO/actions/runs/$run_id/approve" >/dev/null
+            echo "sync PR #$pr: approved held ci run $run_id; its check counts for rd's protection"
           else
-            echo "::warning::sync PR #$pr could not enable merge auto-merge; leaving it open for the next nightly run"
+            # Either the run executed without needing approval (its ci
+            # check reports by itself) or none was created. Say which.
+            reported="$(gh api "repos/$REPO/commits/$sb_built/check-runs?check_name=ci" --jq '.total_count')"
+            if [ "$reported" != "0" ]; then
+              echo "sync PR #$pr: ci check already reporting on $sb_built; no approval needed"
+            else
+              echo "::warning::sync PR #$pr: no held ci run found to approve and no ci check reporting; approve the run once in the Actions UI or the sync cannot complete (CON-74 F2)"
+            fi
           fi
+          # CON-74 F1: use the supported GraphQL auto-merge (gh pr merge
+          # --auto) instead of the PUT pulls/$pr/auto-merge REST call. The
+          # merge method is a merge commit, which rd's ruleset 27675422
+          # (merge-only) allows; the subject matches the sync-title prefix
+          # the promotion gate excludes, and the merge commit carries the
+          # bot Signed-off-by so rd's push-time dco range stays clean.
+          gh pr merge "$pr" --repo "$REPO" --merge --auto --match-head-commit "$sb_built" \
+            --subject "Sync main into release/develop (nightly) (#$pr)" \
+            --body "$SOB"
+          echo "sync PR #$pr: merge-commit auto-merge armed at $sb_built"
 
       - name: Open or reuse the promotion PR and start full CI
         run: |
           set -euo pipefail
+          # CON-74 F3: after a squash promotion main is strictly ahead
+          # (the squash commit) while carrying release/develop's exact
+          # content, so the commit-ancestry gate below still counts the
+          # 23 originals as new work and the job would re-promote nothing
+          # every night. Skip when the trees are identical, and retire
+          # any now-empty open promotion PR.
+          files="$(gh api "repos/$REPO/compare/main...release/develop" --jq '.files | length')"
+          if [ "$files" = "0" ]; then
+            echo "main and release/develop have identical trees (promotion bookkeeping only); nothing to promote"
+            open_promo_pr="$(gh pr list --repo "$REPO" --head "$BR" --base main --state open --json number --jq '.[0].number // empty')"
+            if [ -n "$open_promo_pr" ]; then
+              gh pr close "$open_promo_pr" --repo "$REPO" \
+                --comment "Closing: nightly/promote's tree is identical to main — the previous squash promotion already carried this content. Nothing to promote (CON-74 F3)."
+              echo "closed empty promotion PR #$open_promo_pr"
+            fi
+            exit 0
+          fi
           # Count only real (single-parent) commits that are not nightly
           # sync squashes. Sync MERGE commits (two parents) are excluded
           # by the parent-count filter itself; the prefix filter only
@@ -208,8 +283,38 @@ jobs:
           # 28142725 requires it). The squash commit message carries the
           # bot Signed-off-by, which is the only commit in main's
           # push-time dco range.
-          gh workflow run ci.yml --repo "$REPO" --ref "$BR"
+          # CON-74 F4: do NOT dispatch ci.yml on $BR — a dispatched run's
+          # check carries no PR association, so main's protection never
+          # counts it and the PR stays blocked forever with a fully green
+          # matrix (exactly PR #104). The promotion PR is created by
+          # GITHUB_TOKEN, so its OWN pull_request-triggered ci run is held
+          # for approval; approve it (the repo allows GITHUB_TOKEN to
+          # approve pull-request workflows) and its `ci` check reports on
+          # the PR head and counts for main's protection.
+          run_id=""
+          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            run_id="$(gh api "repos/$REPO/actions/runs?head_sha=$built&event=pull_request&status=action_required" --jq '.workflow_runs[0].id // empty')"
+            [ -n "$run_id" ] && break
+            sleep 10
+          done
+          if [ -n "$run_id" ]; then
+            gh api -X POST "repos/$REPO/actions/runs/$run_id/approve" >/dev/null
+            echo "promotion PR #$pr: approved held ci run $run_id; its check counts for main's protection"
+          else
+            # Either the run executed without needing approval (its ci
+            # check reports by itself) or none was created. In the latter
+            # case fall back to a dispatched run so the PR at least gets
+            # CI — with the documented caveat that its check does not
+            # count for protection (CON-74 F4).
+            reported="$(gh api "repos/$REPO/commits/$built/check-runs?check_name=ci" --jq '.total_count')"
+            if [ "$reported" != "0" ]; then
+              echo "promotion PR #$pr: ci check already reporting on $built; no approval needed"
+            else
+              echo "::warning::promotion PR #$pr: no held ci run found to approve; falling back to a dispatched ci run on $BR — its check may not count for protection (CON-74 F4); approve the held run in the Actions UI if the PR stays blocked"
+              gh workflow run ci.yml --repo "$REPO" --ref "$BR"
+            fi
+          fi
           gh pr merge "$pr" --repo "$REPO" --squash --auto --match-head-commit "$built" \
             --subject "Nightly promotion of release/develop to main ($day) (#$pr)" \
             --body "$SOB"
-          echo "promotion PR #$pr: full CI dispatched on $BR at $built, squash auto-merge pinned to $built"
+          echo "promotion PR #$pr: squash auto-merge armed at $built, gated by the PR's own pull_request ci run"
