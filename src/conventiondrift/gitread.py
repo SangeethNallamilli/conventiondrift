@@ -858,6 +858,26 @@ def _close_report_line(exc: BaseException) -> str:
     return f"gitread: close failed: {name[:_CLOSE_ERROR_MAX]}\n"
 
 
+def _write_report(text: str) -> None:
+    """Write one report to the real stderr DESCRIPTOR, unbuffered (Macroscope High on #110).
+
+    A buffered ``sys.stderr.write`` holds the buffered stderr lock while it blocks on a full
+    pipe, and interpreter shutdown then cannot acquire that lock - a hang, not an error. A
+    single small ``os.write`` (under PIPE_BUF, so atomic) never takes it. Only when there is no
+    usable descriptor - pytest's capsys, or a replaced stderr - does it fall back to the buffered
+    path, which exists for tests only and is still behind the caller's finalising check.
+    """
+    encoded = text.encode("utf-8", "backslashreplace")
+    try:
+        os.write(sys.stderr.fileno(), encoded)
+        return
+    except (AttributeError, OSError, ValueError):
+        pass
+    with contextlib.suppress(Exception):  # tests only: a replaced stderr with no descriptor
+        sys.stderr.write(text)
+        sys.stderr.flush()
+
+
 def _reporter_loop() -> None:
     """Deliver close reports from one slot; the writer must never block a close."""
     global _REPORTS_DELIVERED
@@ -866,9 +886,7 @@ def _reporter_loop() -> None:
         try:
             if sys.is_finalizing():  # shutdown: diagnostics go silent, never block or emit
                 return
-            with contextlib.suppress(Exception):  # best effort: never a bound
-                sys.stderr.write(text)
-                sys.stderr.flush()
+            _write_report(text)
         finally:
             with _REPORTS_LOCK:
                 _REPORTS_DELIVERED += 1

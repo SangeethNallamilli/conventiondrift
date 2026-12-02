@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -133,3 +134,39 @@ def test_a_stalled_stderr_cannot_extend_the_close_deadline(monkeypatch: pytest.M
     elapsed = time.monotonic() - begin
     release.set()
     assert elapsed < 0.2, elapsed
+
+
+_BLOCKED_STDERR_CHILD = r"""
+import os, sys
+from conventiondrift import gitread
+
+read_fd, write_fd = os.pipe()
+os.dup2(write_fd, 2)  # stderr is now a pipe this process never reads
+os.set_blocking(write_fd, False)
+while True:  # fill it to capacity without blocking the setup
+    try:
+        os.write(write_fd, b"x" * 4096)
+    except BlockingIOError:
+        break
+os.set_blocking(write_fd, True)
+gitread._report_close_error(OSError("late"))
+gitread._drain_close_reports(1.0)
+sys.exit(0)
+"""
+
+
+def test_a_blocked_stderr_pipe_cannot_hang_interpreter_exit() -> None:
+    """Macroscope High on #110: buffered stderr I/O on the reporter daemon holds the buffered
+    lock, so a full pipe makes interpreter shutdown hang. Delivery must use the descriptor."""
+    source_root = Path(__file__).resolve().parents[2] / "src"
+    proc = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter and literal script
+        [sys.executable, "-c", _BLOCKED_STDERR_CHILD],
+        env={**os.environ, "PYTHONPATH": str(source_root)},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        timeout=25,
+        check=False,
+    )
+    assert proc.returncode == 0
+    assert b"Fatal Python error" not in proc.stderr
+    assert b"could not acquire lock" not in proc.stderr
