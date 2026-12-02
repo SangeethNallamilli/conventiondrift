@@ -1,0 +1,76 @@
+"""S5: C12 lookup, then render, then the sinks (T-028; C12 ruling 1)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from conventiondrift.components import Components, GitHubClient, PublishOutcome, Sinks
+from conventiondrift.pipeline.assemble import Assembled
+from conventiondrift.pipeline.wiring import default_components
+from conventiondrift.render.default import DefaultRenderer
+
+__all__ = ["Published", "publish"]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Published:
+    """What S5 did, for the run's notes and exit status."""
+
+    outcome: PublishOutcome
+    note: str | None
+    rendered_comment: str | None
+
+
+def publish(
+    assembled: Assembled,
+    *,
+    env: Mapping[str, str],
+    repo: str,
+    pr_number: int,
+    run_head_sha: str,
+    sarif_commit_sha: str,
+    sarif_ref: str,
+    components: Components | None = None,
+    client: GitHubClient | None = None,
+    sinks: Sinks | None = None,
+) -> Published:
+    """Look up our comment, render, then write through the sinks.
+
+    The lookup is a separate step before any render (C12 ruling 1), so the renderer knows
+    whether it updates or creates; it is never folded into the publish call.
+    """
+    seam = components or default_components(assembled.context)
+    github = client if client is not None else _client(seam, env)
+    previous, _note = github.lookup(repo=repo, pr_number=pr_number)
+    renderer = seam.renderer or DefaultRenderer(assembled.context)
+    rendered = renderer.render(assembled.result, previous_comment=previous)
+    sink = sinks if sinks is not None else _sinks(seam, env, github)
+    outcome, note = sink.publish(
+        repo=repo,
+        pr_number=pr_number,
+        run_head_sha=run_head_sha,
+        comment=rendered.comment,
+        sarif=rendered.sarif,
+        sarif_commit_sha=sarif_commit_sha,
+        sarif_ref=sarif_ref,
+    )
+    sink.summary_section(rendered.summary)
+    sink.annotations(rendered.annotations)
+    return Published(outcome=outcome, note=note, rendered_comment=rendered.comment)
+
+
+def _client(components: Components, env: Mapping[str, str]) -> GitHubClient:
+    from conventiondrift.github import client_from_env
+
+    if components.github_client is not None:
+        return components.github_client(
+            components.github_base_url or env.get("GITHUB_API_URL", ""), env.get("GITHUB_TOKEN", "")
+        )
+    return client_from_env(env, base_url_override=components.github_base_url)
+
+
+def _sinks(components: Components, env: Mapping[str, str], client: GitHubClient) -> Sinks:
+    from conventiondrift.sinks import ActionSinks
+
+    return ActionSinks(env, client)
