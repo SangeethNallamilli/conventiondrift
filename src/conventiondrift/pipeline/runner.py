@@ -72,7 +72,13 @@ def pipeline_run(
         if resolved.usage_error:
             return UsageErrorOutcome()
         if resolved.mode == "scan":
-            raise NotImplementedError("scan mode is not wired yet")
+            return _Run(
+                git=git,
+                components=components,
+                env=env,
+                context=context,
+                repo_root=str(repo_root),
+            ).scan(head_sha=facts.head_sha)
         run = _Run(
             git=git,
             components=components,
@@ -162,6 +168,7 @@ class _Run:
         )
         if head.base_extraction is None:  # compare mode always extracts the base rules
             raise AssertionError("compare mode must carry the base extraction")
+        self._record_checker_failures(base.analysis, head.analysis)
         window_end = self.git.commit_date(head_sha)
         history = self._history(
             window_end,
@@ -234,6 +241,7 @@ class _Run:
             base=None,
             repo_root=self.repo_root,
         )
+        self._record_checker_failures(head.analysis)
         window_end = self.git.commit_date(head_sha)
         history = self._history(
             window_end,
@@ -274,6 +282,114 @@ class _Run:
             any_stale_met=assembled.result.counts.stale > 0,
             internal_error=bool(assembled.result.internal_errors),
         )
+
+    def scan(self, *, head_sha: str | None) -> RunOutcome:
+        """Scan the working tree: a report only, never a comment, and its verdicts never fail."""
+        from conventiondrift.checkers import registry
+        from conventiondrift.checkers.pool import analyze
+        from conventiondrift.discover.scan import discover_worktree
+        from conventiondrift.pipeline.sides import base_phase_done
+        from conventiondrift.policy import PolicySide, build_policy
+        from conventiondrift.policy.validate import parse_side_config
+        from conventiondrift.rules.mapping import RuleExtractor
+
+        checkers = dict(self.components.checkers or registry())
+        extractor = self.components.extractor or RuleExtractor()
+        phase = base_phase_done(config_known=False)
+        found = discover_worktree(
+            phase,
+            self.repo_root,
+            self.git if head_sha is not None else None,
+            head_sha,
+        )
+        config_path = Path(self.repo_root) / ".conventiondrift.yml"
+        config = parse_side_config(config_path.read_bytes()) if config_path.is_file() else None
+        head_material = PolicySide(
+            config=config,
+            instruction_files={f.path: f.data for f in found.discovery.instruction_files},
+        )
+        policy = build_policy("scan", _inputs(self.env), head=head_material)
+        extraction = extractor.extract(found.discovery.instruction_files, policy, checkers)
+        analysis = analyze(
+            found.discovery.py_files,
+            checkers=checkers,
+            is_script=lambda _path: False,
+            entry_points=found.discovery.entry_points,
+            manifests=found.discovery.manifest_files,
+            repo_root=self.repo_root,
+        )
+        self._record_checker_failures(analysis)
+        window_end = self.git.commit_date(head_sha) if head_sha is not None else None
+        history = self._scan_history(window_end, policy, found, analysis, phase)
+        assembled = assemble(
+            mode="scan",
+            head_sha=head_sha or "",
+            base_sha=None,
+            head_only_reason=None,
+            window_end=window_end,
+            policy=policy,
+            rule_results=compare_sides(
+                None,
+                side_results(
+                    extraction.rules,
+                    analysis,
+                    policy,
+                    checkers,
+                    recent_lines=_recent_lines(history, "head"),
+                ),
+                (),
+            ),
+            instruction_files=found.discovery.instruction_files,
+            python_files_found=bool(found.discovery.py_files),
+            notes=_notes(history),
+            errors=self.context.internal_errors,
+        )
+        self._publish(assembled, head_sha=head_sha or "")
+        return AnalysisOutcome(
+            fail_on=policy.effective_fail_on,
+            # Scan verdicts never fail a run (the same rule as head-only); an internal error
+            # still exits 3, because exit_code() reads internal_error before head_only.
+            head_only=True,
+            new_stale_met=assembled.result.counts.new_stale > 0,
+            any_stale_met=assembled.result.counts.stale > 0,
+            internal_error=bool(assembled.result.internal_errors),
+        )
+
+    def _scan_history(
+        self,
+        window_end: datetime | None,
+        policy: Policy,
+        found: object,
+        analysis: Analysis,
+        phase: object,
+    ) -> HistoryResult | None:
+        """C8 for a working tree: the scan files and their tracked state (I-14)."""
+        from conventiondrift.discover.scan import ScanDiscovery
+        from conventiondrift.history import GitHistory
+
+        if not isinstance(found, ScanDiscovery):
+            raise AssertionError("discover_worktree must produce a ScanDiscovery")
+        window = window_for(window_end, policy.history_days, reason=None)
+        try:
+            return (self.components.history or GitHistory()).recent(
+                self.git,
+                window,
+                {"head": _site_lines(analysis)},
+                scan_files=found.discovery.py_files,
+                scan_tracked=found.scan_tracked,
+            )
+        except ComponentError as exc:
+            self.context.internal_errors += (internal_error(exc),)
+            return None
+
+    def _record_checker_failures(self, *analyses: Analysis) -> None:
+        """A failed checker is an internal error, so a gating run cannot pass on partial data."""
+        for analysis in analyses:
+            for exc in analysis.errors():
+                error = internal_error(exc)
+                # The same checker fails on both sides in compare mode; report it once.
+                if error not in self.context.internal_errors:
+                    self.context.internal_errors += (error,)
 
     def _history(
         self,

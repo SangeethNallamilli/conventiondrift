@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ast
+import hashlib
 from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from conventiondrift.checkers import registry
 from conventiondrift.components import (
@@ -19,6 +22,7 @@ from conventiondrift.components import (
 )
 from conventiondrift.core import run
 from conventiondrift.model import (
+    CheckerId,
     HistoryResult,
     Outputs,
     PyFile,
@@ -69,7 +73,8 @@ class TwoRevGit:
         return self.files[sha]
 
     def _oid(self, sha: str, path: str) -> str:
-        return f"{path}@{sha[:8]}"
+        # git object ids are sha1-shaped hex, not a security hash: this only has to be stable.
+        return hashlib.sha1(f"{sha}:{path}".encode(), usedforsecurity=False).hexdigest()
 
     def resolve(self, rev: str) -> str:
         if rev in (SHA_BASE, SHA_HEAD):
@@ -105,10 +110,10 @@ class TwoRevGit:
         )
 
     def blob(self, oid: str, max_bytes: int) -> bytes:
-        path, short = oid.split("@", 1)
         for sha, blobs in self.files.items():
-            if sha.startswith(short) and path in blobs:
-                return blobs[path]
+            for path, data in blobs.items():
+                if self._oid(sha, path) == oid:
+                    return data
         raise KeyError(oid)
 
     def changed_files(self, base: str, head: str) -> Sequence[ChangedFile]:
@@ -357,3 +362,110 @@ def test_a_history_failure_under_a_gating_mode_still_exits_three() -> None:
     )
     assert code == 3  # internal error beats a head-only exit 0 (SC-2.50)
     assert sinks.captured is not None
+
+
+@dataclass
+class BrokenChecker:
+    """A checker whose handler table raises: C7 drops it and the run must report it."""
+
+    id: CheckerId = "http-client"
+    experimental: bool = False
+    options: frozenset[str] = frozenset({"requests", "urllib"})
+    inputs: frozenset[Literal["python-ast", "manifest"]] = frozenset({"python-ast"})
+
+    def match_rule(self, normalized_text: str) -> None:
+        return None
+
+    def ast_handlers(self) -> Mapping[type[ast.AST], object]:
+        raise RuntimeError("handler table blew up")
+
+    def manifest_sites(self, files: Mapping[str, bytes]) -> tuple[()]:
+        return ()
+
+
+def _with_history(
+    git: TwoRevGit,
+    *,
+    fail_on: str,
+    history: HistoryDouble,
+    checkers: Mapping[str, object] | None = None,
+) -> tuple[int, Renderer]:
+    renderer = Renderer()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=checkers or registry(),  # type: ignore[arg-type]
+        extractor=RuleExtractor(),
+        history=history,
+        renderer=renderer,
+        github_client=lambda _url, _token: Client(),
+        sinks=Sinks(),
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": fail_on,
+    }
+    return run([], env, entry="action", components=components), renderer
+
+
+def test_an_internal_error_beats_a_met_gate() -> None:
+    code, renderer = _with_history(TwoRevGit(), fail_on="new-stale", history=RaisingHistory())
+    assert code == 3  # I-4 row 3 beats row 1
+    assert renderer.result is not None
+    assert [e.component for e in renderer.result.internal_errors] == ["history"]
+
+
+def test_a_failed_checker_is_reported_and_gates_under_a_gating_mode() -> None:
+    failing = {"http-client": BrokenChecker()}
+    code, renderer = _with_history(
+        TwoRevGit(), fail_on="new-stale", history=HistoryDouble(), checkers=failing
+    )
+    assert code == 3
+    assert renderer.result is not None
+    assert [e.component for e in renderer.result.internal_errors] == ["checker:http-client"]
+
+
+def test_a_failed_checker_does_not_fail_an_ungated_run_but_is_still_reported() -> None:
+    code, renderer = _with_history(
+        TwoRevGit(),
+        fail_on="none",
+        history=HistoryDouble(),
+        checkers={"http-client": BrokenChecker()},
+    )
+    assert code == 0  # fail-on none always exits 0, with the Internal error section
+    assert renderer.result is not None
+    assert renderer.result.internal_errors
+
+
+def test_scan_mode_reports_the_working_tree_and_never_comments(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_bytes(INSTRUCTION)
+    (tmp_path / ".conventiondrift.yml").write_bytes(CONFIG)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "client.py").write_bytes(_py("urllib"))
+    git, client, sinks, renderer = TwoRevGit(), Client(), Sinks(), Renderer()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {"GITHUB_WORKSPACE": str(tmp_path), "INPUT_FAIL_ON": "none"}
+    code = run(["scan"], env, entry="cli", components=components)
+    assert code == 0
+    assert client.calls == []  # a scan has no PR comment
+    assert "publish" not in sinks.calls
+    assert "annotations" not in sinks.calls
+    assert renderer.result is not None
+    assert renderer.result.mode == "scan"
+    assert [f.path for f in renderer.result.instruction_files] == ["AGENTS.md"]
+    assert sinks.captured is not None
+    assert sinks.captured.stale_count == 1  # the working tree contradicts the rule
