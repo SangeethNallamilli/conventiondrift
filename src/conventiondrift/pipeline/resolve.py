@@ -58,16 +58,16 @@ def resolve_mode(
     if wants_scan(argv) and entry == "cli":
         return Resolved("scan")
     if shallow:
-        return Resolved("head-only", "shallow clone", pr_head_present)
+        return Resolved("head-only", "shallow clone", analyzed_pr_head=pr_head_present)
     # Provenance rule: an explicit rev that does not resolve in a non-shallow clone is a usage
     # error (exit 2). An environment-supplied one is the shallow-cloud case and stays head-only
     # with "missing object". Shallow is checked first, because there a typo and an absent object
     # are indistinguishable (do not "simplify" this back into one rule).
     unresolved = missing_object or not base_available or base is None or merge_base is None
     if explicit_revs and unresolved:
-        return Resolved("head-only", None, pr_head_present, usage_error=True)
+        return Resolved("head-only", usage_error=True, analyzed_pr_head=pr_head_present)
     if missing_object or not base_available:
-        return Resolved("head-only", "missing object", pr_head_present)
+        return Resolved("head-only", "missing object", analyzed_pr_head=pr_head_present)
     if base is None or merge_base is None:
-        return Resolved("head-only", "no merge base", pr_head_present)
+        return Resolved("head-only", "no merge base", analyzed_pr_head=pr_head_present)
     return Resolved("compare")
