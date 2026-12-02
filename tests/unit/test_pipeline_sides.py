@@ -5,7 +5,7 @@ from __future__ import annotations
 from conventiondrift.checkers import registry
 from conventiondrift.core import BasePhaseDone
 from conventiondrift.discover import Discovery
-from conventiondrift.pipeline.sides import BaseSide, read_base
+from conventiondrift.pipeline.sides import BaseSide, read_base, read_head
 
 SHA = "a" * 40
 FILES = {
@@ -36,3 +36,36 @@ def test_read_base_returns_the_base_material_with_a_base_only_phase_gate() -> No
     assert isinstance(side.discovery, Discovery)
     assert [f.path for f in side.discovery.instruction_files] == ["AGENTS.md"]
     assert side.analysis.files_parsed == 1
+
+
+def _run(base_cfg: bytes, head_cfg: bytes | None, fail_on: str | None):
+    from conventiondrift.policy import Inputs
+    from conventiondrift.rules.mapping import RuleExtractor
+
+    rules = b"# Rules\n\nUse requests for HTTP calls.\n"
+    base_files = {"AGENTS.md": rules, ".conventiondrift.yml": base_cfg}
+    head_files = {
+        "AGENTS.md": rules,
+        ".conventiondrift.yml": head_cfg or b"version: 1\nfail-on: none\n",
+    }
+    base = read_base(git=FakeGit(base_files), sha=SHA, checkers=registry(), repo_root="/repo")
+    return read_head(
+        git=FakeGit(head_files),
+        sha=SHA,
+        mode="compare",
+        inputs=Inputs(fail_on=fail_on),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=base,
+        repo_root="/repo",
+    ).policy
+
+
+def test_a_gated_compare_takes_source_from_the_base_config() -> None:
+    policy = _run(b"version: 1\nfail-on: new-stale\n", b"version: 1\nfail-on: none\n", None)
+    assert (policy.source, policy.effective_fail_on, policy.gated) == ("base", "new-stale", True)
+
+
+def test_an_ungated_compare_reports_head_as_the_source() -> None:
+    policy = _run(b"version: 1\nfail-on: none\n", b"version: 1\nfail-on: any-stale\n", None)
+    assert (policy.source, policy.effective_fail_on, policy.gated) == ("head", "none", False)

@@ -6,14 +6,16 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from conventiondrift.checkers.pool import Analysis, analyze
-from conventiondrift.components import Checker
+from conventiondrift.components import Checker, Extractor
 from conventiondrift.core import BasePhaseDone
 from conventiondrift.defaults import DEFAULT_EXCLUDES
 from conventiondrift.discover import Discovery, TreeReader, discover_tree
+from conventiondrift.model import Extraction, Policy
+from conventiondrift.policy import Inputs, Mode, PolicySide, build_policy
 from conventiondrift.policy.config import SideConfig
 from conventiondrift.policy.validate import parse_side_config
 
-__all__ = ["BaseSide", "base_phase_done", "read_base"]
+__all__ = ["BaseSide", "HeadSide", "base_phase_done", "read_base", "read_head"]
 
 
 def base_phase_done(*, config_known: bool) -> BasePhaseDone:
@@ -38,6 +40,61 @@ class BaseSide:
     config: SideConfig | None
     discovery: Discovery
     analysis: Analysis
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class HeadSide:
+    """The head material plus the one ``Policy`` the run uses."""
+
+    policy: Policy
+    discovery: Discovery
+    extraction: Extraction
+    analysis: Analysis
+
+
+def read_head(
+    *,
+    git: TreeReader,
+    sha: str,
+    mode: Mode,
+    inputs: Inputs,
+    checkers: Mapping[str, Checker],
+    extractor: Extractor,
+    base: BaseSide,
+    repo_root: str,
+    config_name: str = ".conventiondrift.yml",
+    excludes: Sequence[str] = DEFAULT_EXCLUDES,
+    paths: Sequence[str] | None = None,
+    max_file_bytes: int | None = None,
+) -> HeadSide:
+    """Read the head side, build the policy exactly once, then extract and analyse."""
+    entries = {entry[3]: entry for entry in git.tree(sha)}
+    blob = entries.get(config_name)
+    data = git.blob(blob[1], max_file_bytes or 1_048_576) if blob is not None else None
+    config = parse_side_config(data) if data is not None else None
+    discovery = discover_tree(
+        base.phase, git, sha, excludes=excludes, paths=paths, max_file_bytes=max_file_bytes
+    )
+    head_material = PolicySide(
+        config=config, instruction_files={f.path: f.data for f in discovery.instruction_files}
+    )
+    base_material = PolicySide(
+        config=base.config,
+        instruction_files={f.path: f.data for f in base.discovery.instruction_files},
+    )
+    policy = build_policy(
+        mode, inputs, head=head_material, base=base_material if mode == "compare" else None
+    )
+    extraction = extractor.extract(discovery.instruction_files, policy, checkers)
+    analysis = analyze(
+        discovery.py_files,
+        checkers=checkers,
+        is_script=lambda _path: False,
+        entry_points=discovery.entry_points,
+        manifests=discovery.manifest_files,
+        repo_root=repo_root,
+    )
+    return HeadSide(policy=policy, discovery=discovery, extraction=extraction, analysis=analysis)
 
 
 def read_base(
