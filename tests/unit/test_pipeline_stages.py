@@ -163,4 +163,4 @@ def test_an_unavailable_window_renders_as_unavailable_not_as_zero() -> None:
         python_files_found=True,
     )
     summary = render_summary(result([item()], the_policy=policy()), context)
-    assert "unavailable" in summary.lower()
+    assert "recent not available (no history)" in summary.lower()
