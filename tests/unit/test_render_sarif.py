@@ -12,15 +12,24 @@ import unicodedata
 from typing import Any, get_args
 
 import pytest
-from render_support import item, policy, replace, result, rule, side
+from render_support import (
+    HOSTILE_CHARS,
+    installed_version,
+    item,
+    policy,
+    replace,
+    result,
+    rule,
+    side,
+)
 
-import conventiondrift
 from conventiondrift.model import Alternative, Case, Rule, RuleResult, Suggestion, Verdict
 from conventiondrift.render import escape
 from conventiondrift.render.comment import finding_lines, render_comment
 from conventiondrift.render.escape import sarif_text, sarif_uri
 from conventiondrift.render.findings import FINDING_CASES, MAX_FINDING_ANNOTATIONS, is_finding
 from conventiondrift.render.sarif import (
+    MAX_SARIF_RESULTS,
     SARIF_LEVEL,
     SARIF_SCHEMA,
     SARIF_VERSION,
@@ -31,21 +40,6 @@ from conventiondrift.render.sarif import (
 )
 from conventiondrift.render.strings import SARIF_RULES
 
-HOSTILE_CHARS = (
-    "\x00",
-    "\n",
-    "\r",
-    "\x1b",
-    "\x7f",
-    "\x85",
-    "\u202e",
-    "\u2066",
-    "\u200b",
-    "\ufeff",
-    "\u2028",
-    "\u2029",
-    "\ud800",
-)
 # AC-N3.10's rule string, plus every invisible class above.
 INJECTION = (
     "Use requests, ping @someone <img src=x onerror=alert(1)> "
@@ -120,15 +114,24 @@ def test_log_header_tool_and_descriptors() -> None:
     assert log["version"] == SARIF_VERSION == "2.1.0"
     driver = log["runs"][0]["tool"]["driver"]
     assert driver["name"] == TOOL_NAME
-    assert driver["version"] == conventiondrift.__version__
+    assert driver["version"] == installed_version()
     assert driver["rules"] == [
         {
-            "id": rule_id,
-            "name": name,
-            "shortDescription": {"text": short},
-            "defaultConfiguration": {"level": SARIF_LEVEL},
-        }
-        for rule_id, name, short in SARIF_RULES
+            "id": "made-stale-by-code",
+            "name": "MadeStaleByCode",
+            "shortDescription": {
+                "text": "Code changes in this pull request made an agent rule stale."
+            },
+            "defaultConfiguration": {"level": "warning"},
+        },
+        {
+            "id": "stale-rule-added",
+            "name": "StaleRuleAdded",
+            "shortDescription": {
+                "text": "This pull request adds an agent rule that is already stale."
+            },
+            "defaultConfiguration": {"level": "warning"},
+        },
     ]
 
 
@@ -144,6 +147,40 @@ def test_output_style_matches_the_json_report() -> None:
     assert text.endswith("}\n") and not text.endswith("\n\n")
     assert text == json.dumps(json.loads(text), sort_keys=True, indent=2) + "\n"
     assert render_sarif(result([item()])) == text
+
+
+def test_at_most_max_sarif_results_are_written() -> None:
+    """CR1 S3 on #90: a pathological repository cannot produce an enormous log."""
+    assert MAX_SARIF_RESULTS == 1000
+    assert len(_results(_findings(MAX_SARIF_RESULTS + 1))) == MAX_SARIF_RESULTS
+    assert len(_results(_findings(3))) == 3
+    assert _results(_findings(3)) != []
+
+
+def test_the_cap_is_a_documented_keyword_and_zero_is_allowed() -> None:
+    log = json.loads(render_sarif(result(_findings(3)), max_results=0))
+    assert log["runs"][0]["results"] == []
+    with pytest.raises(ValueError, match="max_results must not be negative"):
+        render_sarif(result(_findings(1)), max_results=-1)
+    with pytest.raises(ValueError, match="max_results must not be negative"):
+        sarif_object(result(_findings(1)), max_results=-1)
+
+
+def test_results_follow_the_json_report_order() -> None:
+    import dataclasses
+
+    first = dataclasses.replace(rule(), id="AGENTS.md:9:a")
+    second = dataclasses.replace(rule(), id="AGENTS.md:9:b")
+    log = json.loads(render_sarif(result([item(second), item(first)])))
+    (run,) = log["runs"]
+    ids = [run["tool"]["driver"]["rules"][res["ruleIndex"]]["id"] for res in run["results"]]
+    assert ids == [res["ruleId"] for res in run["results"]]
+    assert [res["ruleId"] for res in run["results"]] == ["made-stale-by-code"] * 2
+    # Both results point at the same line; their message text carries the rule ids in order.
+    lines = [
+        res["locations"][0]["physicalLocation"]["region"]["startLine"] for res in run["results"]
+    ]
+    assert lines == [9, 9]
 
 
 def test_empty_result_is_a_valid_log_with_no_results() -> None:
@@ -343,8 +380,13 @@ def test_message_uses_http_client_noun_and_verdict_counts() -> None:
     assert "After this PR:  3 of 40" in text
 
 
-def test_policy_does_not_change_the_log() -> None:
-    one = render_sarif(result([item()], the_policy=policy(notes=("a",))))
+@pytest.mark.parametrize(
+    "other_policy",
+    [policy(notes=("a",)), policy(source="head")],
+    ids=["notes", "source"],
+)
+def test_policy_fields_do_not_change_the_log(other_policy: Any) -> None:
+    one = render_sarif(result([item()], the_policy=other_policy))
     two = render_sarif(result([item()], the_policy=policy()))
     assert one == two
 
