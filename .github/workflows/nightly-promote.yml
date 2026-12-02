@@ -97,17 +97,31 @@ jobs:
           # would open a no-op PR every night. Identical trees mean there
           # is nothing to sync, whatever compare's counts say.
           tree_of() { gh api "repos/$REPO/commits/$1" --jq .commit.tree.sha; }
+          SB="sync/main-into-release-develop"
+          # A PR left open by an earlier night would still be mergeable with
+          # content the target branch has since withdrawn, so an early exit
+          # retires it instead of leaving it behind (Macroscope finding on
+          # PR #107: stale promotion PR after an early content-equality return).
+          retire_pr() {
+            local head="$1" base="$2" pr
+            pr="$(gh pr list --repo "$REPO" --head "$head" --base "$base" --state open --json number --jq '.[0].number // empty')"
+            if [ -n "$pr" ]; then
+              gh pr close "$pr" --repo "$REPO" --comment "Nightly: nothing to sync or promote (the target branch already has this content); retiring this stale PR so withdrawn content cannot be merged through it."
+              echo "retired stale PR #$pr ($head -> $base)"
+            fi
+          }
           if [ "$(tree_of main)" = "$(tree_of release/develop)" ]; then
             echo "nothing to sync: main and release/develop have identical trees"
+            retire_pr "$SB" release/develop
             exit 0
           fi
           behind="$(gh api "repos/$REPO/compare/main...release/develop" --jq .behind_by)"
           if [ "$behind" = "0" ]; then
             echo "release/develop has everything main has (compare behind_by: 0); nothing to sync"
+            retire_pr "$SB" release/develop
             exit 0
           fi
           echo "main is $behind commits ahead of the merge base; building the sync branch"
-          SB="sync/main-into-release-develop"
           rd_sha="$(gh api "repos/$REPO/git/ref/heads/release/develop" --jq .object.sha)"
           if gh api "repos/$REPO/git/ref/heads/$SB" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$REPO/git/refs/heads/$SB" -f sha="$rd_sha" -F force=true >/dev/null
@@ -146,10 +160,22 @@ jobs:
           # checkout, so the job keeps its "no repository code runs"
           # property.
           tree_of() { gh api "repos/$REPO/commits/$1" --jq .commit.tree.sha; }
+          # Same rule as the sync step: never leave an open promotion PR
+          # behind on an early exit, or it could be merged with content
+          # release/develop has withdrawn since it was built.
+          retire_pr() {
+            local head="$1" base="$2" pr
+            pr="$(gh pr list --repo "$REPO" --head "$head" --base "$base" --state open --json number --jq '.[0].number // empty')"
+            if [ -n "$pr" ]; then
+              gh pr close "$pr" --repo "$REPO" --comment "Nightly: nothing to promote (the target branch already has this content); retiring this stale PR so withdrawn content cannot be merged through it."
+              echo "retired stale PR #$pr ($head -> $base)"
+            fi
+          }
           main_tree="$(tree_of main)"
           rd_tree="$(tree_of release/develop)"
           if [ "$main_tree" = "$rd_tree" ]; then
             echo "nothing to promote: main and release/develop have identical trees ($main_tree); history differs only because promotions squash"
+            retire_pr "$BR" main
             exit 0
           fi
           # Do not title a PR "Sync main into release/develop (nightly)":
@@ -201,6 +227,7 @@ jobs:
           # nothing to promote, and no full matrix to dispatch.
           if [ "$(tree_of "$built")" = "$main_tree" ]; then
             echo "nothing to promote: $BR's tree equals main's ($main_tree); release/develop adds no content"
+            retire_pr "$BR" main
             exit 0
           fi
           pr="$(gh pr list --repo "$REPO" --head "$BR" --base main --state open --json number --jq '.[0].number // empty')"

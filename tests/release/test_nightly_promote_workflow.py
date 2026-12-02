@@ -116,6 +116,31 @@ def test_the_built_branch_is_checked_against_main_before_dispatching() -> None:
 # --- F4: the end state is an open PR plus a dispatched run ----------------------------------
 
 
+def test_an_early_exit_retires_a_stale_pr_in_both_steps() -> None:
+    """Macroscope finding on #107: with no auto-merge, a PR left open by an earlier night could
+    be merged with content the target branch has since withdrawn. Every early "nothing to do"
+    exit must therefore close the stale PR first."""
+    for index, (head, base) in enumerate((('"$SB"', "release/develop"), ('"$BR"', "main"))):
+        step = _steps()[index]
+        assert "retire_pr() {" in step
+        assert "gh pr close" in step
+        assert f"retire_pr {head} {base}" in step
+        # Each step has exactly two early exits, and both must retire before exiting.
+        assert step.count(f"retire_pr {head} {base}") == 2
+        for occurrence in _occurrences(step, f"retire_pr {head} {base}"):
+            tail = step[occurrence:]
+            assert tail.index("exit 0") - occurrence < 400, "retirement must precede the exit"
+
+
+def _occurrences(text: str, needle: str) -> list[int]:
+    found: list[int] = []
+    start = text.find(needle)
+    while start != -1:
+        found.append(start)
+        start = text.find(needle, start + 1)
+    return found
+
+
 def test_the_promotion_ends_open_for_devops_without_merging() -> None:
     promotion = _steps()[1]
     assert "gh pr create" in promotion
