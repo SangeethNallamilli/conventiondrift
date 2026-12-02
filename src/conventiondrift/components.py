@@ -5,12 +5,15 @@ bundle that tests pass to ``core.run``. Every field left as ``None`` means
 "use the production default"; T-028 wires the defaults.
 """
 
+from __future__ import annotations
+
+
 import ast
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from conventiondrift.model import (
     CheckerId,
@@ -38,6 +41,9 @@ from conventiondrift.model import (
 from conventiondrift.model import (
     SummarySink as SummarySink,
 )
+
+if TYPE_CHECKING:  # the runtime import is lazy, like the other defaults it feeds
+    from conventiondrift.render.context import RenderContext
 
 TreeEntry = tuple[str, str, int | None, str]
 """(mode, oid, size, path); size is None for gitlinks."""
@@ -228,7 +234,7 @@ class Components:
     sinks: Sinks | None = None
 
 
-def default_components(context: object) -> Components:
+def default_components(context: RenderContext) -> Components:
     """The production seams (I-2). Imports are lazy so importing this module stays cheap.
 
     Five seams are concrete defaults (git reader, checker registry, extractor, history,
@@ -248,5 +254,5 @@ def default_components(context: object) -> Components:
         checkers=registry(),
         extractor=RuleExtractor(),
         history=GitHistory(),
-        renderer=DefaultRenderer(context),  # type: ignore[arg-type]
+        renderer=DefaultRenderer(context)
     )
