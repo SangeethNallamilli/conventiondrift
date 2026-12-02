@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from conventiondrift.components import Components, GitHubClient, PublishOutcome, Sinks
+from conventiondrift.model import Outputs
 from conventiondrift.pipeline.assemble import Assembled
 from conventiondrift.pipeline.wiring import default_components
 from conventiondrift.render.default import DefaultRenderer
@@ -55,6 +56,21 @@ def publish(
         sarif_commit_sha=sarif_commit_sha,
         sarif_ref=sarif_ref,
     )
+    # The two artifacts and the four GITHUB_OUTPUT values (I-9, AC-N3.13). An unwritten artifact
+    # reports "" into its output rather than omitting the output, so a run always sets all four.
+    report = sink.artifact(name="report.json", data=rendered.json.encode("utf-8"))
+    sarif_file = (
+        sink.artifact(name="results.sarif", data=rendered.sarif.encode("utf-8"))
+        if rendered.sarif is not None
+        else None
+    )
+    outputs = Outputs(
+        stale_count=assembled.result.counts.stale,
+        new_stale_count=assembled.result.counts.new_stale,
+        report_path=str(report) if report is not None else "",
+        sarif_path=str(sarif_file) if sarif_file is not None else "",
+    )
+    sink.outputs(outputs)
     sink.summary_section(rendered.summary)
     sink.annotations(rendered.annotations)
     return Published(outcome=outcome, note=note, rendered_comment=rendered.comment)
