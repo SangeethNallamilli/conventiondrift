@@ -39,7 +39,7 @@ def report_counts(
         if _ignored(item):
             continue
         verdict = item.head.verdict if item.head is not None else None
-        if verdict is not None and str(getattr(verdict, "value", verdict)) == "stale":
+        if verdict is not None and str(getattr(verdict, "value", verdict)).lower() == "stale":
             stale += 1
             if item.case is not None:
                 new_stale += 1
