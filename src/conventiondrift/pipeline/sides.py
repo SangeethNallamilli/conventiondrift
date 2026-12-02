@@ -1,18 +1,75 @@
-"""The base phase token's only production construction site (SR-015, I-13 C4)."""
+"""S1: the base side's material for a compare run (no policy yet - see the note)."""
 
 from __future__ import annotations
 
-from conventiondrift.core import BasePhaseDone
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 
-__all__ = ["base_phase_done"]
+from conventiondrift.checkers.pool import Analysis, analyze
+from conventiondrift.components import Checker
+from conventiondrift.core import BasePhaseDone
+from conventiondrift.defaults import DEFAULT_EXCLUDES
+from conventiondrift.discover import Discovery, TreeReader, discover_tree
+from conventiondrift.policy.config import SideConfig
+from conventiondrift.policy.validate import parse_side_config
+
+__all__ = ["BaseSide", "base_phase_done", "read_base"]
 
 
 def base_phase_done(*, config_known: bool) -> BasePhaseDone:
-    """The proof that the base config load has run, built once per run from base-side data.
+    """The single production construction site of the token (SR-015, D-PM-32).
 
-    ``config_known`` is True only when a base-side config file was seen to exist: it is never
-    inferred from head-side data or from an input, so it can only close the gate (D-PM-32).
-    This function is the production construction site; ``tests/unit/test_base_phase_token.py``
-    pins that no other ``src/`` module builds the token.
+    ``config_known`` is True only when a base-side config file was seen to exist; it is never
+    inferred from head data or an input, so it can only close the gate.
     """
     return BasePhaseDone(base_config_known=config_known)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BaseSide:
+    """What the base stage produces; policy and extraction wait for the head side.
+
+    ``build_policy`` needs a head ``PolicySide``, and ``RuleExtractor.extract`` needs a policy,
+    so neither can run here without inventing a provisional policy. The policy is built once in
+    ``read_head``, and extraction follows it there.
+    """
+
+    phase: BasePhaseDone
+    config: SideConfig | None
+    discovery: Discovery
+    analysis: Analysis
+
+
+def read_base(
+    *,
+    git: TreeReader,
+    sha: str,
+    checkers: Mapping[str, Checker],
+    repo_root: str,
+    config_name: str = ".conventiondrift.yml",
+    excludes: Sequence[str] = DEFAULT_EXCLUDES,
+    paths: Sequence[str] | None = None,
+    max_file_bytes: int | None = None,
+) -> BaseSide:
+    """Read the base side: config blob, discovery, and C7's analysis.
+
+    The config is read only from the base tree, and only its presence closes the phase gate:
+    ``config_known`` never comes from head data or an input (SR-015, D-PM-32).
+    """
+    entries = {entry[3]: entry for entry in git.tree(sha)}
+    blob = entries.get(config_name)
+    data = git.blob(blob[1], max_file_bytes or 1_048_576) if blob is not None else None
+    config = parse_side_config(data) if data is not None else None
+    phase = base_phase_done(config_known=data is not None)
+    discovery = discover_tree(
+        phase, git, sha, excludes=excludes, paths=paths, max_file_bytes=max_file_bytes
+    )
+    analysis = analyze(
+        discovery.py_files,
+        checkers=checkers,
+        is_script=lambda _path: False,
+        entry_points=discovery.entry_points,
+        manifests=discovery.manifest_files,
+        repo_root=repo_root,
+    )
+    return BaseSide(phase=phase, config=config, discovery=discovery, analysis=analysis)
