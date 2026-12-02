@@ -183,12 +183,18 @@ def test_windows_close_returns_while_the_raw_close_is_still_blocked(
     _, reader, _ = _setup(monkeypatch, "nt", alive=True)
     release = threading.Event()
     raw = _Raw(block=release, error=OSError("closed late"))
+    reported: list[BaseException] = []
+    monkeypatch.setattr(gitread, "_report_close_error", reported.append)
     begin = time.monotonic()
     _close(_Pipe(raw), reader)
-    assert time.monotonic() - begin < 1.0  # real time: the fake clock did the waiting
+    # CR1 S2 changed this premise: with one close path the raw close runs inside the bounded
+    # group, so the caller returns when the bound expires (not instantly), and never later.
+    elapsed = time.monotonic() - begin
+    assert gitread._CLOSE_PIPE_SECONDS * 0.9 <= elapsed < gitread._CLOSE_PIPE_SECONDS + 1.0
     assert not raw.done.is_set()
-    release.set()  # the holder lets go; the late close and its error stay in the thread
+    release.set()  # the holder lets go; the late close error is reported, not swallowed
     assert raw.done.wait(5.0) and raw.closes == 1
+    assert len(reported) == 1 and isinstance(reported[0], OSError)
 
 
 @pytest.mark.parametrize("failure", ["open fails", "no kernel32", "no thread id"])
