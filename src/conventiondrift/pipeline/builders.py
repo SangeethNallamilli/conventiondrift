@@ -6,8 +6,9 @@ from collections.abc import Iterable
 from datetime import datetime
 
 from conventiondrift.model import ReportCounts, RuleResult, Window
+from conventiondrift.render.context import RenderContext, WindowAnchor
 
-__all__ = ["report_counts", "window_for"]
+__all__ = ["render_context", "report_counts", "window_anchor", "window_for"]
 
 
 def window_for(end: datetime | None, days: int, *, reason: str | None = None) -> Window:
@@ -33,6 +34,10 @@ def report_counts(
     """
     stale = new_stale = changed = unchanged = 0
     for item in rule_results:
+        # An ignored rule keeps its verdict in the report but never counts or gates, by
+        # construction here rather than by a caller remembering to filter it (T-028 ruling).
+        if _ignored(item):
+            continue
         verdict = item.head.verdict if item.head is not None else None
         if verdict is not None and str(getattr(verdict, "value", verdict)) == "stale":
             stale += 1
@@ -49,4 +54,40 @@ def report_counts(
         rules_changed=changed,
         rules_unchanged=unchanged,
         conflicts_incomplete=conflicts_incomplete,
+    )
+
+
+def _ignored(item: RuleResult) -> bool:
+    rule = item.head_rule or item.base_rule
+    return bool(rule is not None and rule.ignored)
+
+
+def window_anchor(window: Window) -> WindowAnchor | None:
+    """The summary's window display fields, or ``None`` when the window is unavailable."""
+    if not window.available or window.end is None:
+        return None
+    return WindowAnchor(sha="", iso=window.end.isoformat(), days=window.days)
+
+
+def render_context(
+    *,
+    mode: str,
+    analyzed_sha: str,
+    head_kind: str | None,
+    read_only_reason: str | None,
+    analyzer_python: str,
+    policy_source: str,
+    window: Window,
+    python_files_found: bool,
+) -> RenderContext:
+    """Build C11's frozen input from decided facts; the only place T-028 assembles it."""
+    return RenderContext(
+        mode=mode,  # type: ignore[arg-type]
+        analyzed_sha=analyzed_sha,
+        head_kind=head_kind,  # type: ignore[arg-type]
+        read_only_reason=read_only_reason,  # type: ignore[arg-type]
+        analyzer_python=analyzer_python,
+        policy_source=policy_source,  # type: ignore[arg-type]
+        window_anchor=window_anchor(window),
+        python_files_found=python_files_found,
     )
