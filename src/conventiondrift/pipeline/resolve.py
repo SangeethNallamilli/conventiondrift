@@ -20,6 +20,9 @@ class Resolved:
 
     mode: Literal["compare", "head-only", "scan"]
     head_only_reason: HeadOnlyReason | None = None
+    usage_error: bool = False
+    """True when an EXPLICIT revision did not resolve in a non-shallow clone: exit 2, not a
+    head-only run. Provenance, not availability: a typo or deleted branch must fail closed."""
     analyzed_pr_head: bool = False
     """True when head-only analyses the PR head because it is present in the clone."""
 
@@ -44,6 +47,7 @@ def resolve_mode(
     shallow: bool = False,
     missing_object: bool = False,
     merge_base: str | None = None,
+    explicit_revs: bool = False,
 ) -> Resolved:
     """Pick the mode. Scan is never inferred: it needs the explicit verb.
 
@@ -55,6 +59,13 @@ def resolve_mode(
         return Resolved("scan")
     if shallow:
         return Resolved("head-only", "shallow clone", pr_head_present)
+    # Provenance rule: an explicit rev that does not resolve in a non-shallow clone is a usage
+    # error (exit 2). An environment-supplied one is the shallow-cloud case and stays head-only
+    # with "missing object". Shallow is checked first, because there a typo and an absent object
+    # are indistinguishable (do not "simplify" this back into one rule).
+    unresolved = missing_object or not base_available or base is None or merge_base is None
+    if explicit_revs and unresolved:
+        return Resolved("head-only", None, pr_head_present, usage_error=True)
     if missing_object or not base_available:
         return Resolved("head-only", "missing object", pr_head_present)
     if base is None or merge_base is None:

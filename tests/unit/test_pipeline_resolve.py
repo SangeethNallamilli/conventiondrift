@@ -50,3 +50,26 @@ def test_scan_needs_the_explicit_verb_and_is_never_inferred_in_action_mode() -> 
     assert resolve_mode(argv=["scan"], entry="cli", base=None, head=None).mode == "scan"
     # Action mode without a base is head-only, never scan.
     assert resolve_mode(argv=["scan"], entry="action", base=None, head=None).mode == "head-only"
+
+
+def test_an_explicit_unresolvable_rev_is_a_usage_error_not_head_only() -> None:
+    resolved = resolve_mode(
+        argv=[], entry="cli", base="typo", head="pr", merge_base=None, explicit_revs=True
+    )
+    assert resolved.usage_error is True
+
+
+def test_an_environment_unresolvable_rev_stays_head_only_missing_object() -> None:
+    resolved = resolve_mode(argv=[], entry="action", base="a" * 40, head="pr", missing_object=True)
+    assert (resolved.usage_error, resolved.mode, resolved.head_only_reason) == (
+        False,
+        "head-only",
+        "missing object",
+    )
+
+
+def test_shallow_wins_over_provenance() -> None:
+    resolved = resolve_mode(
+        argv=[], entry="action", base=None, head=None, shallow=True, explicit_revs=True
+    )
+    assert (resolved.usage_error, resolved.head_only_reason) == (False, "shallow clone")
