@@ -468,21 +468,27 @@ def test_run_lets_keyboard_interrupt_propagate(monkeypatch: pytest.MonkeyPatch) 
         run([], {}, entry="cli")
 
 
-def test_unwired_pipeline_is_an_internal_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Until T-028 lands the pipeline is not wired, and run() reports that as a core error.
-    contexts: list[RunContext] = []
+def test_pipeline_delegates_to_the_runner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-028 wired the pipeline: `_pipeline` is the sequencing seam, not a placeholder."""
+    from conventiondrift.pipeline import runner
 
-    def _captured() -> RunContext:
-        contexts.append(RunContext())
-        return contexts[-1]
+    seen: dict[str, object] = {}
 
-    monkeypatch.setattr(core, "RunContext", _captured)
-    assert run(["check"], {}, entry="cli") == 0
-    assert [c.internal_errors for c in contexts] == [
-        (InternalError("core", "NotImplementedError" + SUFFIX),)
-    ]
-    with pytest.raises(NotImplementedError):
-        core._pipeline([], {}, "cli", Components(), RunContext())
+    def fake(
+        argv: list[str],
+        env: Mapping[str, str],
+        *,
+        entry: str,
+        components: Components,
+        context: RunContext,
+    ) -> UsageErrorOutcome:
+        seen.update(argv=argv, entry=entry, env=dict(env))
+        return UsageErrorOutcome()
+
+    monkeypatch.setattr(runner, "pipeline_run", fake)
+    outcome = core._pipeline([], {"A": "1"}, "cli", Components(), RunContext())
+    assert isinstance(outcome, UsageErrorOutcome)
+    assert (seen["argv"], seen["entry"], seen["env"]) == ([], "cli", {"A": "1"})
 
 
 def test_run_context_defaults() -> None:

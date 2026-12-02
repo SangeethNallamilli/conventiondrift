@@ -1,13 +1,15 @@
-"""S0-S5 wiring into ``core.run`` (T-028). Compare mode is wired; head-only and scan land next."""
+"""S0-S5 wiring into ``core.run`` (T-028): compare and head-only are wired; scan is next."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
 from conventiondrift.checkers.pool import Analysis
-from conventiondrift.components import Components
+from conventiondrift.components import Components, GitReaderProtocol
 from conventiondrift.core import (
     AnalysisOutcome,
     RefusedTriggerOutcome,
@@ -17,8 +19,8 @@ from conventiondrift.core import (
     internal_error,
 )
 from conventiondrift.errors import ComponentError, UnresolvableRevision
-from conventiondrift.model import HistoryResult
-from conventiondrift.pipeline.assemble import assemble
+from conventiondrift.model import HistoryResult, Policy, Side
+from conventiondrift.pipeline.assemble import Assembled, assemble
 from conventiondrift.pipeline.builders import window_for
 from conventiondrift.pipeline.publish import publish
 from conventiondrift.pipeline.resolve import resolve_mode
@@ -40,109 +42,154 @@ def pipeline_run(
     components: Components,
     context: RunContext,
 ) -> RunOutcome:
-    """Sequence the stages for a comparable pair, using only ``Components`` seams.
+    """Sequence the stages, using only ``Components`` seams.
 
     ``entry`` is the caller's, never inferred from ``env`` (I-2). The facts the resolver needs
-    come from the git reader, so mode selection and the reason stay the resolver's decision.
+    come from the git reader, so mode selection and the head-only reason stay the resolver's
+    decision, and the runner only obeys it.
     """
-    from conventiondrift.checkers import registry
-    from conventiondrift.gitread import GitReader
-    from conventiondrift.history import GitHistory
-    from conventiondrift.rules.mapping import RuleExtractor
-
     if entry == "action" and env.get("GITHUB_EVENT_NAME") == REFUSED_EVENT:
         return RefusedTriggerOutcome()
     repo_root = Path(env.get("GITHUB_WORKSPACE") or ".")
     owned = components.git_reader is None
-    git = GitReader(repo_root) if owned else components.git_reader(repo_root)  # type: ignore[misc]
+    git = _git_reader(components, repo_root)
     try:
         base_rev, head_rev = _revisions(argv, env, entry=entry)
-        shallow = git.is_shallow()
-        resolved_base: str | None = None
-        resolved_head: str | None = None
-        missing = False
-        try:
-            resolved_head = git.resolve(head_rev)
-            resolved_base = git.resolve(base_rev) if base_rev is not None else None
-        except UnresolvableRevision:
-            missing = True
-        merge_base = (
-            git.merge_base(resolved_base, resolved_head)
-            if resolved_base is not None and resolved_head is not None
-            else None
-        )
+        if head_rev is None:
+            return UsageErrorOutcome()  # an explicit head that the arguments did not carry
+        facts = _Facts.read(git, base_rev, head_rev)
         resolved = resolve_mode(
             argv=argv,
             entry=entry,
-            base=resolved_base if base_rev is not None else None,
-            head=resolved_head,
-            pr_head_present=resolved_head is not None,
-            base_available=resolved_base is not None,
-            shallow=shallow,
-            missing_object=missing,
-            merge_base=merge_base,
+            base=facts.base_sha,
+            head=facts.head_sha,
+            pr_head_present=facts.head_sha is not None,
+            base_available=facts.base_sha is not None,
+            shallow=facts.shallow,
+            missing_object=facts.missing,
+            merge_base=facts.merge_base,
         )
         if resolved.usage_error:
             return UsageErrorOutcome()
-        if resolved.mode != "compare" or resolved_base is None or resolved_head is None:
-            # Head-only and scan are the next slice; today only a comparable pair is wired.
-            raise NotImplementedError(f"{resolved.mode} mode is not wired yet")
-        checkers = dict(components.checkers or registry())
-        extractor = components.extractor or RuleExtractor()
-        base = read_base(git=git, sha=resolved_base, checkers=checkers, repo_root=str(repo_root))
-        head = read_head(
+        if resolved.mode == "scan":
+            raise NotImplementedError("scan mode is not wired yet")
+        run = _Run(
             git=git,
-            sha=resolved_head,
+            components=components,
+            env=env,
+            context=context,
+            repo_root=str(repo_root),
+        )
+        if resolved.mode == "head-only":
+            return run.head_only(
+                head_sha=facts.head_sha,
+                reason=resolved.head_only_reason or "no merge base",
+                analyzed_pr_head=resolved.analyzed_pr_head,
+            )
+        if facts.base_sha is None or facts.head_sha is None:
+            # The resolver cannot say "compare" without both revisions; this is a contract
+            # guard, not a reachable state.
+            raise AssertionError("compare mode needs both revisions")
+        return run.compare(base_sha=facts.base_sha, head_sha=facts.head_sha)
+    finally:
+        if owned:
+            git.close()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Facts:
+    """The facts the resolver needs, read once from the git reader (S0's inputs)."""
+
+    shallow: bool
+    base_sha: str | None
+    head_sha: str | None
+    merge_base: str | None
+    missing: bool
+
+    @classmethod
+    def read(cls, git: GitReaderProtocol, base_rev: str | None, head_rev: str) -> _Facts:
+        shallow = git.is_shallow()
+        missing = False
+        head_sha: str | None = None
+        base_sha: str | None = None
+        try:
+            head_sha = git.resolve(head_rev)
+            base_sha = git.resolve(base_rev) if base_rev is not None else None
+        except UnresolvableRevision:
+            missing = True
+        merge_base = (
+            git.merge_base(base_sha, head_sha)
+            if base_sha is not None and head_sha is not None
+            else None
+        )
+        return cls(
+            shallow=shallow,
+            base_sha=base_sha,
+            head_sha=head_sha,
+            merge_base=merge_base,
+            missing=missing,
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Run:
+    """One run's seams and stages, shared by the modes so the tail cannot drift."""
+
+    git: GitReaderProtocol
+    components: Components
+    env: Mapping[str, str]
+    context: RunContext
+    repo_root: str
+
+    def compare(self, *, base_sha: str, head_sha: str) -> RunOutcome:
+        from conventiondrift.checkers import registry
+        from conventiondrift.rules.mapping import RuleExtractor
+
+        checkers = dict(self.components.checkers or registry())
+        extractor = self.components.extractor or RuleExtractor()
+        base = read_base(git=self.git, sha=base_sha, checkers=checkers, repo_root=self.repo_root)
+        self.context.base_fail_on = base.config.fail_on if base.config is not None else None
+        self.context.config_known_present = base.phase.base_config_known
+        head = read_head(
+            git=self.git,
+            sha=head_sha,
             mode="compare",
-            inputs=_inputs(env),
+            inputs=_inputs(self.env),
             checkers=checkers,
             extractor=extractor,
             base=base,
-            repo_root=str(repo_root),
+            repo_root=self.repo_root,
         )
-        context.explicit_fail_on = Inputs(fail_on=env.get("INPUT_FAIL_ON")).fail_on
-        context.base_fail_on = base.config.fail_on if base.config is not None else None
-        context.config_known_present = base.phase.base_config_known
         if head.base_extraction is None:  # compare mode always extracts the base rules
             raise AssertionError("compare mode must carry the base extraction")
-        window_end = git.commit_date(resolved_head)
-        window = window_for(window_end, head.policy.history_days)
-        history: HistoryResult | None
-        try:
-            history = (components.history or GitHistory()).recent(
-                git,
-                window,
-                {"base": _site_lines(base.analysis), "head": _site_lines(head.analysis)},
-                tips={"base": resolved_base, "head": resolved_head},
-            )
-        except ComponentError as exc:
-            # A C8 failure is reported and the run continues without recent adherence: it must
-            # never become a verdict (I-13). The cause appears in the Internal error section.
-            context.internal_errors += (internal_error(exc),)
-            history = None
-        recent = {
-            side: None if history is None else _recent_lines(history, side)
-            for side in ("base", "head")
-        }
-        base_rows = side_results(
-            head.base_extraction.rules,
-            base.analysis,
+        window_end = self.git.commit_date(head_sha)
+        history = self._history(
+            window_end,
             head.policy,
-            checkers,
-            recent_lines=recent["base"],
+            {"base": _site_lines(base.analysis), "head": _site_lines(head.analysis)},
+            tips={"base": base_sha, "head": head_sha},
         )
-        head_rows = side_results(
-            head.extraction.rules,
-            head.analysis,
-            head.policy,
-            checkers,
-            recent_lines=recent["head"],
+        rows = compare_sides(
+            side_results(
+                head.base_extraction.rules,
+                base.analysis,
+                head.policy,
+                checkers,
+                recent_lines=_recent_lines(history, "base"),
+            ),
+            side_results(
+                head.extraction.rules,
+                head.analysis,
+                head.policy,
+                checkers,
+                recent_lines=_recent_lines(history, "head"),
+            ),
+            self.git.changed_files(base_sha, head_sha),
         )
-        rows = compare_sides(base_rows, head_rows, git.changed_files(resolved_base, resolved_head))
         assembled = assemble(
             mode="compare",
-            head_sha=resolved_head,
-            base_sha=resolved_base,
+            head_sha=head_sha,
+            base_sha=base_sha,
             head_only_reason=None,
             head_kind="pr_head",
             window_end=window_end,
@@ -150,19 +197,10 @@ def pipeline_run(
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
             python_files_found=bool(head.discovery.py_files),
-            notes=() if history is None else history.notes,
-            errors=context.internal_errors,
+            notes=_notes(history),
+            errors=self.context.internal_errors,
         )
-        publish(
-            assembled,
-            env=env,
-            repo=env.get("GITHUB_REPOSITORY", ""),
-            pr_number=_pr_number(env),
-            run_head_sha=resolved_head,
-            sarif_commit_sha=env.get("GITHUB_SHA", ""),
-            sarif_ref=env.get("GITHUB_REF", ""),
-            components=components,
-        )
+        self._publish(assembled, head_sha=head_sha)
         return AnalysisOutcome(
             fail_on=head.policy.effective_fail_on,
             head_only=False,
@@ -170,22 +208,128 @@ def pipeline_run(
             any_stale_met=assembled.result.counts.stale > 0,
             internal_error=bool(assembled.result.internal_errors),
         )
-    finally:
-        if owned:
-            git.close()
+
+    def head_only(
+        self,
+        *,
+        head_sha: str | None,
+        reason: Literal["shallow clone", "missing object", "no merge base"],
+        analyzed_pr_head: bool,
+    ) -> RunOutcome:
+        """The head side alone: a summary only, never a comment, and never a failing verdict."""
+        from conventiondrift.checkers import registry
+        from conventiondrift.rules.mapping import RuleExtractor
+
+        if head_sha is None:  # the head could not be resolved: nothing to analyse
+            return UsageErrorOutcome()
+        checkers = dict(self.components.checkers or registry())
+        extractor = self.components.extractor or RuleExtractor()
+        head = read_head(
+            git=self.git,
+            sha=head_sha,
+            mode="head-only",
+            inputs=_inputs(self.env),
+            checkers=checkers,
+            extractor=extractor,
+            base=None,
+            repo_root=self.repo_root,
+        )
+        window_end = self.git.commit_date(head_sha)
+        history = self._history(
+            window_end,
+            head.policy,
+            {"head": _site_lines(head.analysis)},
+            tips={"head": head_sha},
+        )
+        rows = compare_sides(
+            None,
+            side_results(
+                head.extraction.rules,
+                head.analysis,
+                head.policy,
+                checkers,
+                recent_lines=_recent_lines(history, "head"),
+            ),
+            (),
+        )
+        assembled = assemble(
+            mode="head-only",
+            head_sha=head_sha,
+            base_sha=None,
+            head_only_reason=reason,
+            head_kind="pr_head" if analyzed_pr_head else "checkout",
+            window_end=window_end,
+            policy=head.policy,
+            rule_results=rows,
+            instruction_files=head.discovery.instruction_files,
+            python_files_found=bool(head.discovery.py_files),
+            notes=_notes(history),
+            errors=self.context.internal_errors,
+        )
+        self._publish(assembled, head_sha=head_sha)
+        return AnalysisOutcome(
+            fail_on=head.policy.effective_fail_on,
+            head_only=True,
+            new_stale_met=assembled.result.counts.new_stale > 0,
+            any_stale_met=assembled.result.counts.stale > 0,
+            internal_error=bool(assembled.result.internal_errors),
+        )
+
+    def _history(
+        self,
+        window_end: datetime,
+        policy: Policy,
+        sites: Mapping[Side, Mapping[str, frozenset[int]]],
+        *,
+        tips: Mapping[Side, str],
+    ) -> HistoryResult | None:
+        """C8 over the sides that exist; a failure is reported and never becomes a verdict."""
+        from conventiondrift.history import GitHistory
+
+        window = window_for(window_end, policy.history_days)
+        try:
+            return (self.components.history or GitHistory()).recent(
+                self.git, window, sites, tips=tips
+            )
+        except ComponentError as exc:
+            self.context.internal_errors += (internal_error(exc),)
+            return None
+
+    def _publish(self, assembled: Assembled, *, head_sha: str) -> None:
+        self.context.explicit_fail_on = _inputs(self.env).fail_on
+        publish(
+            assembled,
+            env=self.env,
+            repo=self.env.get("GITHUB_REPOSITORY", ""),
+            pr_number=_pr_number(self.env),
+            run_head_sha=head_sha,
+            sarif_commit_sha=self.env.get("GITHUB_SHA", head_sha),
+            sarif_ref=self.env.get("GITHUB_REF", ""),
+            components=self.components,
+        )
+
+
+def _git_reader(components: Components, repo_root: Path) -> GitReaderProtocol:
+    from conventiondrift.gitread import GitReader
+
+    if components.git_reader is not None:
+        return components.git_reader(repo_root)
+    return GitReader(repo_root)
 
 
 def _revisions(
     argv: list[str], env: Mapping[str, str], *, entry: Literal["action", "cli"]
-) -> tuple[str | None, str]:
+) -> tuple[str | None, str | None]:
     """The base and head revisions this run asks git to resolve.
 
     Action mode reads only what the runner proves (I-5); the explicit-revision CLI syntax is
-    T-031's, so a CLI run here uses ``HEAD`` against the environment's base when present.
+    T-031's, so a CLI run uses ``HEAD`` against the environment's base when present.
     """
     if entry == "action":
         return env.get("GITHUB_BASE_SHA"), env.get("GITHUB_HEAD_SHA") or "HEAD"
-    return (argv[1] if len(argv) > 1 else None), (argv[2] if len(argv) > 2 else "HEAD")
+    base = argv[1] if len(argv) > 1 else None
+    head = argv[2] if len(argv) > 2 else "HEAD"
+    return base, head
 
 
 def _inputs(env: Mapping[str, str]) -> Inputs:
@@ -213,6 +357,12 @@ def _site_lines(analysis: Analysis) -> dict[str, frozenset[int]]:
     return {path: frozenset(found) for path, found in lines.items()}
 
 
-def _recent_lines(history: HistoryResult, side: str) -> list[tuple[str, int]]:
-    """The dated lines C9 reads for one side, sorted for a stable verdict input."""
+def _recent_lines(history: HistoryResult | None, side: Side) -> list[tuple[str, int]] | None:
+    """The dated lines C9 reads for one side; ``None`` is "recent unavailable" (I-13)."""
+    if history is None:
+        return None
     return sorted((path, line) for (dated_side, path, line) in history.recent if dated_side == side)
+
+
+def _notes(history: HistoryResult | None) -> tuple[str, ...]:
+    return () if history is None else history.notes

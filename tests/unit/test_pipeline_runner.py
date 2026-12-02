@@ -198,9 +198,11 @@ class Sinks:
 class Renderer:
     def __init__(self) -> None:
         self.previous: bool | None = None
+        self.result: Result | None = None
 
     def render(self, result: Result, *, previous_comment: bool) -> Rendered:
         self.previous = previous_comment
+        self.result = result
         return Rendered("comment body", "summary body", (), "{}", "{}", "text")
 
 
@@ -253,3 +255,105 @@ def test_the_same_pr_passes_when_the_gate_is_none() -> None:
     assert code == 0
     assert sinks.captured is not None
     assert sinks.captured.stale_count == 1  # still reported, just not gated
+
+
+class ShallowGit(TwoRevGit):
+    def is_shallow(self) -> bool:
+        return True
+
+
+class NoMergeBaseGit(TwoRevGit):
+    def merge_base(self, a: str, b: str) -> str | None:
+        return None
+
+
+class LosingBaseGit(TwoRevGit):
+    """The base object is absent from an otherwise complete clone."""
+
+    def resolve(self, rev: str) -> str:
+        from conventiondrift.errors import UnresolvableRevision
+
+        if rev == SHA_BASE:
+            raise UnresolvableRevision()
+        return super().resolve(rev)
+
+
+class RaisingHistory(HistoryDouble):
+    def recent(self, *args: object, **kwargs: object) -> HistoryResult:
+        from conventiondrift.errors import ComponentError
+
+        raise ComponentError("history", "history failed")
+
+
+def _head_only(
+    git: TwoRevGit, *, fail_on: str, history: HistoryDouble | None = None
+) -> tuple[int, Client, Sinks, Renderer]:
+    client, sinks, renderer = Client(), Sinks(), Renderer()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=history or HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": fail_on,
+    }
+    return run([], env, entry="action", components=components), client, sinks, renderer
+
+
+def test_a_shallow_clone_is_head_only_and_never_posts_a_comment() -> None:
+    code, client, sinks, renderer = _head_only(ShallowGit(), fail_on="new-stale")
+    assert code == 0  # head-only verdicts never fail the run (AC-F4.11, D-PM-11)
+    assert client.calls == []  # no lookup: there is no comment to look for
+    assert "publish" not in sinks.calls
+    assert "annotations" not in sinks.calls
+    assert sinks.calls == [
+        "artifact:report.json",
+        "artifact:results.sarif",
+        "outputs",
+        "summary",
+    ]
+    assert renderer.result is not None
+    assert renderer.result.mode == "head-only"
+    assert renderer.result.head_only_reason == "shallow clone"
+    assert renderer.result.base_sha is None
+    assert sinks.captured is not None
+    assert sinks.captured.new_stale_count == 0  # no base side, so no PR-caused case exists
+
+
+def test_a_missing_base_object_is_head_only_not_a_usage_error() -> None:
+    code, client, sinks, renderer = _head_only(LosingBaseGit(), fail_on="new-stale")
+    assert code == 0  # missing object is an availability fact, not a typo (provenance rule)
+    assert client.calls == []
+    assert renderer.result is not None
+    assert renderer.result.head_only_reason == "missing object"
+    assert sinks.captured is not None
+    assert sinks.captured.stale_count == 1  # the head rule is still reported
+
+
+def test_no_merge_base_is_head_only() -> None:
+    code, _client, sinks, renderer = _head_only(NoMergeBaseGit(), fail_on="any-stale")
+    assert code == 0
+    assert renderer.result is not None
+    assert renderer.result.head_only_reason == "no merge base"
+    assert sinks.captured is not None
+    assert sinks.captured.stale_count == 1
+
+
+def test_a_history_failure_under_a_gating_mode_still_exits_three() -> None:
+    code, _client, sinks, _renderer = _head_only(
+        ShallowGit(), fail_on="any-stale", history=RaisingHistory()
+    )
+    assert code == 3  # internal error beats a head-only exit 0 (SC-2.50)
+    assert sinks.captured is not None

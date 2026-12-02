@@ -40,22 +40,30 @@ def publish(
 
     The lookup is a separate step before any render (C12 ruling 1), so the renderer knows
     whether it updates or creates; it is never folded into the publish call.
+
+    Only a compare run has a PR comment to write: head-only and scan modes produce the summary,
+    the artifacts and the outputs, and emit no comment and no annotations (AC-F4.11, AC-E.8).
     """
     seam = components or default_components(assembled.context)
+    posts_comment = assembled.result.mode == "compare"
     github = client if client is not None else _client(seam, env)
-    previous, _note = github.lookup(repo=repo, pr_number=pr_number)
+    lookup = github.lookup(repo=repo, pr_number=pr_number) if posts_comment else (False, None)
+    previous, _note = lookup
     renderer = seam.renderer or DefaultRenderer(assembled.context)
     rendered = renderer.render(assembled.result, previous_comment=previous)
     sink = sinks if sinks is not None else (seam.sinks or _sinks(seam, env, github))
-    outcome, note = sink.publish(
-        repo=repo,
-        pr_number=pr_number,
-        run_head_sha=run_head_sha,
-        comment=rendered.comment,
-        sarif=rendered.sarif,
-        sarif_commit_sha=sarif_commit_sha,
-        sarif_ref=sarif_ref,
-    )
+    outcome: PublishOutcome = "skipped"
+    note: str | None = None
+    if posts_comment:
+        outcome, note = sink.publish(
+            repo=repo,
+            pr_number=pr_number,
+            run_head_sha=run_head_sha,
+            comment=rendered.comment,
+            sarif=rendered.sarif,
+            sarif_commit_sha=sarif_commit_sha,
+            sarif_ref=sarif_ref,
+        )
     # The two artifacts and the four GITHUB_OUTPUT values (I-9, AC-N3.13). An unwritten artifact
     # reports "" into its output rather than omitting the output, so a run always sets all four.
     report = sink.artifact(name="report.json", data=rendered.json.encode("utf-8"))
@@ -72,7 +80,8 @@ def publish(
     )
     sink.outputs(outputs)
     sink.summary_section(rendered.summary)
-    sink.annotations(rendered.annotations)
+    if posts_comment:
+        sink.annotations(rendered.annotations)
     return Published(outcome=outcome, note=note, rendered_comment=rendered.comment)
 
 

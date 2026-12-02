@@ -51,7 +51,8 @@ class HeadSide:
     discovery: Discovery
     extraction: Extraction
     analysis: Analysis
-    base: BaseSide
+    base: BaseSide | None
+    """The base material; ``None`` in head-only mode, where no base revision is read."""
     base_extraction: Extraction | None = None
     """The base side's rules, extracted here because extraction needs the one built policy.
 
@@ -68,7 +69,7 @@ def read_head(
     inputs: Inputs,
     checkers: Mapping[str, Checker],
     extractor: Extractor,
-    base: BaseSide,
+    base: BaseSide | None,
     repo_root: str,
     config_name: str = ".conventiondrift.yml",
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
@@ -80,23 +81,31 @@ def read_head(
     blob = entries.get(config_name)
     data = git.blob(blob[1], max_file_bytes or 1_048_576) if blob is not None else None
     config = parse_side_config(data) if data is not None else None
+    # I-13 SR-015: the phase token is the only proof head content may be read, and outside
+    # compare mode nothing can have been read from a base tree, so it can only say "unknown".
+    phase = base.phase if base is not None else base_phase_done(config_known=False)
     discovery = discover_tree(
-        base.phase, git, sha, excludes=excludes, paths=paths, max_file_bytes=max_file_bytes
+        phase, git, sha, excludes=excludes, paths=paths, max_file_bytes=max_file_bytes
     )
     head_material = PolicySide(
         config=config, instruction_files={f.path: f.data for f in discovery.instruction_files}
     )
-    base_material = PolicySide(
-        config=base.config,
-        instruction_files={f.path: f.data for f in base.discovery.instruction_files},
+    base_material = (
+        PolicySide(
+            config=base.config,
+            instruction_files={f.path: f.data for f in base.discovery.instruction_files},
+        )
+        if base is not None
+        else None
     )
+    # build_policy takes a base side in compare mode and only then (C5 check).
     policy = build_policy(
         mode, inputs, head=head_material, base=base_material if mode == "compare" else None
     )
     extraction = extractor.extract(discovery.instruction_files, policy, checkers)
     base_extraction = (
         extractor.extract(base.discovery.instruction_files, policy, checkers)
-        if mode == "compare"
+        if mode == "compare" and base is not None
         else None
     )
     analysis = analyze(
@@ -110,7 +119,7 @@ def read_head(
     # Compare-mode incremental base: content that did not change on the head side is reused from
     # the base analysis by identity, and an entry-point flip is what forces a re-analysis. An
     # unchanged run therefore does no second pass at all.
-    if mode == "compare":
+    if mode == "compare" and base is not None:
         changed = _changed_head_paths(git, base.sha, sha)
         flips = context_changed_paths(
             (f.path for f in discovery.py_files),
