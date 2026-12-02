@@ -104,3 +104,63 @@ def test_report_counts_split_stale_new_and_changed() -> None:
     counts = report_counts([base, changed])
     assert (counts.stale, counts.new_stale) == (2, 1)
     assert (counts.rules_changed, counts.rules_unchanged) == (1, 1)
+
+
+def test_an_ignored_rule_is_listed_but_cannot_count_or_gate() -> None:
+    """T-028 ruling: ignored rules keep their verdict but move neither counts nor exit code."""
+    from conventiondrift.model import Counts, Rule, RuleResult, SideResult
+    from conventiondrift.pipeline.builders import report_counts
+
+    def rule(text: str, *, ignored: bool) -> Rule:
+        return Rule("AGENTS.md:9", "AGENTS.md", 9, (), text, text, None, None, "", ignored, False)
+
+    stale = SideResult("stale", (), Counts(0, 0, 0), None, "no history")  # type: ignore[arg-type]
+    ignored = RuleResult(
+        "AGENTS.md:9",
+        rule("a", ignored=True),
+        rule("a", ignored=True),
+        stale,
+        stale,
+        (),
+        0,
+        False,
+        "made-stale-by-code",
+        (),
+        None,  # type: ignore[arg-type]
+    )
+    counted = RuleResult(
+        "AGENTS.md:10",
+        rule("b", ignored=False),
+        rule("b", ignored=False),
+        stale,
+        stale,
+        (),
+        0,
+        False,
+        "made-stale-by-code",
+        (),
+        None,  # type: ignore[arg-type]
+    )
+    counts = report_counts([ignored, counted])
+    assert (counts.stale, counts.new_stale) == (1, 1)  # the ignored rule contributed nothing
+    assert ignored.head_rule is not None and ignored.head_rule.ignored  # still listed
+
+
+def test_an_unavailable_window_renders_as_unavailable_not_as_zero() -> None:
+    from render_support import item, policy, result
+    from conventiondrift.pipeline.builders import render_context, window_for
+    from conventiondrift.render.summary import render_summary
+
+    window = window_for(None, 90)
+    context = render_context(
+        mode="compare",
+        analyzed_sha="b" * 40,
+        head_kind=None,
+        read_only_reason=None,
+        analyzer_python="3.11.7",
+        policy_source="base",
+        window=window,
+        python_files_found=True,
+    )
+    summary = render_summary(result([item()], the_policy=policy()), context)
+    assert "unavailable" in summary.lower()
