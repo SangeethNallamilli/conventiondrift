@@ -1,0 +1,255 @@
+"""S0-S5 end to end through ``core.run``: exit codes, comment, artifacts and outputs (T-028)."""
+
+from __future__ import annotations
+
+from collections.abc import Generator, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+
+from conventiondrift.checkers import registry
+from conventiondrift.components import (
+    ChangedFile,
+    Components,
+    GitReaderProtocol,
+    PublishOutcome,
+    Rendered,
+    SinkStatus,
+    TreeEntry,
+)
+from conventiondrift.core import run
+from conventiondrift.model import (
+    HistoryResult,
+    Outputs,
+    PyFile,
+    Result,
+    Side,
+    TrackedState,
+    Window,
+)
+from conventiondrift.rules.mapping import RuleExtractor
+
+SHA_BASE = "a" * 40
+SHA_HEAD = "b" * 40
+SHA_MERGE = "c" * 40
+WHEN = datetime(2026, 11, 12, 15, 4, 5, tzinfo=UTC)
+
+CONFIG = b"version: 1\nfail-on: none\n"
+INSTRUCTION = b"# Rules\n\nUse requests for HTTP calls.\n"
+
+
+def _py(option: str) -> bytes:
+    """Six real HTTP-client sites (a site is a call, not an import), clearing min-sites."""
+    if option == "requests":
+        return b"import requests\n" + b'requests.get("http://x")\n' * 6
+    return b"import urllib.request\n" + b'urllib.request.urlopen("http://x")\n' * 6
+
+
+@dataclass
+class TwoRevGit:
+    """A C3 reader over two trees: base (following) and head (contradicting)."""
+
+    files: dict[str, dict[str, bytes]] = field(
+        default_factory=lambda: {
+            SHA_BASE: {
+                "AGENTS.md": INSTRUCTION,
+                ".conventiondrift.yml": CONFIG,
+                "src/api/client.py": _py("requests"),
+            },
+            SHA_HEAD: {
+                "AGENTS.md": INSTRUCTION,
+                ".conventiondrift.yml": CONFIG,
+                "src/api/client.py": _py("urllib"),
+            },
+        }
+    )
+    closed: int = 0
+
+    def _blobs(self, sha: str) -> dict[str, bytes]:
+        return self.files[sha]
+
+    def _oid(self, sha: str, path: str) -> str:
+        return f"{path}@{sha[:8]}"
+
+    def resolve(self, rev: str) -> str:
+        if rev in (SHA_BASE, SHA_HEAD):
+            return rev
+        if rev == "HEAD":
+            return SHA_HEAD
+        from conventiondrift.errors import UnresolvableRevision
+
+        raise UnresolvableRevision()
+
+    def is_shallow(self) -> bool:
+        return False
+
+    def has_object(self, sha: str) -> bool:
+        return sha in self.files
+
+    def merge_base(self, a: str, b: str) -> str | None:
+        return SHA_MERGE
+
+    def commit_date(self, sha: str) -> datetime:
+        return WHEN
+
+    def first_parent_chain(self, sha: str, limit: int) -> Sequence[tuple[str, datetime]]:
+        return ()
+
+    def patches(self, from_sha: str | None, to_sha: str) -> Generator[bytes, None, None]:
+        yield from ()  # a full clone with no recent edits: an empty stream
+
+    def tree(self, sha: str) -> Sequence[TreeEntry]:
+        return tuple(
+            ("100644", self._oid(sha, path), len(data), path)
+            for path, data in sorted(self._blobs(sha).items())
+        )
+
+    def blob(self, oid: str, max_bytes: int) -> bytes:
+        path, short = oid.split("@", 1)
+        for sha, blobs in self.files.items():
+            if sha.startswith(short) and path in blobs:
+                return blobs[path]
+        raise KeyError(oid)
+
+    def changed_files(self, base: str, head: str) -> Sequence[ChangedFile]:
+        return (("M", None, "src/api/client.py"),)
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+class HistoryDouble:
+    """C8 double: no recent lines, so the verdicts come from overall adherence only."""
+
+    def recent(
+        self,
+        git: GitReaderProtocol | None,
+        window: Window,
+        sites: Mapping[Side, Mapping[str, frozenset[int]]],
+        *,
+        tips: Mapping[Side, str] = {},
+        scan_files: Sequence[PyFile] = (),
+        scan_tracked: Mapping[str, TrackedState] = {},
+        max_file_bytes: int | None = None,
+    ) -> HistoryResult:
+        return HistoryResult(recent=frozenset(), available=False, notes=(), stats={})
+
+
+class Client:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def lookup(self, *, repo: str, pr_number: int) -> tuple[bool, str | None]:
+        self.calls.append("lookup")
+        return False, None
+
+    def publish(
+        self,
+        *,
+        repo: str,
+        pr_number: int,
+        run_head_sha: str,
+        comment: str | None,
+        sarif: str | None,
+        sarif_commit_sha: str,
+        sarif_ref: str,
+    ) -> tuple[PublishOutcome, str | None]:
+        self.calls.append("publish")
+        return "posted", None
+
+
+class Sinks:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.captured: Outputs | None = None
+
+    def publish(
+        self,
+        *,
+        repo: str,
+        pr_number: int,
+        run_head_sha: str,
+        comment: str | None,
+        sarif: str | None,
+        sarif_commit_sha: str,
+        sarif_ref: str,
+    ) -> tuple[PublishOutcome, str | None]:
+        self.calls.append("publish")
+        return "posted", None
+
+    def artifact(self, *, name: str, data: bytes) -> Path | None:
+        self.calls.append(f"artifact:{name}")
+        return Path("artifact-dir") / name
+
+    def outputs(self, outputs: Outputs) -> SinkStatus:
+        self.calls.append("outputs")
+        self.captured = outputs
+        return "written"
+
+    def summary_section(self, text: str) -> SinkStatus:
+        self.calls.append("summary")
+        return "written"
+
+    def annotations(self, lines: Sequence[str]) -> SinkStatus:
+        self.calls.append("annotations")
+        return "written"
+
+
+class Renderer:
+    def __init__(self) -> None:
+        self.previous: bool | None = None
+
+    def render(self, result: Result, *, previous_comment: bool) -> Rendered:
+        self.previous = previous_comment
+        return Rendered("comment body", "summary body", (), "{}", "{}", "text")
+
+
+def _run(*, fail_on: str) -> tuple[int, Client, Sinks, Renderer]:
+    git = TwoRevGit()
+    client, sinks, renderer = Client(), Sinks(), Renderer()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": fail_on,
+    }
+    return run([], env, entry="action", components=components), client, sinks, renderer
+
+
+def test_a_pr_that_makes_a_rule_stale_fails_new_stale() -> None:
+    code, client, sinks, renderer = _run(fail_on="new-stale")
+    assert code == 1  # the head side is Stale and the PR caused it
+    # The sinks are the only writer; the client is read once, for the lookup.
+    assert client.calls == ["lookup"]
+    assert renderer.previous is False  # the lookup result reached the renderer
+    assert sinks.calls == [
+        "publish",
+        "artifact:report.json",
+        "artifact:results.sarif",
+        "outputs",
+        "summary",
+        "annotations",
+    ]
+    assert sinks.captured is not None
+    assert (sinks.captured.stale_count, sinks.captured.new_stale_count) == (1, 1)
+
+
+def test_the_same_pr_passes_when_the_gate_is_none() -> None:
+    code, _client, sinks, _renderer = _run(fail_on="none")
+    assert code == 0
+    assert sinks.captured is not None
+    assert sinks.captured.stale_count == 1  # still reported, just not gated

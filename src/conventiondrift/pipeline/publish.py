@@ -46,7 +46,7 @@ def publish(
     previous, _note = github.lookup(repo=repo, pr_number=pr_number)
     renderer = seam.renderer or DefaultRenderer(assembled.context)
     rendered = renderer.render(assembled.result, previous_comment=previous)
-    sink = sinks if sinks is not None else _sinks(seam, env, github)
+    sink = sinks if sinks is not None else (seam.sinks or _sinks(seam, env, github))
     outcome, note = sink.publish(
         repo=repo,
         pr_number=pr_number,

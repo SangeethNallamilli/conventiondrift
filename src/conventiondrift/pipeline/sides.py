@@ -52,6 +52,12 @@ class HeadSide:
     extraction: Extraction
     analysis: Analysis
     base: BaseSide
+    base_extraction: Extraction | None = None
+    """The base side's rules, extracted here because extraction needs the one built policy.
+
+    ``None`` outside compare mode. C10 must compare base rules with base sites: reusing the
+    head extraction for the base side silently reports head rules against base counts.
+    """
 
 
 def read_head(
@@ -88,6 +94,11 @@ def read_head(
         mode, inputs, head=head_material, base=base_material if mode == "compare" else None
     )
     extraction = extractor.extract(discovery.instruction_files, policy, checkers)
+    base_extraction = (
+        extractor.extract(base.discovery.instruction_files, policy, checkers)
+        if mode == "compare"
+        else None
+    )
     analysis = analyze(
         discovery.py_files,
         checkers=checkers,
@@ -109,7 +120,12 @@ def read_head(
         if not (changed | flips):
             analysis = base.analysis
     return HeadSide(
-        policy=policy, discovery=discovery, extraction=extraction, analysis=analysis, base=base
+        policy=policy,
+        discovery=discovery,
+        extraction=extraction,
+        analysis=analysis,
+        base=base,
+        base_extraction=base_extraction,
     )
 
 
