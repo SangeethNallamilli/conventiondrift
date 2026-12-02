@@ -844,6 +844,10 @@ _CLOSE_ERROR_MAX = 120
 _REPORT_SLOT: "queue.Queue[str]" = queue.Queue(maxsize=1)
 _REPORTER_LOCK = threading.Lock()
 _REPORTER_STARTED = False
+_REPORTS_LOCK = threading.Lock()
+_REPORTS_QUEUED = 0  # lines accepted into the slot
+_REPORTS_DELIVERED = 0  # lines whose write attempt finished (counted in finally)
+_REPORTS_DROPPED = 0  # lines refused because the slot was full
 
 
 def _close_report_line(exc: BaseException) -> str:
@@ -856,20 +860,37 @@ def _close_report_line(exc: BaseException) -> str:
 
 def _reporter_loop() -> None:
     """Deliver close reports from one slot; the writer must never block a close."""
+    global _REPORTS_DELIVERED
     while True:
         text = _REPORT_SLOT.get()
-        if sys.is_finalizing():  # shutdown: diagnostics go silent, never block or emit
-            return
-        with contextlib.suppress(Exception):  # best effort: never a bound
-            sys.stderr.write(text)
-            sys.stderr.flush()
+        try:
+            if sys.is_finalizing():  # shutdown: diagnostics go silent, never block or emit
+                return
+            with contextlib.suppress(Exception):  # best effort: never a bound
+                sys.stderr.write(text)
+                sys.stderr.flush()
+        finally:
+            with _REPORTS_LOCK:
+                _REPORTS_DELIVERED += 1
 
 
 def _drain_close_reports(timeout: float = 1.0) -> None:
-    """Test hook: wait (bounded) until the queued report has been delivered."""
+    """Test hook: wait (bounded) until every queued report is delivered or dropped.
+
+    An empty slot does not mean the write finished: the reporter takes the line and
+    writes afterwards. Delivery is tracked with monotone counters instead, so the
+    drain cannot return mid-write.
+    """
+    with _REPORTS_LOCK:
+        target = _REPORTS_QUEUED
+        if not _REPORTER_STARTED:  # failed start: nothing can deliver, do not burn the timeout
+            return
     deadline = time.monotonic() + timeout
-    while not _REPORT_SLOT.empty() and time.monotonic() < deadline:
-        time.sleep(0.005)
+    while time.monotonic() < deadline:
+        with _REPORTS_LOCK:
+            if _REPORTS_DELIVERED >= target:  # every queued line has had its write attempt
+                return
+        time.sleep(0.002)
 
 
 def _report_close_error(exc: BaseException) -> None:
@@ -883,23 +904,38 @@ def _report_close_error(exc: BaseException) -> None:
     close's deadline. The queue drops a line when its slot is taken, and the daemon may lose a
     line at interpreter exit - diagnostics are best effort, never a bound.
     """
-    global _REPORTER_STARTED
+    global _REPORTS_QUEUED, _REPORTS_DROPPED
     if sys.is_finalizing():  # TE/Macroscope ruling: silence at shutdown is the contract
         return
     try:
-        _REPORT_SLOT.put_nowait(_close_report_line(exc))
-    except queue.Full:
-        return
+        line = _close_report_line(exc)
     except BaseException:  # noqa: BLE001 - reporting must never break the close path
         return
-    if _REPORTER_STARTED:
+    if not _ensure_reporter():  # a refused start must never poison the slot: drop the line
+        with _REPORTS_LOCK:
+            _REPORTS_DROPPED += 1
         return
+    with _REPORTS_LOCK:
+        try:
+            _REPORT_SLOT.put_nowait(line)
+        except queue.Full:
+            _REPORTS_DROPPED += 1
+            return
+        _REPORTS_QUEUED += 1
+
+
+def _ensure_reporter() -> bool:
+    """Start the one lazy reporter daemon exactly once; True when a reporter can deliver."""
+    global _REPORTER_STARTED
     with _REPORTER_LOCK:
+        if _REPORTER_STARTED:
+            return True
         try:
             threading.Thread(target=_reporter_loop, daemon=True).start()
-            _REPORTER_STARTED = True
-        except RuntimeError:  # no thread to be had (shutdown or OS refusal): drop the line
-            return
+        except RuntimeError:  # no thread to be had (shutdown or OS refusal)
+            return False
+        _REPORTER_STARTED = True
+        return True
 
 
 def _close_raw(raw: object) -> None:
