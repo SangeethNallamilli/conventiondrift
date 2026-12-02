@@ -1,0 +1,69 @@
+"""S3: per-rule side results with scope/option filtering, then C10's comparison."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+
+from conventiondrift.checkers.pool import Analysis
+from conventiondrift.compare import RuleSide, compare
+from conventiondrift.components import Checker
+from conventiondrift.errors import ComponentError
+from conventiondrift.model import Policy, Rule, RuleResult, Site
+from conventiondrift.verdicts import side_result
+
+__all__ = ["compare_sides", "rule_sites", "side_results"]
+
+
+def rule_sites(rule: Rule, analysis: Analysis) -> tuple[Site, ...]:
+    """The checker's sites that fall inside the rule's scope directory.
+
+    C9 counts every site it is given, so the scope filter is the caller's job (I-13): a rule
+    scoped to ``src`` must never be judged by a site under ``tests``.
+    """
+    if rule.checker is None:
+        return ()
+    sites = analysis.sites(rule.checker)
+    if not rule.scope_dir:
+        return sites
+    prefix = f"{rule.scope_dir}/"
+    return tuple(site for site in sites if site.file.startswith(prefix))
+
+
+def side_results(
+    rules: Iterable[Rule],
+    analysis: Analysis,
+    policy: Policy,
+    checkers: Mapping[str, Checker],
+    *,
+    recent_lines: Iterable[tuple[str, int]] | None = None,
+) -> tuple[RuleSide, ...]:
+    """One ``(Rule, SideResult)`` per rule, with the checker's options applied per side."""
+    out: list[RuleSide] = []
+    for rule in rules:
+        # Options are the checker's own (I-10); CheckerPolicy carries only enabled/script_paths,
+        # which analysis already applied. S3 must not re-filter by them (double-apply).
+        checker = checkers.get(rule.checker) if rule.checker is not None else None
+        options = frozenset(checker.options) if checker is not None else frozenset()
+        try:
+            verdict = side_result(
+                rule,
+                rule_sites(rule, analysis),
+                options=options,
+                recent_lines=recent_lines,
+                thresholds=policy.thresholds,
+            )
+        except ValueError as exc:
+            # decide() raises for impossible thresholds; that is a component failure, never a
+            # verdict (T-028). Per rule, so one bad rule cannot stop the whole side.
+            raise ComponentError("verdicts", "invalid verdict thresholds") from exc
+        out.append((rule, verdict))
+    return tuple(out)
+
+
+def compare_sides(
+    base: Sequence[RuleSide] | None,
+    head: Sequence[RuleSide],
+    changed_files: Sequence[tuple[str, str | None, str]],
+) -> tuple[RuleResult, ...]:
+    """C10 over the two sides; ``base=None`` in head-only and scan modes."""
+    return compare(base, head, changed_files)
