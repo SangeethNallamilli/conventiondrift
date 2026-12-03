@@ -50,6 +50,9 @@ def pipeline_run(
     """
     if entry == "action" and env.get("GITHUB_EVENT_NAME") == REFUSED_EVENT:
         return RefusedTriggerOutcome()
+    # The requested fail-on is recorded before anything can fail: an internal error anywhere
+    # later must still gate as the input asked (I-4, D-PM-32), never fail open as "none".
+    context.explicit_fail_on = _inputs(env).fail_on
     repo_root = Path(env.get("GITHUB_WORKSPACE") or ".")
     owned = components.git_reader is None
     git = _git_reader(components, repo_root)
@@ -415,7 +418,6 @@ class _Run:
             return None
 
     def _publish(self, assembled: Assembled, *, head_sha: str) -> None:
-        self.context.explicit_fail_on = _inputs(self.env).fail_on
         publish(
             assembled,
             env=self.env,

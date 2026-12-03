@@ -634,3 +634,74 @@ def test_a_pull_request_target_trigger_is_refused_before_anything_is_read() -> N
     }
     assert run([], env, entry="action", components=components) == 4
     assert (client.calls, sinks.calls) == ([], [])  # refused before any read or write
+
+
+class BrokenTreeGit(TwoRevGit):
+    """The tree read fails: a component error before any report is assembled."""
+
+    def tree(self, sha: str) -> Sequence[TreeEntry]:
+        from conventiondrift.errors import ComponentError
+
+        raise ComponentError("discover", "tree read failed")
+
+
+def test_an_error_before_publish_still_honours_a_gating_fail_on() -> None:
+    client, sinks = Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: BrokenTreeGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": "new-stale",
+    }
+    # Fail closed: the input asked for gating, so an internal error is exit 3, never 0.
+    assert run([], env, entry="action", components=components) == 3
+
+
+def test_a_comment_opt_out_posts_nothing_and_still_reports() -> None:
+    client, sinks = Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: TwoRevGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": "none",
+        "INPUT_COMMENT": "false",
+        "INPUT_SARIF": "false",
+    }
+    assert run([], env, entry="action", components=components) == 0
+    assert client.calls == []  # no lookup: nothing is posted
+    assert "publish" not in sinks.calls
+    assert sinks.calls == [
+        "artifact:report.json",
+        "artifact:results.sarif",
+        "outputs",
+        "summary",
+        "annotations",
+    ]

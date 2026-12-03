@@ -45,7 +45,14 @@ def publish(
     the artifacts and the outputs, and emit no comment and no annotations (AC-F4.11, AC-E.8).
     """
     seam = components or default_components(assembled.context)
-    posts_comment = assembled.result.mode == "compare"
+    policy = assembled.result.policy
+    # The Action inputs can turn the comment and the SARIF upload off (I-5, I-6). A run must
+    # never create or update a comment the caller opted out of, and never upload a SARIF body.
+    posts_comment = assembled.result.mode == "compare" and policy.comment
+    uploads_sarif = assembled.result.mode == "compare" and policy.sarif
+    # Annotations are the workflow warnings for findings, not part of the comment: they follow
+    # the mode, so opting out of the comment does not silence them (AC-F5.2, AC-F5.3).
+    posts_annotations = assembled.result.mode == "compare"
     github = client if client is not None else _client(seam, env)
     lookup = github.lookup(repo=repo, pr_number=pr_number) if posts_comment else (False, None)
     previous, _note = lookup
@@ -54,13 +61,13 @@ def publish(
     sink = sinks if sinks is not None else (seam.sinks or _sinks(seam, env, github))
     outcome: PublishOutcome = "skipped"
     note: str | None = None
-    if posts_comment:
+    if posts_comment or uploads_sarif:
         outcome, note = sink.publish(
             repo=repo,
             pr_number=pr_number,
             run_head_sha=run_head_sha,
-            comment=rendered.comment,
-            sarif=rendered.sarif,
+            comment=rendered.comment if posts_comment else None,
+            sarif=rendered.sarif if uploads_sarif else None,
             sarif_commit_sha=sarif_commit_sha,
             sarif_ref=sarif_ref,
         )
@@ -80,7 +87,7 @@ def publish(
     )
     sink.outputs(outputs)
     sink.summary_section(rendered.summary)
-    if posts_comment:
+    if posts_annotations:
         sink.annotations(rendered.annotations)
     return Published(outcome=outcome, note=note, rendered_comment=rendered.comment)
 
