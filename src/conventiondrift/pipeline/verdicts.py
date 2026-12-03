@@ -8,7 +8,7 @@ from conventiondrift.checkers.pool import Analysis
 from conventiondrift.compare import RuleSide, compare
 from conventiondrift.components import Checker
 from conventiondrift.errors import ComponentError
-from conventiondrift.model import Policy, Rule, RuleResult, Site
+from conventiondrift.model import ConflictIndex, Policy, Rule, RuleResult, Site
 from conventiondrift.verdicts import side_result
 
 __all__ = ["compare_sides", "rule_sites", "side_results"]
@@ -40,6 +40,9 @@ def side_results(
     """One ``(Rule, SideResult)`` per rule, with the checker's options applied per side."""
     out: list[RuleSide] = []
     for rule in rules:
+        # I-13: a disabled rule is dropped before C9 — it gets no verdict, so it can never gate.
+        if rule.disabled:
+            continue
         # Options are the checker's own (I-10); CheckerPolicy carries only enabled/script_paths,
         # which analysis already applied. S3 must not re-filter by them (double-apply).
         checker = checkers.get(rule.checker) if rule.checker is not None else None
@@ -66,6 +69,19 @@ def compare_sides(
     base: Sequence[RuleSide] | None,
     head: Sequence[RuleSide],
     changed_files: Sequence[tuple[str, str | None, str]],
+    *,
+    base_conflicts: ConflictIndex | None = None,
+    head_conflicts: ConflictIndex | None = None,
 ) -> tuple[RuleResult, ...]:
-    """C10 over the two sides; ``base=None`` in head-only and scan modes."""
-    return compare(base, head, changed_files)
+    """C10 over the two sides; ``base=None`` in head-only and scan modes.
+
+    ``base_conflicts``/``head_conflicts`` are C6's indexes for each side. Without them every
+    rule reports no conflicts, which reads as "checked and clean" when C6 simply never ran.
+    """
+    return compare(
+        base,
+        head,
+        changed_files,
+        base_conflicts=base_conflicts,
+        head_conflicts=head_conflicts,
+    )

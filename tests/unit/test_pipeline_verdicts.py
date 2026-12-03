@@ -124,3 +124,51 @@ def test_impossible_thresholds_surface_as_a_component_error() -> None:
         )
     assert caught.value.component == "verdicts"
     assert "AGENTS.md:9" in caught.value.message  # the failing rule is named, not anonymous
+
+
+def test_a_disabled_rule_gets_no_verdict_and_cannot_gate() -> None:
+    """I-13: a disabled rule is dropped before C9, so it can never produce a Stale finding."""
+    from dataclasses import replace
+
+    from conventiondrift.pipeline.builders import report_counts
+
+    rule = replace(_rule(scope="src"), disabled=True)
+    rows = side_results([rule], _analysis(*_sites("urllib")), _policy(), registry())
+    assert rows == ()  # no verdict at all, not a Not-verifiable placeholder
+    counts = report_counts(compare_sides(None, rows, ()))
+    assert (counts.stale, counts.new_stale) == (0, 0)
+
+
+def test_c6_conflicts_reach_the_compared_result() -> None:
+    """C10 must be told each side's ConflictIndex, or every rule reads as conflict-free."""
+    from dataclasses import replace
+
+    from conventiondrift.model import ConflictIndex, Rule, RuleMatch
+
+    preferred = _rule(scope="src")
+    prohibited = replace(
+        preferred,
+        id="AGENTS.md:12",
+        line=12,
+        text="Do not use requests for HTTP calls",
+        normalized_text="do not use requests for http calls",
+        match=RuleMatch(frozenset(), frozenset({"requests"}), 1),
+    )
+    index = ConflictIndex(
+        ids=((prohibited.id,), (preferred.id,)),
+        keys=(
+            ("http-client", frozenset(), frozenset({"requests"}), "src"),
+            ("http-client", frozenset({"requests"}), frozenset(), "src"),
+        ),
+        adjacent=((1,), (0,)),
+    )
+    rows = compare_sides(
+        side_results([preferred], _analysis(*_sites("urllib")), _policy(), registry()),
+        side_results([prohibited], _analysis(*_sites("urllib")), _policy(), registry()),
+        (("M", None, "src/a.py"),),
+        base_conflicts=index,
+        head_conflicts=index,
+    )
+    assert isinstance(prohibited, Rule)
+    assert [row.conflict_with for row in rows if row.conflict_with]
+    assert all(row.conflict_with_total >= 1 for row in rows if row.conflict_with)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from conventiondrift.checkers.pool import Analysis, analyze, context_changed_paths
@@ -102,16 +102,19 @@ def read_head(
     policy = build_policy(
         mode, inputs, head=head_material, base=base_material if mode == "compare" else None
     )
-    extraction = extractor.extract(discovery.instruction_files, policy, checkers)
+    # I-6/I-10: a checker the policy disables must not run at all, so its sites, its failures
+    # and its rules cannot reach the report or the gate.
+    enabled = _enabled_checkers(checkers, policy)
+    extraction = extractor.extract(discovery.instruction_files, policy, enabled)
     base_extraction = (
-        extractor.extract(base.discovery.instruction_files, policy, checkers)
+        extractor.extract(base.discovery.instruction_files, policy, enabled)
         if mode == "compare" and base is not None
         else None
     )
     analysis = analyze(
         discovery.py_files,
-        checkers=checkers,
-        is_script=lambda _path: False,
+        checkers=enabled,
+        is_script=_is_script(policy),
         entry_points=discovery.entry_points,
         manifests=discovery.manifest_files,
         repo_root=repo_root,
@@ -126,7 +129,7 @@ def read_head(
             discovery.entry_points,
             base.discovery.entry_points,
         )
-        if not (changed | flips):
+        if changed is not None and not (changed | flips):
             analysis = base.analysis
     return HeadSide(
         policy=policy,
@@ -138,11 +141,16 @@ def read_head(
     )
 
 
-def _changed_head_paths(git: TreeReader, base_sha: str, head_sha: str) -> frozenset[str]:
-    """Head paths that may differ from base: added, modified, renamed-to, copied-to."""
+def _changed_head_paths(git: TreeReader, base_sha: str, head_sha: str) -> frozenset[str] | None:
+    """Head paths that may differ from base, or ``None`` when the reader cannot say.
+
+    ``None`` must never be read as "nothing changed": a reader without ``changed_files`` cannot
+    prove the head analysis equals the base one, so the caller keeps the fresh head analysis
+    instead of reporting base counts for a different head.
+    """
     changes = getattr(git, "changed_files", None)
     if changes is None:
-        return frozenset()
+        return None
     return frozenset(new for status, _old, new in changes(base_sha, head_sha) if new)
 
 
@@ -172,10 +180,47 @@ def read_base(
     )
     analysis = analyze(
         discovery.py_files,
-        checkers=checkers,
-        is_script=lambda _path: False,
+        checkers=_enabled_from_config(checkers, config),
+        is_script=_is_script_from_config(config),
         entry_points=discovery.entry_points,
         manifests=discovery.manifest_files,
         repo_root=repo_root,
     )
     return BaseSide(phase=phase, sha=sha, config=config, discovery=discovery, analysis=analysis)
+
+
+def _is_script_from_config(config: SideConfig | None) -> Callable[[str], bool]:
+    """The script matcher for a side whose effective policy is not built yet (base, S1)."""
+    from conventiondrift.discover.globmatch import GlobSet
+    from conventiondrift.policy.config import DEFAULT_LOGGING_SCRIPT_PATHS
+
+    logging = config.checkers.get("logging") if config is not None else None
+    patterns = logging.script_paths if logging is not None else DEFAULT_LOGGING_SCRIPT_PATHS
+    globs = GlobSet(patterns)
+    return lambda path: globs.excludes(path)
+
+
+def _enabled_checkers(checkers: Mapping[str, Checker], policy: Policy) -> dict[str, Checker]:
+    """The checkers the effective policy enables; a disabled one never runs (I-6, I-10)."""
+    disabled = {cid for cid, settings in policy.checkers.items() if not settings.enabled}
+    return {cid: checker for cid, checker in checkers.items() if cid not in disabled}
+
+
+def _enabled_from_config(
+    checkers: Mapping[str, Checker], config: SideConfig | None
+) -> dict[str, Checker]:
+    """The checkers a side's own config enables, before the effective policy exists (S1)."""
+    if config is None:
+        return dict(checkers)
+    disabled = {cid for cid, settings in config.checkers.items() if not settings.enabled}
+    return {cid: checker for cid, checker in checkers.items() if cid not in disabled}
+
+
+def _is_script(policy: Policy) -> Callable[[str], bool]:
+    """Whether a path matches the logging checker's ``script-paths`` (I-6 B2)."""
+    from conventiondrift.discover.globmatch import GlobSet
+
+    logging = policy.checkers.get("logging")
+    paths = logging.script_paths if logging is not None else ()
+    globs = GlobSet(paths)
+    return lambda path: globs.excludes(path)

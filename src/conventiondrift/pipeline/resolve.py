@@ -63,7 +63,10 @@ def resolve_mode(
     # error (exit 2). An environment-supplied one is the shallow-cloud case and stays head-only
     # with "missing object". Shallow is checked first, because there a typo and an absent object
     # are indistinguishable (do not "simplify" this back into one rule).
-    unresolved = missing_object or not base_available or base is None or merge_base is None
+    # Only a revision that did not RESOLVE is a usage error. Two revisions that both resolve but
+    # share no ancestor are unrelated histories: that is an availability fact (head-only, "no
+    # merge base"), not a typo the user typed.
+    unresolved = missing_object or not base_available or base is None
     if explicit_revs and unresolved:
         return Resolved("head-only", usage_error=True, analyzed_pr_head=pr_head_present)
     if missing_object or not base_available:

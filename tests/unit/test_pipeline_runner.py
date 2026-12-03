@@ -705,3 +705,38 @@ def test_a_comment_opt_out_posts_nothing_and_still_reports() -> None:
         "summary",
         "annotations",
     ]
+
+
+class UnavailableHistory(HistoryDouble):
+    """C8 ran and reported that recent adherence is unavailable (no history)."""
+
+    def recent(self, *args: object, **kwargs: object) -> HistoryResult:
+        return HistoryResult(recent=frozenset(), available=False, notes=("no history",), stats={})
+
+
+def test_an_unavailable_window_is_reported_as_no_history_not_as_no_sites() -> None:
+    renderer = Renderer()
+    components = Components(
+        git_reader=lambda _root: TwoRevGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=UnavailableHistory(),
+        renderer=renderer,
+        github_client=lambda _url, _token: Client(),
+        sinks=Sinks(),
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": "none",
+    }
+    run([], env, entry="action", components=components)
+    assert renderer.result is not None
+    sides = [r.head for r in renderer.result.rule_results if r.head is not None]
+    assert sides and {s.recent_unavailable_reason for s in sides} == {"no history"}

@@ -9,6 +9,8 @@ from conventiondrift.core import BasePhaseDone
 from conventiondrift.discover import Discovery
 from conventiondrift.model import Policy
 from conventiondrift.pipeline.sides import BaseSide, read_base, read_head
+from conventiondrift.policy import Inputs
+from conventiondrift.rules.mapping import RuleExtractor
 
 SHA = "a" * 40
 FILES = {
@@ -132,3 +134,74 @@ def test_an_unchanged_compare_reuses_the_base_analysis_object() -> None:
         repo_root="/repo",
     )
     assert head.analysis is base.analysis
+
+
+def test_print_in_a_script_path_is_not_a_logging_site() -> None:
+    """I-6 B2: `script-paths` says where `print` is allowed, so a script's print is not a site."""
+    files = {
+        "AGENTS.md": b"# Rules\n\nUse logging.\n",
+        ".conventiondrift.yml": b"version: 1\nfail-on: none\n",
+        "src/app.py": b'print("x")\n',
+        "scripts/tool.py": b'print("allowed in a script")\n',
+    }
+    base = read_base(git=FakeGit(files), sha=SHA, checkers=registry(), repo_root="/repo")
+    head = read_head(
+        git=FakeGit(files),
+        sha=SHA,
+        mode="head-only",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=None,
+        repo_root="/repo",
+    )
+    files_with_sites = {site.file for site in head.analysis.sites("logging")}
+    assert "src/app.py" in files_with_sites
+    assert "scripts/tool.py" not in files_with_sites
+    assert base.analysis.files_parsed == 2  # both files were still analysed
+
+
+def test_a_disabled_checker_does_not_run() -> None:
+    """I-6: `checkers.logging.enabled: false` must keep the logging checker out entirely."""
+    files = {
+        "AGENTS.md": b"# Rules\n\nUse logging.\n",
+        ".conventiondrift.yml": (
+            b"version: 1\nfail-on: none\ncheckers:\n  logging:\n    enabled: false\n"
+        ),
+        "src/app.py": b'print("x")\n',
+    }
+    head = read_head(
+        git=FakeGit(files),
+        sha=SHA,
+        mode="head-only",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=None,
+        repo_root="/repo",
+    )
+    assert "logging" not in head.analysis.checker_ids()
+    assert head.analysis.sites("logging") == ()
+
+
+def test_a_reader_without_changed_files_keeps_the_head_analysis() -> None:
+    """Reuse must be proven; an unprovable comparison keeps the fresh head analysis."""
+    files = {"AGENTS.md": b"# r\n", "src/app.py": b"import requests\n"}
+    base = read_base(git=FakeGit(files), sha=SHA, checkers=registry(), repo_root="/repo")
+
+    class Blind(FakeGit):
+        """No changed_files attribute at all, like a reader that cannot report paths."""
+
+        changed_files = None
+
+    head = read_head(
+        git=Blind(files),
+        sha=SHA,
+        mode="compare",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=base,
+        repo_root="/repo",
+    )
+    assert head.analysis is not base.analysis

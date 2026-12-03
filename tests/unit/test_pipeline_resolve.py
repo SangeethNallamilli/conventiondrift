@@ -59,10 +59,34 @@ def test_scan_needs_the_explicit_verb_and_is_never_inferred_in_action_mode() -> 
 
 
 def test_an_explicit_unresolvable_rev_is_a_usage_error_not_head_only() -> None:
+    # The runner reports a revision that did not resolve as missing_object (see _Facts.read).
     resolved = resolve_mode(
-        argv=[], entry="cli", base="typo", head="pr", merge_base=None, explicit_revs=True
+        argv=[],
+        entry="cli",
+        base="typo",
+        head="pr",
+        merge_base=None,
+        missing_object=True,
+        explicit_revs=True,
     )
     assert resolved.usage_error is True
+
+
+def test_explicit_revisions_with_no_common_ancestor_are_head_only_not_a_usage_error() -> None:
+    """Unrelated histories both resolved: an availability fact, not a typo (exit 0, head-only)."""
+    resolved = resolve_mode(
+        argv=[],
+        entry="cli",
+        base="a" * 40,
+        head="b" * 40,
+        merge_base=None,
+        explicit_revs=True,
+    )
+    assert (resolved.usage_error, resolved.mode, resolved.head_only_reason) == (
+        False,
+        "head-only",
+        "no merge base",
+    )
 
 
 def test_an_environment_unresolvable_rev_stays_head_only_missing_object() -> None:

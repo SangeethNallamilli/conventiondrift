@@ -198,6 +198,8 @@ class _Run:
                 recent_lines=_recent_lines(history, "head"),
             ),
             self.git.changed_files(base_sha, head_sha),
+            base_conflicts=head.base_extraction.conflict_lookup,
+            head_conflicts=head.extraction.conflict_lookup,
         )
         assembled = assemble(
             mode="compare",
@@ -209,8 +211,12 @@ class _Run:
             policy=head.policy,
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
+            skipped=head.discovery.skipped,
+            markers=head.extraction.unattached_markers,
+            conflicts=head.extraction.conflicts,
+            conflicts_incomplete=head.extraction.conflicts_dropped,
             python_files_found=bool(head.discovery.py_files),
-            notes=_notes(history),
+            notes=(*head.discovery.notes, *head.policy.notes, *_notes(history)),
             errors=self.context.internal_errors,
         )
         self._publish(assembled, head_sha=head_sha)
@@ -265,6 +271,7 @@ class _Run:
                 recent_lines=_recent_lines(history, "head"),
             ),
             (),
+            head_conflicts=head.extraction.conflict_lookup,
         )
         assembled = assemble(
             mode="head-only",
@@ -276,8 +283,12 @@ class _Run:
             policy=head.policy,
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
+            skipped=head.discovery.skipped,
+            markers=head.extraction.unattached_markers,
+            conflicts=head.extraction.conflicts,
+            conflicts_incomplete=head.extraction.conflicts_dropped,
             python_files_found=bool(head.discovery.py_files),
-            notes=_notes(history),
+            notes=(*head.discovery.notes, *head.policy.notes, *_notes(history)),
             errors=self.context.internal_errors,
         )
         self._publish(assembled, head_sha=head_sha)
@@ -344,10 +355,15 @@ class _Run:
                     recent_lines=_recent_lines(history, "head"),
                 ),
                 (),
+                head_conflicts=extraction.conflict_lookup,
             ),
             instruction_files=found.discovery.instruction_files,
+            skipped=found.discovery.skipped,
+            markers=extraction.unattached_markers,
+            conflicts=extraction.conflicts,
+            conflicts_incomplete=extraction.conflicts_dropped,
             python_files_found=bool(found.discovery.py_files),
-            notes=_notes(history),
+            notes=(*found.discovery.notes, *policy.notes, *_notes(history)),
             errors=self.context.internal_errors,
         )
         self._publish(assembled, head_sha=head_sha or "")
@@ -480,7 +496,8 @@ def _site_lines(analysis: Analysis) -> dict[str, frozenset[int]]:
 
 def _recent_lines(history: HistoryResult | None, side: Side) -> list[tuple[str, int]] | None:
     """The dated lines C9 reads for one side; ``None`` is "recent unavailable" (I-13)."""
-    if history is None:
+    if history is None or not history.available:
+        # An unavailable window is a modelled state (I-14): never report "no recent sites".
         return None
     return sorted((path, line) for (dated_side, path, line) in history.recent if dated_side == side)
 
