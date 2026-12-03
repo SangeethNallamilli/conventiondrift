@@ -156,8 +156,9 @@ def _occurrences(text: str, needle: str) -> list[int]:
 
 def test_the_promotion_arms_squash_auto_merge_with_a_signed_body() -> None:
     """Owner rule 2026-12-03: once the DevOps-fired counted run goes green, the promotion lands
-    by itself. The squash message is the PR title plus body, so the body must carry the
-    Signed-off-by that main's push-time dco job checks on the promoted commit."""
+    by itself. The squash message is the PR title plus body, so the body carries the
+    Signed-off-by so the promoted commit stays DCO-signed - ci.yml's dco job skips push to
+    main, so on main that line is convention, not an enforced gate."""
     promotion = _steps()[1]
     assert "gh pr create" in promotion
     assert 'gh pr merge "$pr" --repo "$REPO" --auto --squash' in promotion
