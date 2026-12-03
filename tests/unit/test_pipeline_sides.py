@@ -289,3 +289,45 @@ def test_policy_is_still_built_once_when_the_scope_inputs_are_set() -> None:
     )
     assert head.policy.excludes
     assert "docs/**" in head.policy.excludes
+
+
+def test_the_scope_re_walks_once_when_the_policy_composes_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Defence in depth: if the built policy widens the scope, C4 re-walks exactly once.
+
+    The current composition makes ``scope_for`` and ``Policy.excludes`` equal, so this branch is
+    unreachable today; the test drives it through the seam so a future composition change cannot
+    silently leave the walk on the old scope.
+    """
+    from dataclasses import replace
+
+    from conventiondrift.discover import discover_tree as real
+    from conventiondrift.policy import build_policy as real_build
+
+    calls: list[dict[str, object]] = []
+
+    def spy(*args: object, **kwargs: object) -> object:
+        calls.append(dict(kwargs))
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    def widening(*args: object, **kwargs: object) -> object:
+        policy = real_build(*args, **kwargs)  # type: ignore[arg-type]
+        return replace(policy, excludes=(*policy.excludes, "extra/**"))
+
+    monkeypatch.setattr("conventiondrift.pipeline.sides.discover_tree", spy)
+    monkeypatch.setattr("conventiondrift.pipeline.sides.build_policy", widening)
+    files = {"AGENTS.md": b"# r\n", ".conventiondrift.yml": b"version: 1\nfail-on: none\n"}
+    head = read_head(
+        git=FakeGit(files),
+        sha=SHA,
+        mode="head-only",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=None,
+        repo_root="/repo",
+    )
+    assert len(calls) == 2  # the provisional walk, then one re-walk with the policy's scope
+    assert "extra/**" in calls[1]["excludes"]  # type: ignore[operator]
+    assert "extra/**" in head.policy.excludes
