@@ -1,0 +1,108 @@
+"""S5: C12 lookup, then render, then the sinks (T-028; C12 ruling 1)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from conventiondrift.components import Components, GitHubClient, PublishOutcome, Sinks
+from conventiondrift.model import Outputs
+from conventiondrift.pipeline.assemble import Assembled
+from conventiondrift.pipeline.wiring import default_components
+from conventiondrift.render.default import DefaultRenderer
+
+__all__ = ["Published", "publish"]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Published:
+    """What S5 did, for the run's notes and exit status."""
+
+    outcome: PublishOutcome
+    note: str | None
+    rendered_comment: str | None
+
+
+def publish(
+    assembled: Assembled,
+    *,
+    env: Mapping[str, str],
+    repo: str,
+    pr_number: int,
+    run_head_sha: str,
+    sarif_commit_sha: str,
+    sarif_ref: str,
+    components: Components | None = None,
+    client: GitHubClient | None = None,
+    sinks: Sinks | None = None,
+) -> Published:
+    """Look up our comment, render, then write through the sinks.
+
+    The lookup is a separate step before any render (C12 ruling 1), so the renderer knows
+    whether it updates or creates; it is never folded into the publish call.
+
+    Only a compare run has a PR comment to write: head-only and scan modes produce the summary,
+    the artifacts and the outputs, and emit no comment and no annotations (AC-F4.11, AC-E.8).
+    """
+    seam = components or default_components(assembled.context)
+    policy = assembled.result.policy
+    # The Action inputs can turn the comment and the SARIF upload off (I-5, I-6). A run must
+    # never create or update a comment the caller opted out of, and never upload a SARIF body.
+    posts_comment = assembled.result.mode == "compare" and policy.comment
+    uploads_sarif = assembled.result.mode == "compare" and policy.sarif
+    # Annotations are the workflow warnings for findings, not part of the comment: they follow
+    # the mode, so opting out of the comment does not silence them (AC-F5.2, AC-F5.3).
+    posts_annotations = assembled.result.mode == "compare"
+    github = client if client is not None else _client(seam, env)
+    lookup = github.lookup(repo=repo, pr_number=pr_number) if posts_comment else (False, None)
+    previous, _note = lookup
+    renderer = seam.renderer or DefaultRenderer(assembled.context)
+    rendered = renderer.render(assembled.result, previous_comment=previous)
+    sink = sinks if sinks is not None else (seam.sinks or _sinks(seam, env, github))
+    outcome: PublishOutcome = "skipped"
+    note: str | None = None
+    if posts_comment or uploads_sarif:
+        outcome, note = sink.publish(
+            repo=repo,
+            pr_number=pr_number,
+            run_head_sha=run_head_sha,
+            comment=rendered.comment if posts_comment else None,
+            sarif=rendered.sarif if uploads_sarif else None,
+            sarif_commit_sha=sarif_commit_sha,
+            sarif_ref=sarif_ref,
+        )
+    # The two artifacts and the four GITHUB_OUTPUT values (I-9, AC-N3.13). An unwritten artifact
+    # reports "" into its output rather than omitting the output, so a run always sets all four.
+    report = sink.artifact(name="report.json", data=rendered.json.encode("utf-8"))
+    sarif_file = (
+        sink.artifact(name="results.sarif", data=rendered.sarif.encode("utf-8"))
+        if rendered.sarif is not None
+        else None
+    )
+    outputs = Outputs(
+        stale_count=assembled.result.counts.stale,
+        new_stale_count=assembled.result.counts.new_stale,
+        report_path=str(report) if report is not None else "",
+        sarif_path=str(sarif_file) if sarif_file is not None else "",
+    )
+    sink.outputs(outputs)
+    sink.summary_section(rendered.summary)
+    if posts_annotations:
+        sink.annotations(rendered.annotations)
+    return Published(outcome=outcome, note=note, rendered_comment=rendered.comment)
+
+
+def _client(components: Components, env: Mapping[str, str]) -> GitHubClient:
+    from conventiondrift.github import client_from_env
+
+    if components.github_client is not None:
+        return components.github_client(
+            components.github_base_url or env.get("GITHUB_API_URL", ""), env.get("GITHUB_TOKEN", "")
+        )
+    return client_from_env(env, base_url_override=components.github_base_url)
+
+
+def _sinks(components: Components, env: Mapping[str, str], client: GitHubClient) -> Sinks:
+    from conventiondrift.sinks import ActionSinks
+
+    return ActionSinks(env, client)
