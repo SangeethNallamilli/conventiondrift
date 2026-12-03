@@ -1,19 +1,34 @@
 # Nightly promotion of release/develop into main (owner decision
-# 2026-11-19, amended 2026-11-26; merge policy reversed 2026-11-26).
+# 2026-11-19, amended 2026-11-26; merge policy reversed 2026-11-26;
+# promotion gates re-set by owner instruction 2026-12-03).
 # PRs land in release/develop as MERGE COMMITS (3.11 CI). Each night
 # this job first syncs main into release/develop through a merge-commit
 # PR (only when release/develop lacks main's content), then opens or
-# reuses a PR from nightly/promote into main and dispatches the full
-# 3.11-3.15 CI on it.
+# reuses a PR from nightly/promote into main and arms squash auto-merge
+# on it.
 #
-# The job does NOT auto-merge either PR. A PR created with GITHUB_TOKEN
-# does not trigger `pull_request` workflows, and a run dispatched with
-# `gh workflow run` on the PR's branch is not attached to the PR, so
-# branch protection does not count it: every check run carries
-# "pull_requests: []". Auto-merge would therefore wait forever (it did,
-# silently, under the old squash auto-merge). The job's last act is to
-# open/refresh the PR and dispatch CI; the merge is the standing DevOps
-# step of the normal protocol, on the exact head this job printed.
+# Promotion gates (owner instruction 2026-12-03): release/develop is
+# promoted to main if and only if (1) the promotion PR is mergeable with
+# no conflicts and up to date with main, and (2) `ci` is green on the
+# PR's exact head. Macroscope plays no part in the promotion: it is not
+# a gate, and its review threads cannot block it (required conversation
+# resolution was disabled on main, 2026-12-03; it stays in force on
+# release/develop). The Software Tester's PASS is not a gate either.
+# Branch protection on main still enforces the required `ci` context
+# (strict, admin-enforced); GitHub's own merge requirements enforce the
+# rest.
+#
+# How `ci` attaches to the promotion head for real: a PR created with
+# GITHUB_TOKEN triggers no `pull_request` run (F2), and a run dispatched
+# with `gh workflow run` is not attached to the PR (its check runs carry
+# "pull_requests: []", F4), so branch protection never counts it. The
+# counted run is a `pull_request` event fired by a non-bot identity: the
+# standing DevOps step closes and reopens this PR (or pushes a real
+# commit to nightly/promote), which fires the full 3.11-3.15 matrix on
+# the exact head, associated with the PR and counted by protection.
+# Re-arming after a close/reopen is one command: gh pr merge --auto
+# --squash. If DevOps fires the run by pushing instead, the armed
+# auto-merge survives and lands the squash by itself once `ci` is green.
 #
 # Schedule: 09:00 UTC = 04:00 Eastern Standard Time (owner request
 # 2026-11-26). GitHub cron is UTC-only, so during US daylight time
@@ -33,9 +48,10 @@
 # GitHub API calls with the short-lived GITHUB_TOKEN, scoped to this job.
 # No secrets, no PAT, no App, no branch-protection bypass. For the
 # promotion, the merge goes through main's normal protection (required
-# `ci`, up to date, conversation resolution) and lands as a squash. The
-# sync opens a PR of main into release/develop, so the branch's own gates
-# (required `ci`, merge-commit ruleset) still apply to its merge; it
+# `ci`, up to date; conversation resolution is no longer required on
+# main) and lands as a squash. The sync opens a PR of main into
+# release/develop, so the branch's own gates (required `ci`, Macroscope
+# threads, merge-commit ruleset) still apply to its merge; it
 # introduces no authored content beyond main's commits. Schedule and
 # manual runs on main only.
 # nightly/promote is guarded by a ruleset (only the GitHub Actions app may
@@ -232,25 +248,27 @@ jobs:
           fi
           pr="$(gh pr list --repo "$REPO" --head "$BR" --base main --state open --json number --jq '.[0].number // empty')"
           if [ -z "$pr" ]; then
+            promo_body="$(printf '%s\n\n%s' "Automated nightly promotion (owner decision 2026-11-19; gates re-set 2026-12-03: one squash commit per promotion). Promotion gates: this PR mergeable with no conflicts and up to date, and the required ci context green on this exact head. Macroscope and the Software Tester's PASS are NOT gates for main. The protection-counted CI run is fired by the standing DevOps step (close and reopen this PR, or push a real commit to nightly/promote); squash auto-merge is armed below and lands the promotion by itself once ci is green." "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>")"
             url="$(gh pr create --repo "$REPO" --base main --head "$BR" \
               --title "Nightly: promote release/develop to main" \
-              --body "Automated nightly promotion (owner decision 2026-11-19, merge policy 2026-11-26: one squash commit per promotion). Full 3.11-3.15 CI on ubuntu, windows and macOS is dispatched on this head. The merge is the standing DevOps step: this job does not auto-merge, because a GITHUB_TOKEN-created PR's dispatched run is not associated with the PR and branch protection does not count it (check runs show pull_requests: []).")"
+              --body "$promo_body")"
             pr="${url##*/}"
           fi
           # The promotion lands as a SQUASH (policy 2026-11-26: one
           # squash commit per nightly promotion; main-squash-only ruleset
-          # 28142725 requires it). The squash commit message carries a
-          # Signed-off-by, which is the only commit in main's push-time
-          # dco range - DevOps passes it when merging.
+          # 28142725 requires it). The squash message is the PR title plus
+          # body, and the body carries the Signed-off-by so the promoted
+          # commit stays DCO-signed like every other commit - ci.yml's dco
+          # job skips push to main, so nothing enforces it there; it is
+          # convention, not a gate.
           #
-          # F2/F4: dispatch the full matrix on the branch, then stop.
-          # Auto-merge is deliberately absent: a PR created with
-          # GITHUB_TOKEN gets no useful pull_request run (the stub run has
-          # no jobs and no PR association), and a dispatched run is not
-          # attached to the PR either, so "ci" is never a
-          # protection-counted check on this head and auto-merge would
-          # wait forever. The repo setting can_approve_pull_request_reviews
-          # does not help: there is no action_required run to approve.
-          gh workflow run ci.yml --repo "$REPO" --ref "$BR"
-          echo "promotion PR #$pr is open; full CI dispatched on $BR at $built"
-          echo "merge is the standing DevOps step (auto-merge removed: a GITHUB_TOKEN PR's dispatched ci is not protection-counted)"
+          # F2/F4: a dispatched run is never protection-counted, so the
+          # job does not dispatch CI at all. It arms squash auto-merge:
+          # once the DevOps-fired pull_request run goes green on this
+          # head, the promotion lands without a further merge command.
+          # Arming tolerates failure: if auto-merge cannot be armed, the
+          # standing DevOps step arms it after firing CI.
+          gh pr merge "$pr" --repo "$REPO" --auto --squash \
+            || echo "WARN: could not arm auto-merge on #$pr; DevOps arms it after firing CI"
+          echo "promotion PR #$pr is open at $built; squash auto-merge armed"
+          echo "standing DevOps step: close/reopen (or push to) $BR to fire the protection-counted ci run; promotion lands when ci is green"

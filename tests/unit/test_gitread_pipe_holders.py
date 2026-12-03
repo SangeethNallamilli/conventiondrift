@@ -248,6 +248,24 @@ def test_the_gate_dumps_every_thread_when_a_kill_overruns(tmp_path: Path) -> Non
     assert gate.stop() == ""  # idempotent, and the dump is cancelled
 
 
+@pytest.mark.timing  # D-TL-59b: waits past the dump point
+def test_a_cancelled_dump_cannot_write_into_a_later_fd_reuse(tmp_path: Path) -> None:
+    """TE N6: after stop() the timer is cancelled, so a reused fd must collect no dump."""
+    gate = _Gate(tmp_path)
+    gate.dump_after = 0.05
+    gate.pidfile.write_text("1")
+    try:
+        gate.wait()
+        sleep_s = gate.dump_after
+        gate.stop()
+        with (tmp_path / "reuse.txt").open("w+", encoding="utf-8") as later:
+            time.sleep(sleep_s * 4)  # past the point an armed timer would have fired
+            later.seek(0)
+            assert later.read() == ""
+    finally:
+        gate.stop()
+
+
 def test_the_gate_dumps_nothing_for_a_prompt_kill(tmp_path: Path) -> None:
     gate = _Gate(tmp_path)
     assert gate.stop() == ""  # never armed
@@ -256,7 +274,8 @@ def test_the_gate_dumps_nothing_for_a_prompt_kill(tmp_path: Path) -> None:
     try:
         gate.wait()
         assert gate.stop() == ""  # stopped before dump_after
-        # A dump left armed would fire now, into whatever file reuses its fd.
+        # stop() cancels the armed dump timer, so a file opened now (reusing a freed fd)
+        # must stay empty: a timer that outlived stop() would write into it.
         with (tmp_path / "later.txt").open("w+", encoding="utf-8") as later:
             time.sleep(0.5)
             later.seek(0)
