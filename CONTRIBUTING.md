@@ -42,6 +42,26 @@ Do not add an empty commit to clear the red: the pushed range is checked against
 previous tip, so a follow-up commit turns the next push green while leaving the unsigned merge
 commit in the history.
 
+### Nightly promotion to main
+
+`release/develop` is promoted to `main` by the nightly workflow as one squash commit. The gates
+are exactly two (owner instruction 2026-12-03):
+
+1. the promotion PR is mergeable with no conflicts and up to date with `main`, and
+2. `ci` is green on the PR's exact head.
+
+Macroscope does not review the promotion: it is not a gate for `main`, and its review threads
+cannot block it (conversation resolution is not required on `main`; it stays required on
+`release/develop`). The Software Tester's PASS is likewise not a gate for the promotion. A
+PR created by the nightly workflow triggers no `pull_request` CI of its own (it is created with
+`GITHUB_TOKEN`), and a `workflow_dispatch` run is never attached to the PR, so the
+protection-counted `ci` run is fired by the standing DevOps step: close and reopen the
+promotion PR (or push a real commit to `nightly/promote`). The workflow arms squash auto-merge,
+so the promotion lands by itself once `ci` is green. The squash message carries the
+`Signed-off-by:` line from the PR body so the promoted commit stays DCO-signed like every other
+commit - note that `main`'s push-time `dco` job skips pushes to `main` (ci.yml), so on `main`
+that line is project convention, not an enforced gate.
+
 ## Set up a development environment
 
 You need Python 3.11 or newer and git. The commands below are for macOS and Linux.
