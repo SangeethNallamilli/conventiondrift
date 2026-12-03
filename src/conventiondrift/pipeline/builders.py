@@ -33,13 +33,19 @@ def window_for(end: datetime | None, days: int, *, reason: str | None = None) ->
 
 
 def report_counts(
-    rule_results: Iterable[RuleResult], *, conflicts_incomplete: int = 0
+    rule_results: Iterable[RuleResult],
+    *,
+    conflicts_incomplete: int = 0,
+    compared: bool = True,
 ) -> ReportCounts:
     """I-9 counts from the compared results.
 
     ``stale`` counts every Stale head side; ``new_stale`` only PR-caused cases (a finding case),
-    so pre-existing stale rules are counted but never gated; ``rules_changed``/``rules_unchanged``
-    split on whether the instruction text moved.
+    so pre-existing stale rules are counted but never gated. ``rules_changed``/``rules_unchanged``
+    split on whether the rule's STATUS changed, which is what the comment renders ("N changed
+    status"): a rule whose verdict moved, or that the PR added or removed, is changed even when
+    its text did not move. Outside compare mode there is no previous status to differ from, so
+    every rule is unchanged (``compared=False``).
     """
     stale = new_stale = changed = unchanged = 0
     for item in rule_results:
@@ -56,11 +62,15 @@ def report_counts(
             # (I-9, AC-F5.6, AC-F7.2).
             if item.case in NEW_STALE_CASES:
                 new_stale += 1
-        if item.base_rule is not None and item.head_rule is not None:
-            if item.base_rule.normalized_text != item.head_rule.normalized_text:
-                changed += 1
-            else:
+        if not compared:
+            unchanged += 1
+        elif item.base is not None and item.head is not None:
+            if item.base.verdict is item.head.verdict:
                 unchanged += 1
+            else:
+                changed += 1
+        else:
+            changed += 1  # the PR added this rule, or removed it: its status changed
     return ReportCounts(
         stale=stale,
         new_stale=new_stale,
@@ -75,11 +85,16 @@ def _ignored(item: RuleResult) -> bool:
     return bool(rule is not None and rule.ignored)
 
 
-def window_anchor(window: Window) -> WindowAnchor | None:
-    """The summary's window display fields, or ``None`` when the window is unavailable."""
+def window_anchor(window: Window, sha: str) -> WindowAnchor | None:
+    """The summary's window display fields, or ``None`` when the window is unavailable.
+
+    ``sha`` is the commit the window ends at (the analysed head in compare and head-only, the
+    reader's ``HEAD`` in scan). It is always named: a summary that says "PR head " with no commit
+    cannot tell the reader which revision the window was measured from (D-TL-85).
+    """
     if not window.available or window.end is None:
         return None
-    return WindowAnchor(sha="", iso=window.end.isoformat(), days=window.days)
+    return WindowAnchor(sha=sha, iso=window.end.isoformat(), days=window.days)
 
 
 def render_context(
@@ -101,6 +116,6 @@ def render_context(
         read_only_reason=read_only_reason,  # type: ignore[arg-type]
         analyzer_python=analyzer_python,
         policy_source=policy_source,  # type: ignore[arg-type]
-        window_anchor=window_anchor(window),
+        window_anchor=window_anchor(window, analyzed_sha),
         python_files_found=python_files_found,
     )

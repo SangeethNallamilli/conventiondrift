@@ -9,7 +9,7 @@ import pytest
 
 from conventiondrift.model import SideResult
 from conventiondrift.pipeline import run_stages, stages
-from conventiondrift.pipeline.builders import report_counts, window_for
+from conventiondrift.pipeline.builders import report_counts, window_anchor, window_for
 
 
 @dataclass
@@ -65,52 +65,60 @@ def test_an_unavailable_window_is_a_modelled_state_not_an_empty_one(
     assert window.unavailable_reason == "no history"
 
 
-def test_report_counts_split_stale_new_and_changed() -> None:
-    def side() -> SideResult:
-        from conventiondrift.model import Counts, SideResult, Verdict
+def test_report_counts_split_on_status_change_and_on_new_stale() -> None:
+    """`rules_changed` is a STATUS count: the comment renders "N changed status", not "N edited"."""
+    from dataclasses import replace
 
+    from conventiondrift.model import Counts, Rule, RuleResult, SideResult, Verdict
+
+    def side(verdict: Verdict) -> SideResult:
         return SideResult(
-            verdict=Verdict.STALE,
+            verdict=verdict,
             sites=(),
             overall=Counts(0, 0, 0),
             recent=None,
             recent_unavailable_reason="no history",
         )
 
-    from conventiondrift.model import Rule, RuleResult
-
     def rule(text: str) -> Rule:
         return Rule("AGENTS.md:9", "AGENTS.md", 9, (), text, text, None, None, "", False, False)
 
-    base = RuleResult(
-        "AGENTS.md:9",
-        rule("a"),
-        rule("a"),
-        side(),
-        side(),
-        (),
-        0,
-        False,
-        None,
-        (),
-        None,  # type: ignore[arg-type]
-    )
-    changed = RuleResult(
-        "AGENTS.md:10",
-        rule("b"),
-        rule("c"),
-        side(),
-        side(),
-        (),
-        0,
-        False,
-        "made-stale-by-code",
-        (),
-        None,  # type: ignore[arg-type]
-    )
-    counts = report_counts([base, changed])
-    assert (counts.stale, counts.new_stale) == (2, 1)
-    assert (counts.rules_changed, counts.rules_unchanged) == (1, 1)
+    def result(
+        rule_id: str,
+        *,
+        text: str = "a",
+        base: Verdict | None = Verdict.STALE,
+        head: Verdict | None = Verdict.STALE,
+        case: object = None,
+    ) -> RuleResult:
+        return RuleResult(
+            rule_id,
+            rule(text) if base is not None else None,
+            rule(text) if head is not None else None,
+            side(base) if base is not None else None,
+            side(head) if head is not None else None,
+            (),
+            0,
+            False,
+            case,  # type: ignore[arg-type]
+            (),
+            None,  # type: ignore[arg-type]
+        )
+
+    same = result("AGENTS.md:9")  # Stale at base and head: status unchanged
+    edited_text = result("AGENTS.md:10", text="b")  # same verdict, different text: unchanged
+    stale = result("AGENTS.md:11")
+    assert stale.head is not None
+    moved = replace(stale, head=replace(stale.head, verdict=Verdict.HOLDS))
+    added = result("AGENTS.md:12", base=None, case="stale-rule-added")
+    removed = result("AGENTS.md:13", head=None)
+
+    counts = report_counts([same, edited_text, moved, added, removed])
+    assert (counts.stale, counts.new_stale) == (3, 1)
+    assert (counts.rules_changed, counts.rules_unchanged) == (3, 2)  # moved, added, removed
+
+    head_only = report_counts([same, edited_text], compared=False)
+    assert (head_only.rules_changed, head_only.rules_unchanged) == (0, 2)  # no previous status
 
 
 def test_an_ignored_rule_is_listed_but_cannot_count_or_gate() -> None:
@@ -172,3 +180,13 @@ def test_an_unavailable_window_renders_as_unavailable_not_as_zero() -> None:
     )
     summary = render_summary(result([item()], the_policy=policy()), context)
     assert "recent not available (no history)" in summary.lower()
+
+
+def test_the_window_anchor_names_the_commit_it_ends_at() -> None:
+    """A summary that says "PR head" with no commit cannot tell the reader what was measured."""
+    window = window_for(datetime(2026, 11, 12, tzinfo=UTC), 90)
+    anchor = window_anchor(window, "b" * 40)
+    assert anchor is not None
+    assert anchor.sha == "b" * 40
+    assert anchor.days == 90
+    assert anchor.iso.startswith("2026-11-12")

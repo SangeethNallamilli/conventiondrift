@@ -71,7 +71,11 @@ def assemble(
         window=window,
         python_files_found=python_files_found,
     )
-    counts = report_counts(rule_results, conflicts_incomplete=conflicts_incomplete)
+    counts = report_counts(
+        rule_results,
+        conflicts_incomplete=conflicts_incomplete,
+        compared=mode == "compare",
+    )
     result = Result(
         mode=mode,
         base_sha=base_sha,
