@@ -469,3 +469,146 @@ def test_scan_mode_reports_the_working_tree_and_never_comments(tmp_path: Path) -
     assert [f.path for f in renderer.result.instruction_files] == ["AGENTS.md"]
     assert sinks.captured is not None
     assert sinks.captured.stale_count == 1  # the working tree contradicts the rule
+
+
+class PreExistingGit(TwoRevGit):
+    """The rule is contradicted on both sides: stale before the PR, unchanged by it."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            files={
+                SHA_BASE: {
+                    "AGENTS.md": INSTRUCTION,
+                    ".conventiondrift.yml": CONFIG,
+                    "src/api/client.py": _py("urllib"),
+                },
+                SHA_HEAD: {
+                    "AGENTS.md": INSTRUCTION,
+                    ".conventiondrift.yml": CONFIG,
+                    "src/api/client.py": _py("urllib"),
+                },
+            }
+        )
+
+
+def _counts(git: TwoRevGit, *, fail_on: str) -> tuple[int, Outputs]:
+    """A compare run's exit code and the outputs it wrote."""
+    return _compare_with(git, fail_on=fail_on)
+
+
+def test_a_pre_existing_stale_rule_counts_as_stale_but_never_as_new_stale() -> None:
+    code, captured = _counts(PreExistingGit(), fail_on="new-stale")
+    assert (captured.stale_count, captured.new_stale_count) == (1, 0)
+    assert code == 0  # AC-F7.2 second half: pre-existing stale does not fail new-stale
+
+
+def test_a_pre_existing_stale_rule_fails_any_stale() -> None:
+    code, captured = _counts(PreExistingGit(), fail_on="any-stale")
+    assert captured.stale_count == 1
+    assert code == 1  # AC-F7.3: any-stale gates on a pre-existing stale rule
+
+
+def test_an_unresolvable_explicit_revision_is_a_usage_error(tmp_path: Path) -> None:
+    git, client, sinks = TwoRevGit(), Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    code = run(
+        ["check", "no-such-rev", "HEAD"],
+        {"GITHUB_WORKSPACE": str(tmp_path)},
+        entry="cli",
+        components=components,
+    )
+    assert code == 2  # a typed revision that does not resolve fails closed (exit 2)
+    assert client.calls == []
+    assert sinks.calls == []
+
+
+def _compare_with(git: TwoRevGit, *, fail_on: str) -> tuple[int, Outputs]:
+    client, sinks = Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": fail_on,
+    }
+    code = run([], env, entry="action", components=components)
+    assert sinks.captured is not None
+    return code, sinks.captured
+
+
+TWO_RULES = b"# Rules\n\nUse requests for HTTP calls.\n\nUse requests for API calls.\n"
+ONE_RULE = b"# Rules\n\nUse requests for HTTP calls.\n"
+
+
+class DroppedRuleGit(TwoRevGit):
+    """The base instruction file carries a second rule the PR deletes."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            files={
+                SHA_BASE: {
+                    "AGENTS.md": TWO_RULES,
+                    ".conventiondrift.yml": CONFIG,
+                    "src/api/client.py": _py("urllib"),
+                },
+                SHA_HEAD: {
+                    "AGENTS.md": ONE_RULE,
+                    ".conventiondrift.yml": CONFIG,
+                    "src/api/client.py": _py("urllib"),
+                },
+            }
+        )
+
+
+def test_the_base_side_is_judged_by_its_own_rules_not_the_head_extraction() -> None:
+    renderer = Renderer()
+    components = Components(
+        git_reader=lambda _root: DroppedRuleGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: Client(),
+        sinks=Sinks(),
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": "none",
+    }
+    run([], env, entry="action", components=components)
+    assert renderer.result is not None
+    # Two base rules: one survives unchanged (pre-existing stale), one the PR deleted (fixed).
+    # Reading the base side from the head extraction would drop the deleted rule entirely.
+    assert len(renderer.result.rule_results) == 2
+    assert sorted(r.case or "" for r in renderer.result.rule_results) == [
+        "fixed",
+        "pre-existing-stale",
+    ]

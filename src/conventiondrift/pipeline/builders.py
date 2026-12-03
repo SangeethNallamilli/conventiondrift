@@ -5,10 +5,19 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import datetime
 
-from conventiondrift.model import ReportCounts, RuleResult, Verdict, Window
+from conventiondrift.model import Case, ReportCounts, RuleResult, Verdict, Window
 from conventiondrift.render.context import RenderContext, WindowAnchor
 
-__all__ = ["render_context", "report_counts", "window_anchor", "window_for"]
+__all__ = [
+    "NEW_STALE_CASES",
+    "render_context",
+    "report_counts",
+    "window_anchor",
+    "window_for",
+]
+
+#: The C10 cases a PR caused; only these count as a ``new-stale`` finding (I-9, I-13 C10 ruling 7).
+NEW_STALE_CASES: tuple[Case, ...] = ("made-stale-by-code", "stale-rule-added")
 
 
 def window_for(end: datetime | None, days: int, *, reason: str | None = None) -> Window:
@@ -42,7 +51,10 @@ def report_counts(
         # ``Verdict`` is a StrEnum of the exact I-9 strings, so identity is the exact test.
         if verdict is Verdict.STALE:
             stale += 1
-            if item.case is not None:
+            # Only the two cases this PR caused are findings. ``pre-existing-stale`` is a
+            # stale head rule, so it counts in ``stale`` but must never gate ``new-stale``
+            # (I-9, AC-F5.6, AC-F7.2).
+            if item.case in NEW_STALE_CASES:
                 new_stale += 1
         if item.base_rule is not None and item.head_rule is not None:
             if item.base_rule.normalized_text != item.head_rule.normalized_text:

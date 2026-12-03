@@ -68,6 +68,9 @@ def pipeline_run(
             shallow=facts.shallow,
             missing_object=facts.missing,
             merge_base=facts.merge_base,
+            # Provenance: a revision the user typed (CLI) must fail closed (exit 2) when it
+            # does not resolve; an environment-supplied one is the shallow-cloud head-only case.
+            explicit_revs=entry == "cli" and base_rev is not None,
         )
         if resolved.usage_error:
             return UsageErrorOutcome()
