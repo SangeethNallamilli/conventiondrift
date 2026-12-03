@@ -612,3 +612,25 @@ def test_the_base_side_is_judged_by_its_own_rules_not_the_head_extraction() -> N
         "fixed",
         "pre-existing-stale",
     ]
+
+
+def test_a_pull_request_target_trigger_is_refused_before_anything_is_read() -> None:
+    git, client, sinks = TwoRevGit(), Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request_target",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "INPUT_FAIL_ON": "none",
+    }
+    assert run([], env, entry="action", components=components) == 4
+    assert (client.calls, sinks.calls) == ([], [])  # refused before any read or write
