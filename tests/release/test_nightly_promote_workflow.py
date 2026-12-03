@@ -1,17 +1,22 @@
-"""Static invariants of the nightly promotion workflow (CON-74).
+"""Static invariants of the nightly promotion workflow (CON-74; gates re-set by owner
+instruction 2026-12-03).
 
-The workflow cannot be run in the offline suite, so its four defects are pinned as text and
+The workflow cannot be run in the offline suite, so its invariants are pinned as text and
 YAML-shape invariants instead: a regression that reintroduces any of them fails here, on every
 PR, without needing the nightly schedule or a repository token.
 
 F1  the sync PR's unsupported `pulls/{n}/auto-merge` PUT (an API call that never worked)
-F2  the sync PR's CI being dispatched at all (a GITHUB_TOKEN PR triggers no useful run)
+F2  a GITHUB_TOKEN PR triggers no useful `pull_request` run of its own
 F3  the no-work guard deciding on content (tree SHA), not on ancestry counts
-F4  no auto-merge on the promotion path, and an explicit "merge is DevOps" end state
+F4  a dispatched `ci` run is never protection-counted (check runs carry "pull_requests: []"),
+    so the promotion PR's counted run is fired by the standing DevOps step (close/reopen or a
+    real push) and the promotion lands through squash auto-merge armed by the job
 
-The behavioural acceptance for F4 is manual and documented in the PR body: run the workflow with
-`workflow_dispatch`, then check the PR is open, `autoMergeRequest` is null, a `ci` run exists on
-the head branch, and the job log carries the DevOps-merge line.
+Promotion gates (owner instruction 2026-12-03): the promotion PR mergeable with no conflicts
+and up to date, and `ci` green on its exact head. Macroscope and the Tester's PASS are NOT
+gates for main. The behavioural acceptance is manual and documented in the PR body: run the
+workflow with `workflow_dispatch`, then check the promotion PR is open, `ci` attaches to its
+head as a protection-counted check, and the squash lands once `ci` is green.
 """
 
 from __future__ import annotations
@@ -54,24 +59,31 @@ def test_the_sync_and_promotion_steps_both_exist() -> None:
     assert "nightly/promote" in steps[1]
 
 
-# --- F1 / F4: no auto-merge anywhere -------------------------------------------------------
+# --- F1: no REST auto-merge endpoint; the only merge call is the armed squash --------------
 
 
-def test_no_auto_merge_endpoint_or_call_remains() -> None:
-    """F1 was an unsupported `PUT /pulls/{n}/auto-merge`; F4 shows even a real auto-merge
-    would wait forever, so neither path may enable one."""
+def test_no_auto_merge_endpoint_or_uncontrolled_merge_call_remains() -> None:
+    """F1 was an unsupported `PUT /pulls/{n}/auto-merge`; that REST path must never return.
+    The only merge call is the armed squash auto-merge on the promotion PR (owner rule
+    2026-12-03); the sync PR must never auto-merge - it merges through release/develop's own
+    protocol, as a merge commit."""
     assert "/auto-merge" not in TEXT
-    assert "--auto" not in TEXT
-    assert "gh pr merge" not in TEXT
+    sync_step, promotion_step = _steps()
+    assert sum(step.count("gh pr merge") for step in (sync_step, promotion_step)) == 1
+    assert 'gh pr merge "$pr" --repo "$REPO" --auto --squash' in promotion_step
+    assert "gh pr merge" not in sync_step
 
 
-# --- F2: the sync PR's own CI is dispatched ------------------------------------------------
+# --- F2/F4: sync CI is dispatched; the promotion's counted run is fired by DevOps ----------
 
 
-def test_both_prs_get_a_dispatched_ci_run() -> None:
+def test_the_sync_pr_dispatches_ci_and_the_promotion_does_not() -> None:
+    """F2/F4: a GITHUB_TOKEN PR triggers no pull_request run, and a dispatched run is never
+    protection-counted (check runs carry \"pull_requests: []\"), so a dispatch on the promotion
+    branch is dead weight; the counted run is fired by the standing DevOps step."""
     sync_step, promotion_step = _steps()
     assert 'gh workflow run ci.yml --repo "$REPO" --ref "$SB"' in sync_step
-    assert 'gh workflow run ci.yml --repo "$REPO" --ref "$BR"' in promotion_step
+    assert "gh workflow run" not in promotion_step
 
 
 # --- F3: content guard, not ancestry -------------------------------------------------------
@@ -106,14 +118,15 @@ def test_the_promotion_title_cannot_match_the_sync_prefix() -> None:
     assert '--title "Sync main into release/develop' not in promotion
 
 
-def test_the_built_branch_is_checked_against_main_before_dispatching() -> None:
+def test_the_built_branch_is_checked_against_main_before_opening_the_pr() -> None:
     promotion = _steps()[1]
     assert 'if [ "$(tree_of "$built")" = "$main_tree" ]' in promotion
-    # The tree check must come before the CI dispatch so a no-op promotion costs no matrix.
-    assert promotion.index('tree_of "$built"') < promotion.index("gh workflow run ci.yml")
+    # The tree check must come before the PR is opened (and auto-merge armed) so a no-op
+    # promotion costs no PR and no counted run.
+    assert promotion.index('tree_of "$built"') < promotion.index("gh pr create")
 
 
-# --- F4: the end state is an open PR plus a dispatched run ----------------------------------
+# --- F4: the end state is an open PR with squash auto-merge armed ---------------------------
 
 
 def test_an_early_exit_retires_a_stale_pr_in_both_steps() -> None:
@@ -141,15 +154,26 @@ def _occurrences(text: str, needle: str) -> list[int]:
     return found
 
 
-def test_the_promotion_ends_open_for_devops_without_merging() -> None:
+def test_the_promotion_arms_squash_auto_merge_with_a_signed_body() -> None:
+    """Owner rule 2026-12-03: once the DevOps-fired counted run goes green, the promotion lands
+    by itself. The squash message is the PR title plus body, so the body must carry the
+    Signed-off-by that main's push-time dco job checks on the promoted commit."""
     promotion = _steps()[1]
     assert "gh pr create" in promotion
-    assert "promotion PR #$pr is open; full CI dispatched" in promotion
-    assert "merge is the standing DevOps step" in promotion
-    assert "$SOB" not in promotion or "DevOps" in promotion
+    assert 'gh pr merge "$pr" --repo "$REPO" --auto --squash' in promotion
+    assert "WARN: could not arm auto-merge" in promotion  # arming must not fail the job closed
+    assert (
+        "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>"
+        in promotion
+    )
+    assert "standing DevOps step" in promotion
 
 
-def test_the_workflow_documents_why_auto_merge_cannot_work() -> None:
-    assert "pull_requests: []" in TEXT or "pull_requests: []" in TEXT.replace("'", "")
+def test_the_workflow_documents_the_promotion_gates_and_firing_mechanism() -> None:
+    assert "pull_requests: []" in TEXT
     assert "GITHUB_TOKEN" in TEXT
-    assert "can_approve_pull_request_reviews" in TEXT
+    assert "closes and reopens" in TEXT  # the DevOps step that fires the counted run
+    # Owner instruction 2026-12-03: exactly two promotion gates, with Macroscope and the
+    # Tester's PASS named as NOT gates for main.
+    assert "Macroscope plays no part in the promotion" in TEXT
+    assert "NOT gates for main" in TEXT
