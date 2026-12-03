@@ -166,7 +166,7 @@ def test_a_well_formed_missing_reply_keeps_both_processes(
 
 def test_a_real_missing_object_keeps_both_real_processes(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S603, S607
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=60)  # noqa: S603, S607
     oid = subprocess.run(  # noqa: S603
         ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],  # noqa: S607
         input=b"ok",

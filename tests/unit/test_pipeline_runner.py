@@ -1,0 +1,772 @@
+"""S0-S5 end to end through ``core.run``: exit codes, comment, artifacts and outputs (T-028)."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+from collections.abc import Generator, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from conventiondrift.checkers import registry
+from conventiondrift.components import (
+    ChangedFile,
+    Components,
+    GitReaderProtocol,
+    PublishOutcome,
+    Rendered,
+    SinkStatus,
+    TreeEntry,
+)
+from conventiondrift.core import run
+from conventiondrift.model import (
+    CheckerId,
+    HistoryResult,
+    Outputs,
+    PyFile,
+    Result,
+    Side,
+    TrackedState,
+    Window,
+)
+from conventiondrift.rules.mapping import RuleExtractor
+
+SHA_BASE = "a" * 40
+SHA_HEAD = "b" * 40
+SHA_MERGE = "c" * 40
+WHEN = datetime(2026, 11, 12, 15, 4, 5, tzinfo=UTC)
+
+CONFIG = b"version: 1\nfail-on: none\n"
+INSTRUCTION = b"# Rules\n\nUse requests for HTTP calls.\n"
+
+
+def _py(option: str) -> bytes:
+    """Six real HTTP-client sites (a site is a call, not an import), clearing min-sites."""
+    if option == "requests":
+        return b"import requests\n" + b'requests.get("http://x")\n' * 6
+    return b"import urllib.request\n" + b'urllib.request.urlopen("http://x")\n' * 6
+
+
+@dataclass
+class TwoRevGit:
+    """A C3 reader over two trees: base (following) and head (contradicting)."""
+
+    files: dict[str, dict[str, bytes]] = field(
+        default_factory=lambda: {
+            SHA_BASE: {
+                "AGENTS.md": INSTRUCTION,
+                ".conventiondrift.yml": CONFIG,
+                "src/api/client.py": _py("requests"),
+            },
+            SHA_HEAD: {
+                "AGENTS.md": INSTRUCTION,
+                ".conventiondrift.yml": CONFIG,
+                "src/api/client.py": _py("urllib"),
+            },
+        }
+    )
+    closed: int = 0
+
+    def _blobs(self, sha: str) -> dict[str, bytes]:
+        return self.files[sha]
+
+    def _oid(self, sha: str, path: str) -> str:
+        # git object ids are sha1-shaped hex, not a security hash: this only has to be stable.
+        return hashlib.sha1(f"{sha}:{path}".encode(), usedforsecurity=False).hexdigest()
+
+    def resolve(self, rev: str) -> str:
+        if rev in (SHA_BASE, SHA_HEAD):
+            return rev
+        if rev == "HEAD":
+            return SHA_HEAD
+        from conventiondrift.errors import UnresolvableRevision
+
+        raise UnresolvableRevision()
+
+    def is_shallow(self) -> bool:
+        return False
+
+    def has_object(self, sha: str) -> bool:
+        return sha in self.files
+
+    def merge_base(self, a: str, b: str) -> str | None:
+        return SHA_MERGE
+
+    def commit_date(self, sha: str) -> datetime:
+        return WHEN
+
+    def first_parent_chain(self, sha: str, limit: int) -> Sequence[tuple[str, datetime]]:
+        return ()
+
+    def patches(self, from_sha: str | None, to_sha: str) -> Generator[bytes, None, None]:
+        yield from ()  # a full clone with no recent edits: an empty stream
+
+    def tree(self, sha: str) -> Sequence[TreeEntry]:
+        return tuple(
+            ("100644", self._oid(sha, path), len(data), path)
+            for path, data in sorted(self._blobs(sha).items())
+        )
+
+    def blob(self, oid: str, max_bytes: int) -> bytes:
+        for sha, blobs in self.files.items():
+            for path, data in blobs.items():
+                if self._oid(sha, path) == oid:
+                    return data
+        raise KeyError(oid)
+
+    def changed_files(self, base: str, head: str) -> Sequence[ChangedFile]:
+        return (("M", None, "src/api/client.py"),)
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+class HistoryDouble:
+    """C8 double: no recent lines, so the verdicts come from overall adherence only."""
+
+    def recent(
+        self,
+        git: GitReaderProtocol | None,
+        window: Window,
+        sites: Mapping[Side, Mapping[str, frozenset[int]]],
+        *,
+        tips: Mapping[Side, str] = {},
+        scan_files: Sequence[PyFile] = (),
+        scan_tracked: Mapping[str, TrackedState] = {},
+        max_file_bytes: int | None = None,
+    ) -> HistoryResult:
+        return HistoryResult(recent=frozenset(), available=False, notes=(), stats={})
+
+
+class Client:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def lookup(self, *, repo: str, pr_number: int) -> tuple[bool, str | None]:
+        self.calls.append("lookup")
+        return False, None
+
+    def publish(
+        self,
+        *,
+        repo: str,
+        pr_number: int,
+        run_head_sha: str,
+        comment: str | None,
+        sarif: str | None,
+        sarif_commit_sha: str,
+        sarif_ref: str,
+    ) -> tuple[PublishOutcome, str | None]:
+        self.calls.append("publish")
+        return "posted", None
+
+
+class Sinks:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.captured: Outputs | None = None
+
+    def publish(
+        self,
+        *,
+        repo: str,
+        pr_number: int,
+        run_head_sha: str,
+        comment: str | None,
+        sarif: str | None,
+        sarif_commit_sha: str,
+        sarif_ref: str,
+    ) -> tuple[PublishOutcome, str | None]:
+        self.calls.append("publish")
+        return "posted", None
+
+    def artifact(self, *, name: str, data: bytes) -> Path | None:
+        self.calls.append(f"artifact:{name}")
+        return Path("artifact-dir") / name
+
+    def outputs(self, outputs: Outputs) -> SinkStatus:
+        self.calls.append("outputs")
+        self.captured = outputs
+        return "written"
+
+    def summary_section(self, text: str) -> SinkStatus:
+        self.calls.append("summary")
+        return "written"
+
+    def annotations(self, lines: Sequence[str]) -> SinkStatus:
+        self.calls.append("annotations")
+        return "written"
+
+
+class Renderer:
+    def __init__(self) -> None:
+        self.previous: bool | None = None
+        self.result: Result | None = None
+
+    def render(self, result: Result, *, previous_comment: bool) -> Rendered:
+        self.previous = previous_comment
+        self.result = result
+        return Rendered("comment body", "summary body", (), "{}", "{}", "text")
+
+
+def _run(*, fail_on: str) -> tuple[int, Client, Sinks, Renderer]:
+    git = TwoRevGit()
+    client, sinks, renderer = Client(), Sinks(), Renderer()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": fail_on,
+    }
+    return run([], env, entry="action", components=components), client, sinks, renderer
+
+
+def test_a_pr_that_makes_a_rule_stale_fails_new_stale() -> None:
+    code, client, sinks, renderer = _run(fail_on="new-stale")
+    assert code == 1  # the head side is Stale and the PR caused it
+    # The sinks are the only writer; the client is read once, for the lookup.
+    assert client.calls == ["lookup"]
+    assert renderer.previous is False  # the lookup result reached the renderer
+    assert sinks.calls == [
+        "publish",
+        "artifact:report.json",
+        "artifact:results.sarif",
+        "outputs",
+        "summary",
+        "annotations",
+    ]
+    assert sinks.captured is not None
+    assert (sinks.captured.stale_count, sinks.captured.new_stale_count) == (1, 1)
+
+
+def test_the_same_pr_passes_when_the_gate_is_none() -> None:
+    code, _client, sinks, _renderer = _run(fail_on="none")
+    assert code == 0
+    assert sinks.captured is not None
+    assert sinks.captured.stale_count == 1  # still reported, just not gated
+
+
+class ShallowGit(TwoRevGit):
+    def is_shallow(self) -> bool:
+        return True
+
+
+class NoMergeBaseGit(TwoRevGit):
+    def merge_base(self, a: str, b: str) -> str | None:
+        return None
+
+
+class LosingBaseGit(TwoRevGit):
+    """The base object is absent from an otherwise complete clone."""
+
+    def resolve(self, rev: str) -> str:
+        from conventiondrift.errors import UnresolvableRevision
+
+        if rev == SHA_BASE:
+            raise UnresolvableRevision()
+        return super().resolve(rev)
+
+
+class RaisingHistory(HistoryDouble):
+    def recent(self, *args: object, **kwargs: object) -> HistoryResult:
+        from conventiondrift.errors import ComponentError
+
+        raise ComponentError("history", "history failed")
+
+
+def _head_only(
+    git: TwoRevGit, *, fail_on: str, history: HistoryDouble | None = None
+) -> tuple[int, Client, Sinks, Renderer]:
+    client, sinks, renderer = Client(), Sinks(), Renderer()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=history or HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": fail_on,
+    }
+    return run([], env, entry="action", components=components), client, sinks, renderer
+
+
+def test_a_shallow_clone_is_head_only_and_never_posts_a_comment() -> None:
+    code, client, sinks, renderer = _head_only(ShallowGit(), fail_on="new-stale")
+    assert code == 0  # head-only verdicts never fail the run (AC-F4.11, D-PM-11)
+    assert client.calls == []  # no lookup: there is no comment to look for
+    assert "publish" not in sinks.calls
+    assert "annotations" not in sinks.calls
+    assert sinks.calls == [
+        "artifact:report.json",
+        "artifact:results.sarif",
+        "outputs",
+        "summary",
+    ]
+    assert renderer.result is not None
+    assert renderer.result.mode == "head-only"
+    assert renderer.result.head_only_reason == "shallow clone"
+    assert renderer.result.base_sha is None
+    assert sinks.captured is not None
+    assert sinks.captured.new_stale_count == 0  # no base side, so no PR-caused case exists
+
+
+def test_a_missing_base_object_is_head_only_not_a_usage_error() -> None:
+    code, client, sinks, renderer = _head_only(LosingBaseGit(), fail_on="new-stale")
+    assert code == 0  # missing object is an availability fact, not a typo (provenance rule)
+    assert client.calls == []
+    assert renderer.result is not None
+    assert renderer.result.head_only_reason == "missing object"
+    assert sinks.captured is not None
+    assert sinks.captured.stale_count == 1  # the head rule is still reported
+
+
+def test_no_merge_base_is_head_only() -> None:
+    code, _client, sinks, renderer = _head_only(NoMergeBaseGit(), fail_on="any-stale")
+    assert code == 0
+    assert renderer.result is not None
+    assert renderer.result.head_only_reason == "no merge base"
+    assert sinks.captured is not None
+    assert sinks.captured.stale_count == 1
+
+
+def test_a_history_failure_under_a_gating_mode_still_exits_three() -> None:
+    code, _client, sinks, _renderer = _head_only(
+        ShallowGit(), fail_on="any-stale", history=RaisingHistory()
+    )
+    assert code == 3  # internal error beats a head-only exit 0 (SC-2.50)
+    assert sinks.captured is not None
+
+
+@dataclass
+class BrokenChecker:
+    """A checker whose handler table raises: C7 drops it and the run must report it."""
+
+    id: CheckerId = "http-client"
+    experimental: bool = False
+    options: frozenset[str] = frozenset({"requests", "urllib"})
+    inputs: frozenset[Literal["python-ast", "manifest"]] = frozenset({"python-ast"})
+
+    def match_rule(self, normalized_text: str) -> None:
+        return None
+
+    def ast_handlers(self) -> Mapping[type[ast.AST], object]:
+        raise RuntimeError("handler table blew up")
+
+    def manifest_sites(self, files: Mapping[str, bytes]) -> tuple[()]:
+        return ()
+
+
+def _with_history(
+    git: TwoRevGit,
+    *,
+    fail_on: str,
+    history: HistoryDouble,
+    checkers: Mapping[str, object] | None = None,
+) -> tuple[int, Renderer]:
+    renderer = Renderer()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=checkers or registry(),  # type: ignore[arg-type]
+        extractor=RuleExtractor(),
+        history=history,
+        renderer=renderer,
+        github_client=lambda _url, _token: Client(),
+        sinks=Sinks(),
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": fail_on,
+    }
+    return run([], env, entry="action", components=components), renderer
+
+
+def test_an_internal_error_beats_a_met_gate() -> None:
+    code, renderer = _with_history(TwoRevGit(), fail_on="new-stale", history=RaisingHistory())
+    assert code == 3  # I-4 row 3 beats row 1
+    assert renderer.result is not None
+    assert [e.component for e in renderer.result.internal_errors] == ["history"]
+
+
+def test_a_failed_checker_is_reported_and_gates_under_a_gating_mode() -> None:
+    failing = {"http-client": BrokenChecker()}
+    code, renderer = _with_history(
+        TwoRevGit(), fail_on="new-stale", history=HistoryDouble(), checkers=failing
+    )
+    assert code == 3
+    assert renderer.result is not None
+    assert [e.component for e in renderer.result.internal_errors] == ["checker:http-client"]
+
+
+def test_a_failed_checker_does_not_fail_an_ungated_run_but_is_still_reported() -> None:
+    code, renderer = _with_history(
+        TwoRevGit(),
+        fail_on="none",
+        history=HistoryDouble(),
+        checkers={"http-client": BrokenChecker()},
+    )
+    assert code == 0  # fail-on none always exits 0, with the Internal error section
+    assert renderer.result is not None
+    assert renderer.result.internal_errors
+
+
+def test_scan_mode_reports_the_working_tree_and_never_comments(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_bytes(INSTRUCTION)
+    (tmp_path / ".conventiondrift.yml").write_bytes(CONFIG)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "client.py").write_bytes(_py("urllib"))
+    git, client, sinks, renderer = TwoRevGit(), Client(), Sinks(), Renderer()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {"GITHUB_WORKSPACE": str(tmp_path), "INPUT_FAIL_ON": "none"}
+    code = run(["scan"], env, entry="cli", components=components)
+    assert code == 0
+    assert client.calls == []  # a scan has no PR comment
+    assert "publish" not in sinks.calls
+    assert "annotations" not in sinks.calls
+    assert renderer.result is not None
+    assert renderer.result.mode == "scan"
+    assert [f.path for f in renderer.result.instruction_files] == ["AGENTS.md"]
+    assert sinks.captured is not None
+    assert sinks.captured.stale_count == 1  # the working tree contradicts the rule
+
+
+class PreExistingGit(TwoRevGit):
+    """The rule is contradicted on both sides: stale before the PR, unchanged by it."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            files={
+                SHA_BASE: {
+                    "AGENTS.md": INSTRUCTION,
+                    ".conventiondrift.yml": CONFIG,
+                    "src/api/client.py": _py("urllib"),
+                },
+                SHA_HEAD: {
+                    "AGENTS.md": INSTRUCTION,
+                    ".conventiondrift.yml": CONFIG,
+                    "src/api/client.py": _py("urllib"),
+                },
+            }
+        )
+
+
+def _counts(git: TwoRevGit, *, fail_on: str) -> tuple[int, Outputs]:
+    """A compare run's exit code and the outputs it wrote."""
+    return _compare_with(git, fail_on=fail_on)
+
+
+def test_a_pre_existing_stale_rule_counts_as_stale_but_never_as_new_stale() -> None:
+    code, captured = _counts(PreExistingGit(), fail_on="new-stale")
+    assert (captured.stale_count, captured.new_stale_count) == (1, 0)
+    assert code == 0  # AC-F7.2 second half: pre-existing stale does not fail new-stale
+
+
+def test_a_pre_existing_stale_rule_fails_any_stale() -> None:
+    code, captured = _counts(PreExistingGit(), fail_on="any-stale")
+    assert captured.stale_count == 1
+    assert code == 1  # AC-F7.3: any-stale gates on a pre-existing stale rule
+
+
+def test_an_unresolvable_explicit_revision_is_a_usage_error(tmp_path: Path) -> None:
+    git, client, sinks = TwoRevGit(), Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    code = run(
+        ["check", "no-such-rev", "HEAD"],
+        {"GITHUB_WORKSPACE": str(tmp_path)},
+        entry="cli",
+        components=components,
+    )
+    assert code == 2  # a typed revision that does not resolve fails closed (exit 2)
+    assert client.calls == []
+    assert sinks.calls == []
+
+
+def _compare_with(git: TwoRevGit, *, fail_on: str) -> tuple[int, Outputs]:
+    client, sinks = Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": fail_on,
+    }
+    code = run([], env, entry="action", components=components)
+    assert sinks.captured is not None
+    return code, sinks.captured
+
+
+TWO_RULES = b"# Rules\n\nUse requests for HTTP calls.\n\nUse requests for API calls.\n"
+ONE_RULE = b"# Rules\n\nUse requests for HTTP calls.\n"
+
+
+class DroppedRuleGit(TwoRevGit):
+    """The base instruction file carries a second rule the PR deletes."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            files={
+                SHA_BASE: {
+                    "AGENTS.md": TWO_RULES,
+                    ".conventiondrift.yml": CONFIG,
+                    "src/api/client.py": _py("urllib"),
+                },
+                SHA_HEAD: {
+                    "AGENTS.md": ONE_RULE,
+                    ".conventiondrift.yml": CONFIG,
+                    "src/api/client.py": _py("urllib"),
+                },
+            }
+        )
+
+
+def test_the_base_side_is_judged_by_its_own_rules_not_the_head_extraction() -> None:
+    renderer = Renderer()
+    components = Components(
+        git_reader=lambda _root: DroppedRuleGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: Client(),
+        sinks=Sinks(),
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": "none",
+    }
+    run([], env, entry="action", components=components)
+    assert renderer.result is not None
+    # Two base rules: one survives unchanged (pre-existing stale), one the PR deleted (fixed).
+    # Reading the base side from the head extraction would drop the deleted rule entirely.
+    assert len(renderer.result.rule_results) == 2
+    assert sorted(r.case or "" for r in renderer.result.rule_results) == [
+        "fixed",
+        "pre-existing-stale",
+    ]
+
+
+def test_a_pull_request_target_trigger_is_refused_before_anything_is_read() -> None:
+    git, client, sinks = TwoRevGit(), Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request_target",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "INPUT_FAIL_ON": "none",
+    }
+    assert run([], env, entry="action", components=components) == 4
+    assert (client.calls, sinks.calls) == ([], [])  # refused before any read or write
+
+
+class BrokenTreeGit(TwoRevGit):
+    """The tree read fails: a component error before any report is assembled."""
+
+    def tree(self, sha: str) -> Sequence[TreeEntry]:
+        from conventiondrift.errors import ComponentError
+
+        raise ComponentError("discover", "tree read failed")
+
+
+def test_an_error_before_publish_still_honours_a_gating_fail_on() -> None:
+    client, sinks = Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: BrokenTreeGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": "new-stale",
+    }
+    # Fail closed: the input asked for gating, so an internal error is exit 3, never 0.
+    assert run([], env, entry="action", components=components) == 3
+
+
+def test_a_comment_opt_out_posts_nothing_and_still_reports() -> None:
+    client, sinks = Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: TwoRevGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": "none",
+        "INPUT_COMMENT": "false",
+        "INPUT_SARIF": "false",
+    }
+    assert run([], env, entry="action", components=components) == 0
+    assert client.calls == []  # no lookup: nothing is posted
+    assert "publish" not in sinks.calls
+    assert sinks.calls == [
+        "artifact:report.json",
+        "artifact:results.sarif",
+        "outputs",
+        "summary",
+        "annotations",
+    ]
+
+
+class UnavailableHistory(HistoryDouble):
+    """C8 ran and reported that recent adherence is unavailable (no history)."""
+
+    def recent(self, *args: object, **kwargs: object) -> HistoryResult:
+        return HistoryResult(recent=frozenset(), available=False, notes=("no history",), stats={})
+
+
+def test_an_unavailable_window_is_reported_as_no_history_not_as_no_sites() -> None:
+    renderer = Renderer()
+    components = Components(
+        git_reader=lambda _root: TwoRevGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=UnavailableHistory(),
+        renderer=renderer,
+        github_client=lambda _url, _token: Client(),
+        sinks=Sinks(),
+    )
+    env = {
+        "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_WORKSPACE": "/repo",
+        "GITHUB_BASE_SHA": SHA_BASE,
+        "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": SHA_HEAD,
+        "GITHUB_REF": "refs/pull/1/merge",
+        "PR_NUMBER": "1",
+        "INPUT_FAIL_ON": "none",
+    }
+    run([], env, entry="action", components=components)
+    assert renderer.result is not None
+    sides = [r.head for r in renderer.result.rule_results if r.head is not None]
+    assert sides and {s.recent_unavailable_reason for s in sides} == {"no history"}
+
+
+def test_scan_uses_the_script_paths_and_the_input_scope(tmp_path: Path) -> None:
+    """Scan counts a script's print as allowed, not as a contradicting logging site."""
+    (tmp_path / "AGENTS.md").write_bytes(b"# Rules\n\nUse logging for output.\n")
+    (tmp_path / ".conventiondrift.yml").write_bytes(CONFIG)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "tool.py").write_bytes(b'print("allowed in a script")\n')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_bytes(b'print("counted")\n')
+    renderer = Renderer()
+    components = Components(
+        git_reader=lambda _root: TwoRevGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: Client(),
+        sinks=Sinks(),
+    )
+    env = {"GITHUB_WORKSPACE": str(tmp_path), "INPUT_FAIL_ON": "none"}
+    assert run(["scan"], env, entry="cli", components=components) == 0
+    assert renderer.result is not None
+    logging_sites = [
+        site
+        for result in renderer.result.rule_results
+        if result.head is not None
+        for site in result.head.sites
+    ]
+    assert logging_sites == [] or all(s.site.file != "scripts/tool.py" for s in logging_sites)

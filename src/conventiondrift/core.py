@@ -161,8 +161,10 @@ def _pipeline(
     components: Components,
     context: RunContext,
 ) -> RunOutcome:
-    """The C3-to-C12 pipeline (DESIGN §2). Arrives with T-028."""
-    raise NotImplementedError
+    """The C3-to-C12 pipeline (DESIGN §2), sequenced in ``pipeline.runner``."""
+    from conventiondrift.pipeline.runner import pipeline_run
+
+    return pipeline_run(argv, env, entry=entry, components=components, context=context)
 
 
 def run(

@@ -378,16 +378,23 @@ def test_a_kill_without_threads_closes_what_cannot_block_and_never_raises(
     assert stdin.closes == stdout.closes == stderr.closes == 0  # never the buffered close
 
 
-def test_windows_raw_close_thread_refused_is_left_to_the_os(
+def test_windows_close_uses_the_single_close_path_without_a_helper_thread(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """CR1 S2: the nt path no longer spawns a raw-close helper thread.
+
+    The close happens inside the bounded group that already called this function, so
+    ``_NoThreads`` (which raises on any ``Thread`` construction) must not be reached, and the
+    raw file is closed here rather than left to the OS.
+    """
     monkeypatch.setattr(gitread, "os", _OsAs("nt"))
     monkeypatch.setattr(gitread, "_kernel32", _no_cancel)
     monkeypatch.setattr(gitread, "threading", _NoThreads(RuntimeError("can't start new thread")))
     hold = _Hold()
     stream = _Stream()
     gitread._close_pipe(stream, cast(threading.Thread, _Reader(hold, "", alive=True)))
-    assert stream.raw.closes == 0 and stream.closes == 0
+    assert stream.raw.closes == 1, "the raw close runs inside the bounded close path"
+    assert stream.closes == 0, "never the buffered close while a reader is held"
 
 
 #: TE's #93 B1 repro: a patches stream still open when the interpreter exits.
