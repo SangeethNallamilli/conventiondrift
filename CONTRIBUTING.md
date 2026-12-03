@@ -27,6 +27,21 @@ git rebase --signoff main
 
 A CI check fails any pull request that has a commit without a sign-off.
 
+### Merge commits count too
+
+A merge into `release/develop` is a commit, and CI checks it on the push: the default merge
+message GitHub writes ("Merge pull request #N from ...") carries no trailer, so the merge goes
+red even when every commit on the branch is signed. Give the merge a sign-off:
+
+```sh
+git merge --no-ff --signoff <branch>     # local merge
+gh pr merge <n> --merge --body "Signed-off-by: Your Name <you@example.com>"
+```
+
+Do not add an empty commit to clear the red: the pushed range is checked against the branch's
+previous tip, so a follow-up commit turns the next push green while leaving the unsigned merge
+commit in the history.
+
 ## Set up a development environment
 
 You need Python 3.11 or newer and git. The commands below are for macOS and Linux.
