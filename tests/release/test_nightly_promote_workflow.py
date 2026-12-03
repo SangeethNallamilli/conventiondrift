@@ -48,7 +48,6 @@ def test_the_workflow_parses_and_keeps_its_triggers_and_permissions() -> None:
     assert permissions == {
         "contents": "write",
         "pull-requests": "write",
-        "actions": "write",
     }
 
 
@@ -77,13 +76,14 @@ def test_no_auto_merge_endpoint_or_uncontrolled_merge_call_remains() -> None:
 # --- F2/F4: sync CI is dispatched; the promotion's counted run is fired by DevOps ----------
 
 
-def test_the_sync_pr_dispatches_ci_and_the_promotion_does_not() -> None:
+def test_no_step_dispatches_ci() -> None:
     """F2/F4: a GITHUB_TOKEN PR triggers no pull_request run, and a dispatched run is never
-    protection-counted (check runs carry \"pull_requests: []\"), so a dispatch on the promotion
-    branch is dead weight; the counted run is fired by the standing DevOps step."""
+    protection-counted (check runs carry \"pull_requests: []\"), so dispatching CI anywhere in
+    this job is dead weight; the counted runs are fired by the standing DevOps step."""
     sync_step, promotion_step = _steps()
-    assert 'gh workflow run ci.yml --repo "$REPO" --ref "$SB"' in sync_step
+    assert "gh workflow run" not in sync_step
     assert "gh workflow run" not in promotion_step
+    assert 'gh workflow run ci.yml --repo "$REPO" --ref "$SB"' not in sync_step
 
 
 # --- F3: content guard, not ancestry -------------------------------------------------------
