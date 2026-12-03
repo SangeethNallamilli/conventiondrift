@@ -257,8 +257,10 @@ jobs:
           # The promotion lands as a SQUASH (policy 2026-11-26: one
           # squash commit per nightly promotion; main-squash-only ruleset
           # 28142725 requires it). The squash message is the PR title plus
-          # body, and the body carries the Signed-off-by - which is what
-          # main's push-time dco job checks on the promoted commit.
+          # body, and the body carries the Signed-off-by so the promoted
+          # commit stays DCO-signed like every other commit - ci.yml's dco
+          # job skips push to main, so nothing enforces it there; it is
+          # convention, not a gate.
           #
           # F2/F4: a dispatched run is never protection-counted, so the
           # job does not dispatch CI at all. It arms squash auto-merge:

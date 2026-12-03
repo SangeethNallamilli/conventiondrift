@@ -57,8 +57,10 @@ PR created by the nightly workflow triggers no `pull_request` CI of its own (it 
 `GITHUB_TOKEN`), and a `workflow_dispatch` run is never attached to the PR, so the
 protection-counted `ci` run is fired by the standing DevOps step: close and reopen the
 promotion PR (or push a real commit to `nightly/promote`). The workflow arms squash auto-merge,
-so the promotion lands by itself once `ci` is green; the squash message carries the
-`Signed-off-by:` line from the PR body, which is what `main`'s push-time `dco` job checks.
+so the promotion lands by itself once `ci` is green. The squash message carries the
+`Signed-off-by:` line from the PR body so the promoted commit stays DCO-signed like every other
+commit - note that `main`'s push-time `dco` job skips pushes to `main` (ci.yml), so on `main`
+that line is project convention, not an enforced gate.
 
 ## Set up a development environment
 
