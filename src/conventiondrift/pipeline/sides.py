@@ -84,8 +84,14 @@ def read_head(
     # I-13 SR-015: the phase token is the only proof head content may be read, and outside
     # compare mode nothing can have been read from a base tree, so it can only say "unknown".
     phase = base.phase if base is not None else base_phase_done(config_known=False)
+    # The Action inputs and this side's config decide the scope C4 walks (I-5, I-6): user
+    # excludes, `paths` and the size limit were being ignored, so an excluded file's sites
+    # still counted and a `paths` input silently did nothing.
+    scope_excludes, scope_paths, scope_max = scope_for(
+        inputs, config, excludes, paths, max_file_bytes
+    )
     discovery = discover_tree(
-        phase, git, sha, excludes=excludes, paths=paths, max_file_bytes=max_file_bytes
+        phase, git, sha, excludes=scope_excludes, paths=scope_paths, max_file_bytes=scope_max
     )
     head_material = PolicySide(
         config=config, instruction_files={f.path: f.data for f in discovery.instruction_files}
@@ -102,9 +108,32 @@ def read_head(
     policy = build_policy(
         mode, inputs, head=head_material, base=base_material if mode == "compare" else None
     )
+    if (
+        policy.excludes != scope_excludes
+        or policy.paths not in (None, scope_paths)
+        or policy.max_file_bytes != scope_max
+    ):
+        # The effective policy composes more than the provisional scope (a marker or a validated
+        # value can add to it). Re-walk once with the policy's own values; the policy depends on
+        # the instruction files, so rebuild it on the new discovery and stop there.
+        discovery = discover_tree(
+            phase,
+            git,
+            sha,
+            excludes=policy.excludes,
+            paths=policy.paths or scope_paths,
+            max_file_bytes=policy.max_file_bytes,
+        )
+        head_material = PolicySide(
+            config=config,
+            instruction_files={f.path: f.data for f in discovery.instruction_files},
+        )
+        policy = build_policy(
+            mode, inputs, head=head_material, base=base_material if mode == "compare" else None
+        )
     # I-6/I-10: a checker the policy disables must not run at all, so its sites, its failures
     # and its rules cannot reach the report or the gate.
-    enabled = _enabled_checkers(checkers, policy)
+    enabled = enabled_checkers(checkers, policy)
     extraction = extractor.extract(discovery.instruction_files, policy, enabled)
     base_extraction = (
         extractor.extract(base.discovery.instruction_files, policy, enabled)
@@ -114,7 +143,7 @@ def read_head(
     analysis = analyze(
         discovery.py_files,
         checkers=enabled,
-        is_script=_is_script(policy),
+        is_script=is_script(policy),
         entry_points=discovery.entry_points,
         manifests=discovery.manifest_files,
         repo_root=repo_root,
@@ -175,13 +204,16 @@ def read_base(
     data = git.blob(blob[1], max_file_bytes or 1_048_576) if blob is not None else None
     config = parse_side_config(data) if data is not None else None
     phase = base_phase_done(config_known=data is not None)
+    scope_excludes, scope_paths, scope_max = scope_for(
+        Inputs(), config, excludes, paths, max_file_bytes
+    )
     discovery = discover_tree(
-        phase, git, sha, excludes=excludes, paths=paths, max_file_bytes=max_file_bytes
+        phase, git, sha, excludes=scope_excludes, paths=scope_paths, max_file_bytes=scope_max
     )
     analysis = analyze(
         discovery.py_files,
-        checkers=_enabled_from_config(checkers, config),
-        is_script=_is_script_from_config(config),
+        checkers=enabled_from_config(checkers, config),
+        is_script=is_script_from_config(config),
         entry_points=discovery.entry_points,
         manifests=discovery.manifest_files,
         repo_root=repo_root,
@@ -189,7 +221,7 @@ def read_base(
     return BaseSide(phase=phase, sha=sha, config=config, discovery=discovery, analysis=analysis)
 
 
-def _is_script_from_config(config: SideConfig | None) -> Callable[[str], bool]:
+def is_script_from_config(config: SideConfig | None) -> Callable[[str], bool]:
     """The script matcher for a side whose effective policy is not built yet (base, S1)."""
     from conventiondrift.discover.globmatch import GlobSet
     from conventiondrift.policy.config import DEFAULT_LOGGING_SCRIPT_PATHS
@@ -200,13 +232,13 @@ def _is_script_from_config(config: SideConfig | None) -> Callable[[str], bool]:
     return lambda path: globs.excludes(path)
 
 
-def _enabled_checkers(checkers: Mapping[str, Checker], policy: Policy) -> dict[str, Checker]:
+def enabled_checkers(checkers: Mapping[str, Checker], policy: Policy) -> dict[str, Checker]:
     """The checkers the effective policy enables; a disabled one never runs (I-6, I-10)."""
     disabled = {cid for cid, settings in policy.checkers.items() if not settings.enabled}
     return {cid: checker for cid, checker in checkers.items() if cid not in disabled}
 
 
-def _enabled_from_config(
+def enabled_from_config(
     checkers: Mapping[str, Checker], config: SideConfig | None
 ) -> dict[str, Checker]:
     """The checkers a side's own config enables, before the effective policy exists (S1)."""
@@ -216,7 +248,7 @@ def _enabled_from_config(
     return {cid: checker for cid, checker in checkers.items() if cid not in disabled}
 
 
-def _is_script(policy: Policy) -> Callable[[str], bool]:
+def is_script(policy: Policy) -> Callable[[str], bool]:
     """Whether a path matches the logging checker's ``script-paths`` (I-6 B2)."""
     from conventiondrift.discover.globmatch import GlobSet
 
@@ -224,3 +256,28 @@ def _is_script(policy: Policy) -> Callable[[str], bool]:
     paths = logging.script_paths if logging is not None else ()
     globs = GlobSet(paths)
     return lambda path: globs.excludes(path)
+
+
+def scope_for(
+    inputs: Inputs,
+    config: SideConfig | None,
+    default_excludes: Sequence[str],
+    paths: Sequence[str] | None,
+    max_file_bytes: int | None,
+) -> tuple[tuple[str, ...], Sequence[str] | None, int | None]:
+    """The discovery scope C4 walks: user excludes, this side's config, and the inputs.
+
+    ``Policy.excludes`` is composed from exactly these sources, so a discovery that ignores them
+    silently reports files the policy excluded (or misses files the policy includes).
+    """
+    user = inputs.exclude or tuple(default_excludes)
+    excludes = tuple(dict.fromkeys((*user, *(config.exclude if config is not None else ()))))
+    scope_paths = inputs.paths if inputs.paths is not None else paths
+    from conventiondrift.policy.config import DEFAULT_MAX_FILE_BYTES
+
+    scope_max = max_file_bytes
+    if scope_max is None:
+        scope_max = config.max_file_bytes if config is not None else None
+    if scope_max is None:
+        scope_max = DEFAULT_MAX_FILE_BYTES
+    return excludes, scope_paths, scope_max

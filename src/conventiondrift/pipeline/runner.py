@@ -26,7 +26,7 @@ from conventiondrift.pipeline.publish import publish
 from conventiondrift.pipeline.resolve import resolve_mode
 from conventiondrift.pipeline.sides import read_base, read_head
 from conventiondrift.pipeline.verdicts import compare_sides, side_results
-from conventiondrift.policy import Inputs
+from conventiondrift.policy import Inputs, PolicySide
 
 __all__ = ["pipeline_run"]
 
@@ -304,33 +304,60 @@ class _Run:
         """Scan the working tree: a report only, never a comment, and its verdicts never fail."""
         from conventiondrift.checkers import registry
         from conventiondrift.checkers.pool import analyze
+        from conventiondrift.defaults import DEFAULT_EXCLUDES
         from conventiondrift.discover.scan import discover_worktree
-        from conventiondrift.pipeline.sides import base_phase_done
-        from conventiondrift.policy import PolicySide, build_policy
+        from conventiondrift.pipeline.sides import (
+            base_phase_done,
+            enabled_checkers,
+            is_script,
+            scope_for,
+        )
+        from conventiondrift.policy import build_policy
         from conventiondrift.policy.validate import parse_side_config
         from conventiondrift.rules.mapping import RuleExtractor
 
+        inputs = _inputs(self.env)
         checkers = dict(self.components.checkers or registry())
         extractor = self.components.extractor or RuleExtractor()
         phase = base_phase_done(config_known=False)
+        config_path = Path(self.repo_root) / ".conventiondrift.yml"
+        config = parse_side_config(config_path.read_bytes()) if config_path.is_file() else None
+        # The working tree is walked with the same scope the policy will describe (I-5, I-6):
+        # user excludes, `paths`, the size limit and this tree's own config excludes.
+        excludes, paths, max_bytes = scope_for(inputs, config, DEFAULT_EXCLUDES, None, None)
+        git = self.git if head_sha is not None else None
         found = discover_worktree(
             phase,
             self.repo_root,
-            self.git if head_sha is not None else None,
+            git,
             head_sha,
+            excludes=excludes,
+            paths=paths,
+            max_file_bytes=max_bytes,
         )
-        config_path = Path(self.repo_root) / ".conventiondrift.yml"
-        config = parse_side_config(config_path.read_bytes()) if config_path.is_file() else None
-        head_material = PolicySide(
-            config=config,
-            instruction_files={f.path: f.data for f in found.discovery.instruction_files},
-        )
-        policy = build_policy("scan", _inputs(self.env), head=head_material)
-        extraction = extractor.extract(found.discovery.instruction_files, policy, checkers)
+        policy = build_policy("scan", inputs, head=_policy_side(config, found))
+        if (
+            policy.excludes != excludes
+            or policy.paths not in (None, paths)
+            or policy.max_file_bytes != max_bytes
+        ):
+            # The effective policy composes more than the provisional scope: re-walk once.
+            found = discover_worktree(
+                phase,
+                self.repo_root,
+                git,
+                head_sha,
+                excludes=policy.excludes,
+                paths=policy.paths or paths,
+                max_file_bytes=policy.max_file_bytes,
+            )
+            policy = build_policy("scan", inputs, head=_policy_side(config, found))
+        enabled = enabled_checkers(checkers, policy)
+        extraction = extractor.extract(found.discovery.instruction_files, policy, enabled)
         analysis = analyze(
             found.discovery.py_files,
-            checkers=checkers,
-            is_script=lambda _path: False,
+            checkers=enabled,
+            is_script=is_script(policy),
             entry_points=found.discovery.entry_points,
             manifests=found.discovery.manifest_files,
             repo_root=self.repo_root,
@@ -351,7 +378,7 @@ class _Run:
                     extraction.rules,
                     analysis,
                     policy,
-                    checkers,
+                    enabled,
                     recent_lines=_recent_lines(history, "head"),
                 ),
                 (),
@@ -504,3 +531,19 @@ def _recent_lines(history: HistoryResult | None, side: Side) -> list[tuple[str, 
 
 def _notes(history: HistoryResult | None) -> tuple[str, ...]:
     return () if history is None else history.notes
+
+
+def _policy_side(config: object, found: object) -> PolicySide:
+    """The ``PolicySide`` for a working-tree scan (both arguments are validated by callers)."""
+    from conventiondrift.discover.scan import ScanDiscovery
+    from conventiondrift.policy import PolicySide
+    from conventiondrift.policy.config import SideConfig
+
+    if not isinstance(found, ScanDiscovery):
+        raise AssertionError("discover_worktree must produce a ScanDiscovery")
+    if config is not None and not isinstance(config, SideConfig):
+        raise AssertionError("config must be a SideConfig or None")
+    return PolicySide(
+        config=config,
+        instruction_files={f.path: f.data for f in found.discovery.instruction_files},
+    )

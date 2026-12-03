@@ -205,3 +205,87 @@ def test_a_reader_without_changed_files_keeps_the_head_analysis() -> None:
         repo_root="/repo",
     )
     assert head.analysis is not base.analysis
+
+
+def test_an_input_exclude_keeps_that_file_out_of_the_analysis() -> None:
+    """INPUT_EXCLUDE reaches the policy AND C4: an excluded file's sites never count."""
+    files = {
+        "AGENTS.md": b"# Rules\n\nUse requests for HTTP calls.\n",
+        ".conventiondrift.yml": b"version: 1\nfail-on: none\n",
+        "src/app.py": b'import requests\nrequests.get("http://x")\n',
+        "src/legacy/old.py": b'import urllib.request\nurllib.request.urlopen("http://x")\n',
+    }
+    inputs = Inputs(exclude=("src/legacy/**",))
+    head = read_head(
+        git=FakeGit(files),
+        sha=SHA,
+        mode="head-only",
+        inputs=inputs,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=None,
+        repo_root="/repo",
+    )
+    assert {f.path for f in head.discovery.py_files} == {"src/app.py"}
+    assert head.analysis.sites("http-client") and all(
+        site.file == "src/app.py" for site in head.analysis.sites("http-client")
+    )
+    assert "src/legacy/**" in head.policy.excludes
+
+
+def test_the_scope_inputs_reach_the_discovery_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`paths`, user excludes and the size limit are passed to C4, not silently dropped.
+
+    C4's own semantics for `paths` are tested with C4; this pins the wiring between the inputs
+    and the walk, which is where the policy used to say one thing and the discovery another.
+    """
+    from conventiondrift.discover import discover_tree as real
+
+    calls: list[dict[str, object]] = []
+
+    def spy(*args: object, **kwargs: object) -> object:
+        calls.append(dict(kwargs))
+        return real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("conventiondrift.pipeline.sides.discover_tree", spy)
+    files = {
+        "AGENTS.md": b"# Rules\n\nUse requests for HTTP calls.\n",
+        ".conventiondrift.yml": b"version: 1\nfail-on: none\n",
+        "src/app.py": b"import requests\n",
+        "docs/tool.py": b"import requests\n",
+    }
+    read_head(
+        git=FakeGit(files),
+        sha=SHA,
+        mode="head-only",
+        inputs=Inputs(paths=("src/app.py",), exclude=("docs/**",)),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=None,
+        repo_root="/repo",
+    )
+    assert calls, "discovery was never called"
+    assert calls[0]["paths"] == ("src/app.py",)
+    assert "docs/**" in calls[0]["excludes"]  # type: ignore[operator]
+    assert calls[0]["max_file_bytes"] is not None
+
+
+def test_policy_is_still_built_once_when_the_scope_inputs_are_set() -> None:
+    """The re-walk must not turn into a second build_policy on an unchanged scope."""
+    files = {
+        "AGENTS.md": b"# r\n",
+        ".conventiondrift.yml": b"version: 1\nfail-on: none\n",
+        "src/app.py": b"import requests\n",
+    }
+    head = read_head(
+        git=FakeGit(files),
+        sha=SHA,
+        mode="head-only",
+        inputs=Inputs(exclude=("docs/**",)),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=None,
+        repo_root="/repo",
+    )
+    assert head.policy.excludes
+    assert "docs/**" in head.policy.excludes

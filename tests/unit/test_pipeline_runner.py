@@ -740,3 +740,33 @@ def test_an_unavailable_window_is_reported_as_no_history_not_as_no_sites() -> No
     assert renderer.result is not None
     sides = [r.head for r in renderer.result.rule_results if r.head is not None]
     assert sides and {s.recent_unavailable_reason for s in sides} == {"no history"}
+
+
+def test_scan_uses_the_script_paths_and_the_input_scope(tmp_path: Path) -> None:
+    """Scan counts a script's print as allowed, not as a contradicting logging site."""
+    (tmp_path / "AGENTS.md").write_bytes(b"# Rules\n\nUse logging for output.\n")
+    (tmp_path / ".conventiondrift.yml").write_bytes(CONFIG)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "tool.py").write_bytes(b'print("allowed in a script")\n')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_bytes(b'print("counted")\n')
+    renderer = Renderer()
+    components = Components(
+        git_reader=lambda _root: TwoRevGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=renderer,
+        github_client=lambda _url, _token: Client(),
+        sinks=Sinks(),
+    )
+    env = {"GITHUB_WORKSPACE": str(tmp_path), "INPUT_FAIL_ON": "none"}
+    assert run(["scan"], env, entry="cli", components=components) == 0
+    assert renderer.result is not None
+    logging_sites = [
+        site
+        for result in renderer.result.rule_results
+        if result.head is not None
+        for site in result.head.sites
+    ]
+    assert logging_sites == [] or all(s.site.file != "scripts/tool.py" for s in logging_sites)
