@@ -414,7 +414,6 @@ def _build_checked_repo(tmp_path: Path) -> GitRepo:
         {"AGENTS.md": "- Use explicit return types.\n"},
         date="2026-01-01T12:00:00+00:00",
     )
-    base_sha = repo.git("rev-parse", "HEAD")
     # Head commit: adds a Python file
     repo.commit_files(
         "head",
@@ -874,8 +873,6 @@ def test_scan_outside_relative_config(workdir: Path, tmp_path: Path) -> None:
     # one level ABOVE the repo.
     repo_path = tmp_path / "scan_repo"
     repo_path.mkdir()
-    from spec.test_cli_contract import GitRepo  # noqa: E402
-
     repo = GitRepo.init(repo_path)
     repo.commit_files(
         "initial",
@@ -922,8 +919,6 @@ def test_head_only_unknown_config_key(workdir: Path, tmp_path: Path) -> None:
     a shallow clone (depth 1) where the base is unreachable, forcing head-only, then
     supplies a ``--config`` that contains an unknown key.
     """
-    from spec.test_cli_contract import GitRepo  # noqa: E402
-
     out_file = tmp_path / "out_head.txt"
 
     # Create a full repo with 2 commits (base + head).
@@ -944,8 +939,8 @@ def test_head_only_unknown_config_key(workdir: Path, tmp_path: Path) -> None:
     # Shallow-clone using file:// so --depth actually applies.
     # The depth-1 clone only has the HEAD commit; the base commit is missing.
     clone_path = tmp_path / "shallow_repo"
-    subprocess.run(  # noqa: S603 - controlled path
-        ["git", "clone", "--depth=1", f"file://{full_repo_path}", str(clone_path)],
+    subprocess.run(  # noqa: S603 - controlled git invocation
+        ["git", "clone", "--depth=1", f"file://{full_repo_path}", str(clone_path)],  # noqa: S607
         check=True,
         capture_output=True,
     )
@@ -957,14 +952,14 @@ def test_head_only_unknown_config_key(workdir: Path, tmp_path: Path) -> None:
         "version: 1\nfail-on: none\nthis_key_does_not_exist: true\n",
         encoding="utf-8",
     )
-    subprocess.run(  # noqa: S603
-        ["git", "add", "weird.yml"],
+    subprocess.run(
+        ["git", "add", "weird.yml"],  # noqa: S607
         cwd=clone_path,
         check=True,
         capture_output=True,
     )
-    subprocess.run(  # noqa: S603
-        [
+    subprocess.run(
+        [  # noqa: S607
             "git",
             "-c",
             "user.email=t@example.com",

@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
-from conventiondrift.checkers.pool import Analysis, analyze, context_changed_paths
+from conventiondrift.checkers.pool import (
+    Analysis,
+    analyze,
+    context_changed_paths,
+    incremental_base,
+)
 from conventiondrift.components import Checker, Extractor
 from conventiondrift.core import BasePhaseDone
 from conventiondrift.defaults import DEFAULT_EXCLUDES
@@ -141,26 +147,80 @@ def read_head(
         if mode == "compare" and base is not None
         else None
     )
-    analysis = analyze(
-        discovery.py_files,
-        checkers=enabled,
-        is_script=is_script(policy),
-        entry_points=discovery.entry_points,
-        manifests=discovery.manifest_files,
-        repo_root=repo_root,
-    )
-    # Compare-mode incremental base: content that did not change on the head side is reused from
-    # the base analysis by identity, and an entry-point flip is what forces a re-analysis. An
-    # unchanged run therefore does no second pass at all.
-    if mode == "compare" and base is not None:
-        changed = _changed_head_paths(git, base.sha, sha)
-        flips = context_changed_paths(
-            (f.path for f in discovery.py_files),
-            discovery.entry_points,
-            base.discovery.entry_points,
+    # Compare-mode incremental head analysis: reuse unchanged base files whenever the
+    # changed set is known, base has no failed checkers, every enabled head checker was
+    # analyzed in base, and logging script-paths match base. Fall back to full head
+    # analysis otherwise.
+    analysis: Analysis | None = None
+    if mode == "compare" and base is not None and not base.analysis.failed:
+        base_checker_set = (
+            frozenset(base.analysis.py_sites)
+            | frozenset(base.analysis.manifest_sites)
+            | frozenset(base.analysis.failed)
         )
-        if changed is not None and not (changed | flips):
-            analysis = base.analysis
+        enabled_ids = frozenset(enabled)
+        if enabled_ids <= base_checker_set and _script_paths_from_policy(
+            policy
+        ) == _script_paths_from_config(base.config):
+            changed = _changed_head_paths(git, base.sha, sha)
+            if changed is not None:
+                flips = context_changed_paths(
+                    (f.path for f in discovery.py_files),
+                    discovery.entry_points,
+                    base.discovery.entry_points,
+                )
+                base_paths = frozenset(f.path for f in base.discovery.py_files)
+                head_paths = frozenset(f.path for f in discovery.py_files)
+                reanalyze = (head_paths & (changed | flips)) | (head_paths - base_paths)
+                drop_from_base = reanalyze | (base_paths - head_paths)
+                if (
+                    not reanalyze
+                    and not drop_from_base
+                    and discovery.manifest_files == base.discovery.manifest_files
+                ):
+                    analysis = base.analysis
+                else:
+                    base_for_merge = base.analysis
+                    if enabled_ids < base_checker_set:
+                        base_for_merge = Analysis(
+                            py_sites=MappingProxyType(
+                                {
+                                    cid: files
+                                    for cid, files in base.analysis.py_sites.items()
+                                    if cid in enabled_ids
+                                }
+                            ),
+                            manifest_sites=MappingProxyType(
+                                {
+                                    cid: sites
+                                    for cid, sites in base.analysis.manifest_sites.items()
+                                    if cid in enabled_ids
+                                }
+                            ),
+                            skipped=base.analysis.skipped,
+                            failed=tuple(cid for cid in base.analysis.failed if cid in enabled_ids),
+                            files_parsed=base.analysis.files_parsed,
+                            ast_nodes=base.analysis.ast_nodes,
+                            workers=base.analysis.workers,
+                        )
+                    head_changed = analyze(
+                        [f for f in discovery.py_files if f.path in reanalyze],
+                        checkers=enabled,
+                        is_script=is_script(policy),
+                        entry_points=discovery.entry_points,
+                        manifests=discovery.manifest_files,
+                        repo_root=repo_root,
+                    )
+                    analysis = incremental_base(base_for_merge, head_changed, drop_from_base)
+    if analysis is None:
+        analysis = analyze(
+            discovery.py_files,
+            checkers=enabled,
+            is_script=is_script(policy),
+            entry_points=discovery.entry_points,
+            manifests=discovery.manifest_files,
+            repo_root=repo_root,
+        )
     return HeadSide(
         policy=policy,
         discovery=discovery,
@@ -223,14 +283,23 @@ def read_base(
     return BaseSide(phase=phase, sha=sha, config=config, discovery=discovery, analysis=analysis)
 
 
-def is_script_from_config(config: SideConfig | None) -> Callable[[str], bool]:
-    """The script matcher for a side whose effective policy is not built yet (base, S1)."""
-    from conventiondrift.discover.globmatch import GlobSet
+def _script_paths_from_config(config: SideConfig | None) -> tuple[str, ...]:
     from conventiondrift.policy.config import DEFAULT_LOGGING_SCRIPT_PATHS
 
     logging = config.checkers.get("logging") if config is not None else None
-    patterns = logging.script_paths if logging is not None else DEFAULT_LOGGING_SCRIPT_PATHS
-    globs = GlobSet(patterns)
+    return logging.script_paths if logging is not None else DEFAULT_LOGGING_SCRIPT_PATHS
+
+
+def _script_paths_from_policy(policy: Policy) -> tuple[str, ...]:
+    logging = policy.checkers.get("logging")
+    return logging.script_paths if logging is not None else ()
+
+
+def is_script_from_config(config: SideConfig | None) -> Callable[[str], bool]:
+    """The script matcher for a side whose effective policy is not built yet (base, S1)."""
+    from conventiondrift.discover.globmatch import GlobSet
+
+    globs = GlobSet(_script_paths_from_config(config))
     return lambda path: globs.excludes(path)
 
 
@@ -254,9 +323,7 @@ def is_script(policy: Policy) -> Callable[[str], bool]:
     """Whether a path matches the logging checker's ``script-paths`` (I-6 B2)."""
     from conventiondrift.discover.globmatch import GlobSet
 
-    logging = policy.checkers.get("logging")
-    paths = logging.script_paths if logging is not None else ()
-    globs = GlobSet(paths)
+    globs = GlobSet(_script_paths_from_policy(policy))
     return lambda path: globs.excludes(path)
 
 

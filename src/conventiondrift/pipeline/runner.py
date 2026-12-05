@@ -644,8 +644,12 @@ def _pr_number(env: Mapping[str, str]) -> int:
 def _site_lines(analysis: Analysis) -> dict[str, frozenset[int]]:
     """Every site line on one side, per file, in the shape C8 dates (I-14)."""
     lines: dict[str, set[int]] = {}
-    for checker_id in analysis.checker_ids():
-        for site in analysis.sites(checker_id):
+    for per_file in analysis.py_sites.values():
+        for sites in per_file.values():
+            for site in sites:
+                lines.setdefault(site.file, set()).add(site.line)
+    for sites in analysis.manifest_sites.values():
+        for site in sites:
             lines.setdefault(site.file, set()).add(site.line)
     return {path: frozenset(found) for path, found in lines.items()}
 
