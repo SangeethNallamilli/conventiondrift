@@ -51,6 +51,14 @@ class UsageErrorOutcome:
     message: str | None = None
     """Human-readable error text from the argument parser."""
 
+    command: str | None = None
+    """The subcommand this run was invoked with, when it is known.
+
+    The usage renderer shows that subcommand's synopsis; ``None`` (an Action run, or a
+    failure before any command is known) falls back to the top-level synopsis. It is
+    carried as data, never guessed from the message text.
+    """
+
 
 @dataclass(frozen=True, slots=True)
 class RefusedTriggerOutcome:

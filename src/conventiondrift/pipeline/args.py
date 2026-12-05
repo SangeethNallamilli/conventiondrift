@@ -276,7 +276,9 @@ def validate(args: ParsedArgs, repo_root: Path | None = None) -> UsageErrorOutco
     # Case 5: explicitly provided --repo that doesn't exist.
     repo_path: str | None = args.repo
     if repo_path is not None and repo_root is not None and not repo_root.is_dir():
-        return UsageErrorOutcome(message="the provided repository path does not exist")
+        return UsageErrorOutcome(
+            message="the provided repository path does not exist", command=args.command
+        )
 
     base: str | None = args.base
     head: str | None = args.head
@@ -290,11 +292,13 @@ def validate(args: ParsedArgs, repo_root: Path | None = None) -> UsageErrorOutco
     # Exactly one → usage error naming the missing flag.
     if head is not None and base is None:
         return UsageErrorOutcome(
-            message="the argument is missing: --base is required when --head is provided"
+            message="the argument is missing: --base is required when --head is provided",
+            command=args.command,
         )
     if base is not None and head is None:
         return UsageErrorOutcome(
-            message="the argument is missing: --head is required when --base is provided"
+            message="the argument is missing: --head is required when --base is provided",
+            command=args.command,
         )
 
     return None

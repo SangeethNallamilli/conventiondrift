@@ -926,6 +926,36 @@ def test_cli_contract_history_days_changes_recent(workdir: Path, tmp_path: Path)
     )
 
 
+PIPELINE_USAGE_CASES = {
+    "scan": ["scan"],
+    "check": ["check"],
+}
+
+
+@pytest.mark.parametrize(
+    "command,prefix",
+    list(PIPELINE_USAGE_CASES.items()),
+    ids=list(PIPELINE_USAGE_CASES),
+)
+def test_cli_contract_pipeline_usage_error_names_the_invoked_subcommand(
+    cli: list[str], workdir: Path, tmp_path: Path, command: str, prefix: list[str]
+) -> None:
+    """I-4: a pipeline-stage usage error shows the run's own synopsis, never a fixed ``check``.
+
+    ``--previous-comment`` with a missing path is rejected inside the pipeline (not by
+    argparse), so this is the path that used to hardcode ``usage: conventiondrift check``.
+    """
+    missing_file = tmp_path / "does-not-exist.md"
+    args = [*prefix, "--repo", str(workdir), "--previous-comment", str(missing_file)]
+    if command == "check":
+        args.extend(["--head", "HEAD", "--base", "HEAD"])
+    proc = _run(cli, args, tmp_path)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    lines = proc.stderr.splitlines()
+    assert lines[0].startswith(f"usage: conventiondrift {command} "), lines
+    assert "conventiondrift: error: the --previous-comment path does not exist" in lines[-1], lines
+
+
 # (e) Slice 5: regression tests for --config path containment and unknown keys
 
 

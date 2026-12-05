@@ -111,10 +111,13 @@ def _client(components: Components, env: Mapping[str, str]) -> GitHubClient:
 
     if components.github_client is not None:
         return components.github_client(
-            components.github_base_url or env.get("GITHUB_API_URL", "") or "",
+            components.github_base_url or env.get("GITHUB_API_URL", ""),
             env.get("GITHUB_TOKEN", ""),
         )
-    return client_from_env(env, base_url_override=components.github_base_url or "")
+    # ``None`` here means "no override": client_from_env then honours GITHUB_API_URL. Passing
+    # "" instead would read as an override and install the skipping client, silently disabling
+    # the comment lookup, the PR comment and the SARIF write on the normal Action path.
+    return client_from_env(env, base_url_override=components.github_base_url)
 
 
 def _sinks(components: Components, env: Mapping[str, str], client: GitHubClient) -> Sinks:

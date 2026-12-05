@@ -70,8 +70,11 @@ def pipeline_run(
     git = _git_reader(components, repo_root)
     try:
         base_rev, head_rev = _revisions(argv, env, parsed_cli=parsed_cli, entry=entry)
+        command = parsed_cli.command if parsed_cli is not None else None
         if head_rev is None:
-            return UsageErrorOutcome(message="the argument is missing: --head must be specified")
+            return UsageErrorOutcome(
+                message="the argument is missing: --head must be specified", command=command
+            )
         facts = _Facts.read(git, base_rev, head_rev)
         resolved = resolve_mode(
             argv=argv,
@@ -89,7 +92,8 @@ def pipeline_run(
         )
         if resolved.usage_error:
             return UsageErrorOutcome(
-                message="an explicitly specified revision did not resolve in a non-shallow clone"
+                message="an explicitly specified revision did not resolve in a non-shallow clone",
+                command=command,
             )
         if resolved.mode == "scan":
             result = _Run(
@@ -183,6 +187,10 @@ class _Run:
     context: RunContext
     repo_root: str
     _parsed_cli: ParsedArgs | None = None
+
+    def _command(self) -> str | None:
+        """The subcommand this run was invoked with (``None`` for an Action run)."""
+        return self._parsed_cli.command if self._parsed_cli is not None else None
 
     def _config_path(self) -> tuple[str | None, list[str]]:
         """Resolve the ``--config`` path once and collect any notes.
@@ -303,7 +311,9 @@ class _Run:
         from conventiondrift.rules.mapping import RuleExtractor
 
         if head_sha is None:  # the head could not be resolved: nothing to analyse
-            return UsageErrorOutcome(message="the head revision could not be resolved")
+            return UsageErrorOutcome(
+                message="the head revision could not be resolved", command=self._command()
+            )
         checkers = dict(self.components.checkers or registry())
         extractor = self.components.extractor or RuleExtractor()
         config_name, config_notes = self._config_path()
@@ -556,7 +566,8 @@ class _Run:
             else:
                 # --previous-comment with a non-existent path is a usage error.
                 return UsageErrorOutcome(
-                    message=(f"the --previous-comment path does not exist: {prev_path}")
+                    message=(f"the --previous-comment path does not exist: {prev_path}"),
+                    command=self._command(),
                 )
         sink = self.components.sinks or (
             CliSinks(parsed=parsed) if parsed is not None else CliSinks()
