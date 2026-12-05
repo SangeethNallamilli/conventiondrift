@@ -8,7 +8,9 @@ from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
+
+import pytest
 
 from conventiondrift.checkers import registry
 from conventiondrift.components import (
@@ -20,7 +22,7 @@ from conventiondrift.components import (
     SinkStatus,
     TreeEntry,
 )
-from conventiondrift.core import run
+from conventiondrift.core import RunContext, run
 from conventiondrift.model import (
     CheckerId,
     HistoryResult,
@@ -31,6 +33,8 @@ from conventiondrift.model import (
     TrackedState,
     Window,
 )
+from conventiondrift.pipeline.args import ParsedArgs
+from conventiondrift.pipeline.assemble import Assembled
 from conventiondrift.rules.mapping import RuleExtractor
 
 SHA_BASE = "a" * 40
@@ -783,29 +787,32 @@ def test_scan_uses_the_script_paths_and_the_input_scope(tmp_path: Path) -> None:
 # --- which sink a run publishes through (I-9, AC-F5.2) ----------------------------------------
 
 
-def _published_sinks(monkeypatch, parsed_cli: object) -> object:
+def _published_sinks(monkeypatch: pytest.MonkeyPatch, parsed_cli: ParsedArgs | None) -> object:
     """The ``sinks`` argument ``_publish`` hands to ``publish`` for this run."""
     from conventiondrift.pipeline import runner
 
     seen: dict[str, object] = {}
 
-    def fake_publish(assembled: object, **kwargs: object) -> None:
+    def fake_publish(assembled: Assembled, **kwargs: object) -> None:
         seen.update(kwargs)
 
     monkeypatch.setattr(runner, "publish", fake_publish)
     run_ = runner._Run(
-        git=object(),  # type: ignore[arg-type] - _publish never reads git
+        git=TwoRevGit(),
         components=Components(),
         env={},
-        context=runner.RunContext(),
+        context=RunContext(),
         repo_root="/repo",
-        _parsed_cli=parsed_cli,  # type: ignore[arg-type]
+        _parsed_cli=parsed_cli,
     )
-    assert run_._publish(object(), head_sha=SHA_HEAD) is None  # type: ignore[arg-type]
+    # ``_publish`` only forwards the assembled result to ``publish`` (stubbed here).
+    assert run_._publish(cast(Assembled, object()), head_sha=SHA_HEAD) is None
     return seen["sinks"]
 
 
-def test_an_action_run_leaves_the_sink_choice_to_publish(monkeypatch) -> None:
+def test_an_action_run_leaves_the_sink_choice_to_publish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Entry "action" has no parsed CLI, so it must not get an inert ``CliSinks()``.
 
     A no-op CLI sink there would swallow the comment lookup, the comment, the SARIF
@@ -819,10 +826,9 @@ def test_an_action_run_leaves_the_sink_choice_to_publish(monkeypatch) -> None:
     assert not isinstance(sink, CliSinks)
 
 
-def test_a_cli_run_publishes_through_the_cli_sink(monkeypatch) -> None:
+def test_a_cli_run_publishes_through_the_cli_sink(monkeypatch: pytest.MonkeyPatch) -> None:
     """A parsed CLI run still gets ``CliSinks`` (it writes the report, not a comment)."""
     from conventiondrift.cli_sinks import CliSinks
-    from conventiondrift.pipeline.args import ParsedArgs
 
     sink = _published_sinks(monkeypatch, ParsedArgs(repo="/repo", command="check"))
     assert isinstance(sink, CliSinks)
