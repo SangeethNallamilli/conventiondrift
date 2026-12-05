@@ -79,7 +79,6 @@ def repo_with_base_none(tmp_path: Path) -> Path:
     return repo.path
 
 
-@XFAIL_T031
 @pytest.mark.parametrize("bad", INVALID)
 def test_sr_f1r_invalid_explicit_fail_on_with_base_none_exits_2(
     repo_with_base_none: Path, bad: str
