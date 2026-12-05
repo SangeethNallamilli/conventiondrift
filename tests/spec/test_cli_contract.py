@@ -1313,3 +1313,157 @@ def test_compare_committed_symlink_config_is_not_followed(tmp_path: Path) -> Non
     assert "bogus_committed_key" not in combined, (
         f"The linked target was read. stdout={proc.stdout!r}, stderr={proc.stderr!r}"
     )
+
+
+# (g) A rejected ``--config`` must read *no* config file, not the I-5 default (AC-N3.8).
+# "the defaults are used" is a promise: the repository's own .conventiondrift.yml must not
+# quietly keep governing the run, or a repository could weaken the run it just lost control of.
+
+DEFAULT_CONFIG_LOGGING_OFF = "version: 1\ncheckers:\n  logging:\n    enabled: false\n"
+
+
+def _logging_off_repo(tmp_path: Path) -> GitRepo:
+    """Two commits whose default config disables the logging checker."""
+    repo = GitRepo.init(tmp_path / "logging_off_repo")
+    common = {
+        ".conventiondrift.yml": DEFAULT_CONFIG_LOGGING_OFF,
+        "AGENTS.md": "- Use logging, not print.\n",
+    }
+    repo.commit_files(
+        "base",
+        {**common, "src/app.py": "import logging\n"},
+        date="2026-01-01T12:00:00+00:00",
+    )
+    repo.commit_files(
+        "head",
+        {**common, "src/app.py": "print(1)\n"},
+        date="2026-01-02T12:00:00+00:00",
+    )
+    return repo
+
+
+def _assert_rejected_config_note(combined: str, value: str) -> None:
+    assert f'config path "{value}" is outside the repository; the defaults are used' in combined, (
+        f"Expected the rejection note. output={combined!r}"
+    )
+
+
+def test_compare_rejected_config_reads_no_config_file(tmp_path: Path) -> None:
+    """Compare: a rejected ``--config`` uses the built-in defaults, not the repo's config."""
+    repo = _logging_off_repo(tmp_path)
+    proc = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--base",
+            repo.rev_parse("HEAD~1"),
+            "--head",
+            "HEAD",
+            "--config",
+            "../outside.yml",
+        ],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, combined
+    _assert_rejected_config_note(combined, "../outside.yml")
+    # The default config was NOT read: the logging checker is still on (default).
+    assert "disabled logging" not in combined, (
+        f"The repository's default config governed a rejected run. output={combined!r}"
+    )
+
+
+def test_scan_rejected_config_reads_no_config_file(tmp_path: Path) -> None:
+    """Scan: same rule on the working-tree path."""
+    repo = _logging_off_repo(tmp_path)
+    proc = _run(
+        _python_m(),
+        ["scan", "--repo", str(repo.path), "--config", "../outside.yml"],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, combined
+    _assert_rejected_config_note(combined, "../outside.yml")
+    assert "disabled logging" not in combined, combined
+
+
+def test_head_only_rejected_config_reads_no_config_file(tmp_path: Path) -> None:
+    """Head-only: same rule when the base is unreachable (shallow clone)."""
+    full = _logging_off_repo(tmp_path)
+    base_sha = full.rev_parse("HEAD~1")
+    clone_path = tmp_path / "shallow_logging_off"
+    subprocess.run(  # noqa: S603 - controlled git invocation
+        ["git", "clone", "--depth=1", f"file://{full.path}", str(clone_path)],  # noqa: S607
+        check=True,
+        capture_output=True,
+    )
+    proc = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(clone_path),
+            "--base",
+            base_sha,  # absent from the depth-1 clone → head-only
+            "--head",
+            "HEAD",
+            "--config",
+            "../outside.yml",
+        ],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, combined
+    _assert_rejected_config_note(combined, "../outside.yml")
+    assert "disabled logging" not in combined, (
+        f"The default config governed a head-only run with a rejected --config. output={combined!r}"
+    )
+
+
+def test_default_config_is_still_read_without_the_flag(tmp_path: Path) -> None:
+    """Regression guard: no ``--config`` still reads ``.conventiondrift.yml`` (I-5)."""
+    repo = _logging_off_repo(tmp_path)
+    proc = _run(
+        _python_m(),
+        ["check", "--repo", str(repo.path), "--base", repo.rev_parse("HEAD~1"), "--head", "HEAD"],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, combined
+    assert "is outside the repository" not in combined, combined
+    assert "disabled logging" in combined, (
+        f"The I-5 default config was not read. output={combined!r}"
+    )
+
+
+def test_a_valid_config_replaces_the_default(tmp_path: Path) -> None:
+    """A valid ``--config`` reads only that file: the default's switch does not apply."""
+    repo = _logging_off_repo(tmp_path)
+    repo.commit_files(
+        "add ci.yml",
+        {"ci.yml": "version: 1\nfail-on: none\nci_only_key: true\n"},
+        date="2026-01-03T12:00:00+00:00",
+    )
+    proc = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--base",
+            repo.rev_parse("HEAD~1"),
+            "--head",
+            "HEAD",
+            "--config",
+            "ci.yml",
+        ],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, combined
+    assert "disabled logging" not in combined, (
+        f"The default config was read alongside an explicit --config. output={combined!r}"
+    )
+    assert "ci_only_key" in combined, f"The explicit config was not read. output={combined!r}"

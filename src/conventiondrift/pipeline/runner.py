@@ -196,8 +196,10 @@ class _Run:
         """Resolve the ``--config`` path once and collect any notes.
 
         Returns (path, notes) where:
-        - ``path`` is the resolved name (``None`` if the path is outside
-          the repository, meaning defaults apply)
+        - ``path`` is the I-5 default name when no ``--config`` was given, the
+          resolved name when one was, or ``None`` when the chosen path is
+          outside the repository — then no config file is read at all and the
+          built-in defaults apply, as the note says (AC-N3.8)
         - ``notes`` lists any rejection/validation notes for the policy.
 
         ``from_worktree`` is set by scan mode, the one mode that opens the config
@@ -231,7 +233,7 @@ class _Run:
             sha=base_sha,
             checkers=checkers,
             repo_root=self.repo_root,
-            config_name=config_name or DEFAULT_CONFIG_PATH,
+            config_name=config_name,
         )
         self.context.base_fail_on = base.config.fail_on if base.config is not None else None
         self.context.config_known_present = base.phase.base_config_known
@@ -240,7 +242,7 @@ class _Run:
             sha=head_sha,
             mode="compare",
             inputs=_inputs(self.env, self._parsed_cli),
-            config_name=config_name or DEFAULT_CONFIG_PATH,
+            config_name=config_name,
             checkers=checkers,
             extractor=extractor,
             base=base,
@@ -331,7 +333,7 @@ class _Run:
             sha=head_sha,
             mode="head-only",
             inputs=_inputs(self.env, self._parsed_cli),
-            config_name=config_name or DEFAULT_CONFIG_PATH,
+            config_name=config_name,
             checkers=checkers,
             extractor=extractor,
             base=None,
@@ -578,9 +580,11 @@ class _Run:
                     message=(f"the --previous-comment path does not exist: {prev_path}"),
                     command=self._command(),
                 )
-        sink = self.components.sinks or (
-            CliSinks(parsed=parsed) if parsed is not None else CliSinks()
-        )
+        # Only a CLI run gets the CLI sink. An Action run must fall through to
+        # ``publish()``'s own Action sink: an inert ``CliSinks()`` here would
+        # silently drop the comment lookup, the comment, the SARIF upload, the
+        # workflow outputs, the job summary and the annotations (I-9, AC-F5.2).
+        sink = self.components.sinks or (CliSinks(parsed=parsed) if parsed is not None else None)
         publish(
             assembled,
             env=self.env,

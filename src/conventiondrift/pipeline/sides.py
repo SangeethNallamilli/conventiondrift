@@ -17,7 +17,7 @@ from conventiondrift.core import BasePhaseDone
 from conventiondrift.defaults import DEFAULT_EXCLUDES
 from conventiondrift.discover import Discovery, TreeReader, discover_tree
 from conventiondrift.model import Extraction, Policy
-from conventiondrift.policy import Inputs, Mode, PolicySide, build_policy
+from conventiondrift.policy import DEFAULT_CONFIG_PATH, Inputs, Mode, PolicySide, build_policy
 from conventiondrift.policy.config import SideConfig
 from conventiondrift.policy.validate import parse_side_config
 
@@ -77,15 +77,20 @@ def read_head(
     extractor: Extractor,
     base: BaseSide | None,
     repo_root: str,
-    config_name: str | None = None,
+    config_name: str | None = DEFAULT_CONFIG_PATH,
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
     paths: Sequence[str] | None = None,
     max_file_bytes: int | None = None,
 ) -> HeadSide:
-    """Read the head side, build the policy exactly once, then extract and analyse."""
-    _name = config_name or ".conventiondrift.yml"
+    """Read the head side, build the policy exactly once, then extract and analyse.
+
+    ``config_name`` has three states (I-5, AC-N3.8): the I-5 default when the caller
+    does not choose a file, the chosen name, or ``None`` when that choice was rejected
+    as outside the repository — then no config blob is read at all and the built-in
+    defaults govern the run, exactly as the rejection note says.
+    """
     entries = {entry[3]: entry for entry in git.tree(sha)}
-    blob = entries.get(_name)
+    blob = entries.get(config_name) if config_name is not None else None
     data = git.blob(blob[1], max_file_bytes or 1_048_576) if blob is not None else None
     config = parse_side_config(data) if data is not None else None
     # I-13 SR-015: the phase token is the only proof head content may be read, and outside
@@ -250,7 +255,7 @@ def read_base(
     sha: str,
     checkers: Mapping[str, Checker],
     repo_root: str,
-    config_name: str | None = None,
+    config_name: str | None = DEFAULT_CONFIG_PATH,
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
     paths: Sequence[str] | None = None,
     max_file_bytes: int | None = None,
@@ -259,10 +264,11 @@ def read_base(
 
     The config is read only from the base tree, and only its presence closes the phase gate:
     ``config_known`` never comes from head data or an input (SR-015, D-PM-32).
+    ``config_name`` is the I-5 default, the chosen name, or ``None`` for a rejected choice
+    (AC-N3.8): then no blob is read and the phase gate stays closed.
     """
-    _name = config_name or ".conventiondrift.yml"
     entries = {entry[3]: entry for entry in git.tree(sha)}
-    blob = entries.get(_name)
+    blob = entries.get(config_name) if config_name is not None else None
     data = git.blob(blob[1], max_file_bytes or 1_048_576) if blob is not None else None
     config = parse_side_config(data) if data is not None else None
     phase = base_phase_done(config_known=data is not None)

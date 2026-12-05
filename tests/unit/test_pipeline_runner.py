@@ -778,3 +778,51 @@ def test_scan_uses_the_script_paths_and_the_input_scope(tmp_path: Path) -> None:
         for site in result.head.sites
     ]
     assert logging_sites == [] or all(s.site.file != "scripts/tool.py" for s in logging_sites)
+
+
+# --- which sink a run publishes through (I-9, AC-F5.2) ----------------------------------------
+
+
+def _published_sinks(monkeypatch, parsed_cli: object) -> object:
+    """The ``sinks`` argument ``_publish`` hands to ``publish`` for this run."""
+    from conventiondrift.pipeline import runner
+
+    seen: dict[str, object] = {}
+
+    def fake_publish(assembled: object, **kwargs: object) -> None:
+        seen.update(kwargs)
+
+    monkeypatch.setattr(runner, "publish", fake_publish)
+    run_ = runner._Run(
+        git=object(),  # type: ignore[arg-type] - _publish never reads git
+        components=Components(),
+        env={},
+        context=runner.RunContext(),
+        repo_root="/repo",
+        _parsed_cli=parsed_cli,  # type: ignore[arg-type]
+    )
+    assert run_._publish(object(), head_sha=SHA_HEAD) is None  # type: ignore[arg-type]
+    return seen["sinks"]
+
+
+def test_an_action_run_leaves_the_sink_choice_to_publish(monkeypatch) -> None:
+    """Entry "action" has no parsed CLI, so it must not get an inert ``CliSinks()``.
+
+    A no-op CLI sink there would swallow the comment lookup, the comment, the SARIF
+    upload, the outputs, the summary and the annotations while the run still returns a
+    normal verdict. ``None`` makes ``publish()`` build its own Action sink (I-9, AC-F5.2).
+    """
+    from conventiondrift.cli_sinks import CliSinks
+
+    sink = _published_sinks(monkeypatch, None)
+    assert sink is None
+    assert not isinstance(sink, CliSinks)
+
+
+def test_a_cli_run_publishes_through_the_cli_sink(monkeypatch) -> None:
+    """A parsed CLI run still gets ``CliSinks`` (it writes the report, not a comment)."""
+    from conventiondrift.cli_sinks import CliSinks
+    from conventiondrift.pipeline.args import ParsedArgs
+
+    sink = _published_sinks(monkeypatch, ParsedArgs(repo="/repo", command="check"))
+    assert isinstance(sink, CliSinks)
