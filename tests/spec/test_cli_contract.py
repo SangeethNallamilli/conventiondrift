@@ -1146,3 +1146,170 @@ def test_head_only_unknown_config_key(workdir: Path, tmp_path: Path) -> None:
     assert "unknown" in combined.lower(), (
         f"Expected unknown-key note in output. stdout={proc.stdout!r}, stderr={proc.stderr!r}"
     )
+
+
+# (f) AC-N3.8: a symlinked ``--config`` must not read outside the repository.
+# The lexical check passes for ``repo/evil.yml`` (the name is inside); only the
+# resolved target shows the escape, so these cases pin the ``realpath`` step.
+
+
+def _symlink_config_repo(tmp_path: Path) -> GitRepo:
+    """A one-commit repo with a Python file, for the scan-mode config cases."""
+    repo = GitRepo.init(tmp_path / "symlink_repo")
+    repo.commit_files(
+        "initial",
+        {"AGENTS.md": "- Use logging, not print.\n", "app.py": "import logging\n"},
+        date="2026-01-01T12:00:00+00:00",
+    )
+    return repo
+
+
+def _outside_config_text(key: str) -> str:
+    """Config text carrying a marker key and a checker switch, both easy to spot."""
+    return f"version: 1\nfail-on: none\n{key}: true\ncheckers:\n  logging:\n    enabled: false\n"
+
+
+def test_scan_symlinked_config_outside_file_rejected(tmp_path: Path) -> None:
+    """Scan: ``--config`` is a symlink whose target is outside the repository.
+
+    The name is contained, the target is not, so the file must not be read:
+    the defaults are used and the usual rejection note is printed (AC-N3.8).
+    """
+    repo = _symlink_config_repo(tmp_path)
+    outside = tmp_path / "outside_target.yml"
+    outside.write_text(_outside_config_text("bogus_symlink_file_key"), encoding="utf-8")
+    repo.symlink("evil.yml", str(outside))
+    proc = _run(
+        _python_m(),
+        ["scan", "--repo", str(repo.path), "--config", "evil.yml"],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, f"Symlinked outside config: {combined}"
+    assert 'config path "evil.yml" is outside the repository; the defaults are used' in combined, (
+        f"Expected the rejection note. stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
+    # The defaults applied: the outside file's key and its `checkers` block were not read.
+    assert "bogus_symlink_file_key" not in combined, combined
+    assert "disabled logging" not in combined, combined
+    assert proc.returncode == 0, (proc.returncode, combined)
+
+
+def test_scan_symlinked_directory_config_outside_rejected(tmp_path: Path) -> None:
+    """Scan: ``--config`` is a symlinked directory whose target is outside the repo."""
+    repo = _symlink_config_repo(tmp_path)
+    out_dir = tmp_path / "outside_dir"
+    out_dir.mkdir()
+    (out_dir / "c.yml").write_text(_outside_config_text("bogus_symlink_dir_key"), encoding="utf-8")
+    repo.symlink("vend", str(out_dir))
+    proc = _run(
+        _python_m(),
+        ["scan", "--repo", str(repo.path), "--config", "vend/c.yml"],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, f"Symlinked outside directory: {combined}"
+    assert (
+        'config path "vend/c.yml" is outside the repository; the defaults are used' in combined
+    ), f"Expected the rejection note. stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    assert "bogus_symlink_dir_key" not in combined, combined
+    assert "disabled logging" not in combined, combined
+    assert proc.returncode == 0, (proc.returncode, combined)
+
+
+def test_scan_symlinked_config_inside_repository_still_read(tmp_path: Path) -> None:
+    """Positive control: a symlink whose target is inside the repository is still read.
+
+    Containment must not become "no symlinks at all": a legitimate internal link
+    keeps working, and its unknown-key note proves the file was read.
+    """
+    repo = _symlink_config_repo(tmp_path)
+    (repo.path / "real.yml").write_text(
+        "version: 1\nfail-on: none\ninternal_link_key: true\n", encoding="utf-8"
+    )
+    repo.symlink("link.yml", "real.yml")
+    proc = _run(
+        _python_m(),
+        ["scan", "--repo", str(repo.path), "--config", "link.yml"],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, f"Internal symlinked config: {combined}"
+    assert "is outside the repository" not in combined, (
+        f"An internal link must not be rejected. stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
+    assert "internal_link_key" in combined, (
+        f"The linked config was not read. stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
+    assert proc.returncode == 0, (proc.returncode, combined)
+
+
+def test_scan_symlinked_repository_root_is_contained_by_its_real_path(tmp_path: Path) -> None:
+    """A symlinked ``--repo`` path must not defeat containment for a config inside it."""
+    real_repo = _symlink_config_repo(tmp_path)
+    link_repo = tmp_path / "repo_link"
+    try:
+        os.symlink(real_repo.path, link_repo)
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform guard
+        pytest.skip(f"symlinks unavailable here: {exc}")
+    (real_repo.path / "real.yml").write_text(
+        "version: 1\nfail-on: none\nroot_link_key: true\n", encoding="utf-8"
+    )
+    proc = _run(
+        _python_m(),
+        ["scan", "--repo", str(link_repo), "--config", "real.yml"],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "is outside the repository" not in combined, (
+        f"A config inside a symlinked repo must be read. stdout={proc.stdout!r}, "
+        f"stderr={proc.stderr!r}"
+    )
+    assert "root_link_key" in combined, combined
+    assert proc.returncode == 0, (proc.returncode, combined)
+
+
+def test_compare_committed_symlink_config_is_not_followed(tmp_path: Path) -> None:
+    """Compare reads the config from the git tree: a committed link is content, not a path.
+
+    Its blob is the target string, so the YAML reader rejects it as a non-mapping
+    (AC-N3.9) and nothing outside the repository is read.
+    """
+    repo = GitRepo.init(tmp_path / "committed_link_repo")
+    repo.commit_files(
+        "base",
+        {"AGENTS.md": "- Use explicit return types.\n", "src/app.py": "import logging\n"},
+        date="2026-01-01T12:00:00+00:00",
+    )
+    base_sha = repo.rev_parse("HEAD")
+    outside = tmp_path / "committed_outside.yml"
+    outside.write_text(_outside_config_text("bogus_committed_key"), encoding="utf-8")
+    repo.symlink("evil.yml", str(outside))
+    repo.commit_files(
+        "head",
+        {"AGENTS.md": "- Use logging, not print.\n", "src/app.py": "print(1)\n"},
+        date="2026-01-02T12:00:00+00:00",
+    )
+    proc = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--base",
+            base_sha,
+            "--head",
+            "HEAD",
+            "--config",
+            "evil.yml",
+        ],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, f"Committed symlink config: {combined}"
+    assert "The config file is not a YAML mapping, so it was ignored" in combined, (
+        f"Expected the non-mapping note. stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
+    assert "bogus_committed_key" not in combined, (
+        f"The linked target was read. stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )

@@ -192,17 +192,26 @@ class _Run:
         """The subcommand this run was invoked with (``None`` for an Action run)."""
         return self._parsed_cli.command if self._parsed_cli is not None else None
 
-    def _config_path(self) -> tuple[str | None, list[str]]:
+    def _config_path(self, *, from_worktree: bool = False) -> tuple[str | None, list[str]]:
         """Resolve the ``--config`` path once and collect any notes.
 
         Returns (path, notes) where:
         - ``path`` is the resolved name (``None`` if the path is outside
           the repository, meaning defaults apply)
         - ``notes`` lists any rejection/validation notes for the policy.
+
+        ``from_worktree`` is set by scan mode, the one mode that opens the config
+        from the working tree: the path is then containment-checked with its
+        symlinks followed, so a link inside the repository cannot read a file
+        outside it (AC-N3.8, R2.1). Compare and head-only read the config blob
+        from the git tree, where a committed link is content, not a path
+        (AC-N3.9), so they keep the lexical check alone.
         """
         if self._parsed_cli is None:
             return DEFAULT_CONFIG_PATH, []
-        path, note = checked_config_path(self._parsed_cli.config)
+        path, note = checked_config_path(
+            self._parsed_cli.config, repo_root=self.repo_root if from_worktree else None
+        )
         notes: list[str] = []
         if note is not None:
             notes.append(note)
@@ -402,7 +411,7 @@ class _Run:
         checkers = dict(self.components.checkers or registry())
         extractor = self.components.extractor or RuleExtractor()
         phase = base_phase_done(config_known=False)
-        config_name, scan_config_notes = self._config_path()
+        config_name, scan_config_notes = self._config_path(from_worktree=True)
         config_path = Path(self.repo_root) / config_name if config_name else None
         config = (
             parse_side_config(config_path.read_bytes())
