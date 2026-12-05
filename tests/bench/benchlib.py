@@ -210,6 +210,12 @@ def run_check(repo: Path, head_ref: str, outdir: Path, n: int, fmt: str = "json"
         str(stats_path),
     ]
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "GIT_"))}
+    # The production console script never puts the repository or the cwd on sys.path, but
+    # `-m` from `cwd=repo` would prepend "" and make pool_allowed() refuse C7's process
+    # pool (I-13 C7 ruling 8), silently measuring the single-core inline fallback instead.
+    # Setting PYTHONSAFEPATH (Python 3.11's -P) keeps sys.path clean so the harness runs the
+    # same pool path as production; the isolation checks still apply in every child.
+    env["PYTHONSAFEPATH"] = "1"
     t0 = time.monotonic()
     proc = subprocess.run(  # noqa: S603 - argv list, no shell
         cmd,
