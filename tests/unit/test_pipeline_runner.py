@@ -509,6 +509,8 @@ def test_a_pre_existing_stale_rule_fails_any_stale() -> None:
 
 
 def test_an_unresolvable_explicit_revision_is_a_usage_error(tmp_path: Path) -> None:
+    from conventiondrift.pipeline.args import ParsedArgs
+
     git, client, sinks = TwoRevGit(), Client(), Sinks()
     components = Components(
         git_reader=lambda _root: git,
@@ -524,6 +526,12 @@ def test_an_unresolvable_explicit_revision_is_a_usage_error(tmp_path: Path) -> N
         {"GITHUB_WORKSPACE": str(tmp_path)},
         entry="cli",
         components=components,
+        parsed_cli=ParsedArgs(
+            repo=str(tmp_path),
+            command="check",
+            base="no-such-rev",
+            head="HEAD",
+        ),
     )
     assert code == 2  # a typed revision that does not resolve fails closed (exit 2)
     assert client.calls == []

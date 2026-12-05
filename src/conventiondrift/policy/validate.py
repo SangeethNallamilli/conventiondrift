@@ -50,6 +50,7 @@ from conventiondrift.policy.yamlsafe import YamlRejected, load_yaml
 
 __all__ = [
     "CHECKER_KEYS",
+    "DEFAULT_CONFIG_PATH",
     "IGNORE_KEYS",
     "LIMIT_KEYS",
     "MAX_FILE_BYTES_RANGE",
