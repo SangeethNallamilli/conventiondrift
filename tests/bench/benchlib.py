@@ -209,7 +209,16 @@ def run_check(repo: Path, head_ref: str, outdir: Path, n: int, fmt: str = "json"
         "--stats-out",
         str(stats_path),
     ]
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "GIT_"))}
+    # This harness measures the wall-clock product behaviour of a separate process. CI's
+    # coverage step exports COVERAGE_PROCESS_START and a startup .pth, so every spawned
+    # python - including the CLI child and all ten pool workers - would trace 10,000 files,
+    # multiplying runtime several-fold (measured: 874 s traced against 304 s untraced for
+    # the same work) and pushing the Windows leg past the 600 s guard. The pipeline code
+    # those children execute is exercised in-process by the rest of the suite, so the child
+    # runs untraced here.
+    env = {
+        k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "GIT_", "COVERAGE_"))
+    }
     # The production console script never puts the repository or the cwd on sys.path, but
     # `-m` from `cwd=repo` would prepend "" and make pool_allowed() refuse C7's process
     # pool (I-13 C7 ruling 8), silently measuring the single-core inline fallback instead.

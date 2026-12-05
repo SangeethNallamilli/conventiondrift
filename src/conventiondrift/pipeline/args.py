@@ -11,6 +11,7 @@ an ``error:`` line to stderr, matching the I-4 contract.
 from __future__ import annotations
 
 from argparse import ArgumentParser
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
@@ -18,7 +19,15 @@ from typing import TYPE_CHECKING, NoReturn
 if TYPE_CHECKING:
     from conventiondrift.core import UsageErrorOutcome
 
-__all__ = ["CliUsageError", "ParsedArgs", "build_parser", "build_subparser_usage", "parse_args"]
+__all__ = [
+    "CliHelpRequested",
+    "CliUsageError",
+    "ParsedArgs",
+    "build_parser",
+    "build_subparser_usage",
+    "parse_args",
+    "requested_command",
+]
 
 _VALID_FORMATS = ("text", "json", "sarif")
 _VALID_FAIL_ON = ("none", "new-stale", "any-stale")
@@ -60,6 +69,15 @@ class CliUsageError(Exception):
         self.message = message
 
 
+class CliHelpRequested(Exception):
+    """Raised when ``--help``/``-h`` was parsed (I-4: help exits 0, stderr stays empty).
+
+    ``argparse`` prints the help text to stdout itself and then calls ``exit(0)``;
+    the parser turns that call into this exception so ``cli.main`` returns 0 instead
+    of reporting a usage error with an empty message.
+    """
+
+
 class _ArgumentParser(ArgumentParser):
     """Custom parser that raises ``CliUsageError`` instead of sys.exit."""
 
@@ -68,7 +86,13 @@ class _ArgumentParser(ArgumentParser):
         raise CliUsageError(message)
 
     def exit(self, status: int = 0, message: str | None = None) -> NoReturn:
-        """Abort parsing and raise ``CliUsageError`` instead of sys.exit."""
+        """Turn ``argparse``'s ``exit`` into an exception (never ``sys.exit``).
+
+        ``status == 0`` is ``--help``/``-h``: the help text has already gone to stdout,
+        so this is not a usage error and the CLI must exit 0 with an empty stderr.
+        """
+        if status == 0:
+            raise CliHelpRequested()
         raise CliUsageError(message or "")
 
 
@@ -107,13 +131,13 @@ def build_parser() -> ArgumentParser:
         "--fail-on",
         default=None,
         choices=_VALID_FAIL_ON,
-        help=f"gating mode: one of {_VALID_FAIL_ON}",
+        help=f"gating mode: one of {{{','.join(_VALID_FAIL_ON)}}}",
     )
     check.add_argument(
         "--format",
         default="text",
         choices=_VALID_FORMATS,
-        help="report format: one of {_VALID_FORMATS}",
+        help=f"report format: one of {{{','.join(_VALID_FORMATS)}}}",
     )
     check.add_argument("--output", default=None, help="write report to file")
     check.add_argument("--comment-out", default=None, help="write PR comment to file")
@@ -137,8 +161,18 @@ def build_parser() -> ArgumentParser:
     scan.add_argument("--repo", required=True, help="path to the repository")
     scan.add_argument("--base", default=None, help="base revision")
     scan.add_argument("--head", default=None, help="head revision")
-    scan.add_argument("--fail-on", default=None, help="gating mode")
-    scan.add_argument("--format", default="text", choices=_VALID_FORMATS, help="report format")
+    scan.add_argument(
+        "--fail-on",
+        default=None,
+        choices=_VALID_FAIL_ON,
+        help=f"gating mode: one of {{{','.join(_VALID_FAIL_ON)}}}",
+    )
+    scan.add_argument(
+        "--format",
+        default="text",
+        choices=_VALID_FORMATS,
+        help=f"report format: one of {{{','.join(_VALID_FORMATS)}}}",
+    )
     scan.add_argument("--output", default=None, help="write report to file")
     scan.add_argument("--comment-out", default=None, help="write PR comment to file")
     scan.add_argument("--summary-out", default=None, help="write summary to file")
@@ -151,33 +185,59 @@ def build_parser() -> ArgumentParser:
     return parser
 
 
-def build_subparser_usage(parser: ArgumentParser) -> str:
-    """Return the *first* subparser's synopsis (e.g. ``usage: conventiondrift check ...``).
+def _subparser_choices(parser: ArgumentParser) -> Mapping[str, ArgumentParser]:
+    """The ``{name: subparser}`` map ``add_subparsers`` built, or ``{}`` when absent."""
+    group = parser._subparsers  # argparse keeps no public accessor
+    if group is None:
+        return {}
+    for action in getattr(group, "_actions", ()):
+        choices = getattr(action, "choices", None)
+        if isinstance(choices, dict):
+            return choices
+    return {}
 
-    Moved here from ``cli._format_usage()`` so that CLI error paths and tests
-    share a single source for the usage string.  When no subparsers exist,
-    falls back to the top-level usage line.
+
+def requested_command(argv: Sequence[str]) -> str | None:
+    """The subcommand named on the command line, if any (used when parsing failed)."""
+    choices = build_subparser_names()
+    for token in argv:
+        if token in choices:
+            return token
+    return None
+
+
+def build_subparser_names() -> tuple[str, ...]:
+    """Every subcommand name the CLI accepts, in parser order."""
+    return tuple(_subparser_choices(build_parser()))
+
+
+def build_subparser_usage(parser: ArgumentParser, command: str | None = None) -> str:
+    """The synopsis of *command* (I-4: a usage error names the subcommand it came from).
+
+    Without ``command`` (an error before any subcommand, or no arguments at all)
+    the top-level synopsis is right.  When no subparsers exist, it falls back to
+    the top-level usage line too.
     """
-    _sp = parser._subparsers
-    if hasattr(_sp, "_choices_actions"):
-        for _a in _sp._choices_actions:  # type: ignore[union-attr]
-            if hasattr(_a, "choices") and _a.choices:
-                # Pick the first subparser name (check or scan).
-                _name = next(iter(_a.choices.keys()))
-                choice = _a.choices[_name]
-                return choice.format_usage().rstrip("\n")  # type: ignore[no-any-return]
+    choices = _subparser_choices(parser)
+    if command is not None and command in choices:
+        return choices[command].format_usage().rstrip("\n")
     return parser.format_usage().rstrip("\n")
 
 
 def parse_args(argv: list[str]) -> ParsedArgs:
     """Parse the command line and return a frozen ``ParsedArgs``.
 
-    Raises ``CliUsageError`` on any usage violation.  The ``--version``
-    flag is handled before subcommand parsing, so it always takes
-    precedence.
+    Raises ``CliUsageError`` on any usage violation and ``CliHelpRequested`` for
+    ``--help``/``-h`` (help exits 0, so it is not a usage error).  The ``--version``
+    flag is handled before subcommand parsing, so it always takes precedence.
     """
     parser = build_parser()
     ns = parser.parse_args(argv)
+    # I-4: no subcommand is a usage error, not an AttributeError on ``ns.repo``.
+    if getattr(ns, "command", None) is None:
+        raise CliUsageError(
+            "the argument is missing: a subcommand (check or scan) must be specified"
+        )
     return ParsedArgs(
         repo=ns.repo,
         command=ns.command,

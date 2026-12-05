@@ -32,19 +32,25 @@ def main(argv: list[str] | None = None) -> int:
     # ``struct``.  Only import what ``main()`` actually needs.
     from conventiondrift.core import EXIT_USAGE, run
     from conventiondrift.pipeline.args import (
+        CliHelpRequested,
         CliUsageError,
         build_parser,
         build_subparser_usage,
         parse_args,
+        requested_command,
         validate,
     )
 
-    # Parse arguments; usage errors raise CliUsageError.
+    # Parse arguments; usage errors raise CliUsageError and --help raises
+    # CliHelpRequested (argparse already wrote the help text to stdout).
     try:
         parsed = parse_args(args)
+    except CliHelpRequested:
+        return 0
     except CliUsageError as exc:
         parser = build_parser()
-        usage_line = build_subparser_usage(parser)
+        # I-4: name the subcommand the error came from, not always the first one.
+        usage_line = build_subparser_usage(parser, requested_command(args))
         full_message = usage_line + "\n" + f"conventiondrift: error: {exc.message}"
         sys.stderr.write(full_message + "\n")
         return EXIT_USAGE
@@ -57,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     outcome = validate(parsed, repo_root)
     if outcome is not None:
         parser = build_parser()
-        usage_line = build_subparser_usage(parser)
+        usage_line = build_subparser_usage(parser, parsed.command)
         outcome_message = outcome.message or "usage error"
         full_message = usage_line + "\n" + f"conventiondrift: error: {outcome_message}"
         sys.stderr.write(full_message + "\n")

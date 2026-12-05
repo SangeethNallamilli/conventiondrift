@@ -384,6 +384,98 @@ def test_cli_contract_usage_error_has_expected_message(
     assert expected_fragment.lower() in errors[0].lower(), err_msg
 
 
+# (b2) I-4 parse-level contract: no arguments, help, and the invoked synopsis ---------------------
+
+
+def test_cli_contract_no_arguments_is_a_usage_error(cli: list[str], tmp_path: Path) -> None:
+    """I-4: no arguments is a usage error (exit 2), never a traceback."""
+    proc = _run(cli, [], tmp_path)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == "", "I-4: on a usage error stdout stays empty"
+    assert "Traceback" not in proc.stderr, f"I-4: no traceback on stderr: {proc.stderr!r}"
+    lines = proc.stderr.splitlines()
+    assert lines[0].startswith("usage: conventiondrift"), f"I-4: usage line first: {lines!r}"
+    errors = [line for line in lines if line.startswith("conventiondrift: error:")]
+    assert len(errors) == 1, f"I-4: exactly one error line: {lines!r}"
+    message = errors[0].removeprefix("conventiondrift: error: ").strip()
+    assert message, f"I-4: the error line has a message: {errors[0]!r}"
+
+
+HELP_ARGVS = {
+    "top_level": ["--help"],
+    "top_level_short": ["-h"],
+    "check": ["check", "--help"],
+    "scan": ["scan", "--help"],
+}
+
+
+@pytest.mark.parametrize("args", list(HELP_ARGVS.values()), ids=list(HELP_ARGVS))
+def test_cli_contract_help_exits_zero_with_empty_stderr(
+    cli: list[str], tmp_path: Path, args: list[str]
+) -> None:
+    """I-4: help is not a usage error: it prints to stdout, exits 0, writes no stderr."""
+    proc = _run(cli, args, tmp_path)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stderr == "", f"I-4: help writes nothing to stderr: {proc.stderr!r}"
+    assert proc.stdout.startswith("usage: conventiondrift"), (
+        f"I-4: help starts with the synopsis: {proc.stdout[:120]!r}"
+    )
+
+
+def test_cli_contract_check_help_names_the_real_format_choices(
+    cli: list[str], tmp_path: Path
+) -> None:
+    """I-4: ``--help`` shows the real ``--format`` choices, never the placeholder."""
+    proc = _run(cli, ["check", "--help"], tmp_path)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert "text,json,sarif" in proc.stdout, f"I-4: help names the format choices: {proc.stdout!r}"
+    assert "_VALID_FORMATS" not in proc.stdout, "I-4: no source placeholder in help"
+
+
+def test_cli_contract_scan_fail_on_bogus_is_the_same_usage_error(
+    cli: list[str], workdir: Path, tmp_path: Path
+) -> None:
+    """I-4: ``scan --fail-on`` validates its choices exactly like ``check --fail-on``."""
+    scan = _run(cli, ["scan", "--repo", str(workdir), "--fail-on", "bogus"], tmp_path)
+    check = _run(cli, ["check", "--repo", str(workdir), "--fail-on", "bogus"], tmp_path)
+    assert scan.returncode == 2, (scan.returncode, scan.stdout, scan.stderr)
+    assert scan.stdout == "", "I-4: on a usage error stdout stays empty"
+    scan_errors = [
+        line for line in scan.stderr.splitlines() if line.startswith("conventiondrift: error:")
+    ]
+    assert len(scan_errors) == 1, f"I-4: one error line: {scan.stderr!r}"
+    assert "invalid choice" in scan_errors[0] and "bogus" in scan_errors[0], scan_errors[0]
+    check_errors = [
+        line for line in check.stderr.splitlines() if line.startswith("conventiondrift: error:")
+    ]
+    assert check_errors and scan_errors[0] == check_errors[0], (
+        f"I-4: scan and check report the same message: {scan_errors[0]!r} vs {check_errors!r}"
+    )
+
+
+SUBCOMMAND_SYNOPSIS_CASES = {
+    "check": ["check", "--fail-on", "bogus"],
+    "scan": ["scan", "--fail-on", "bogus"],
+}
+
+
+@pytest.mark.parametrize(
+    "command,args",
+    list(SUBCOMMAND_SYNOPSIS_CASES.items()),
+    ids=list(SUBCOMMAND_SYNOPSIS_CASES),
+)
+def test_cli_contract_usage_error_names_the_invoked_subcommand(
+    cli: list[str], tmp_path: Path, command: str, args: list[str]
+) -> None:
+    """I-4: a usage error shows the synopsis of the subcommand that was invoked."""
+    proc = _run(cli, args, tmp_path)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    first_line = proc.stderr.splitlines()[0]
+    assert first_line.startswith(f"usage: conventiondrift {command} "), (
+        f"I-4: the {command} synopsis, not the top-level one: {first_line!r}"
+    )
+
+
 # (c) positive control ----------------------------------------------------------------------------
 def test_cli_contract_check_committed_repo_exits_0_or_1(
     cli: list[str], workdir: Path, tmp_path: Path
