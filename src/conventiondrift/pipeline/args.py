@@ -198,11 +198,14 @@ def _subparser_choices(parser: ArgumentParser) -> Mapping[str, ArgumentParser]:
 
 
 def requested_command(argv: Sequence[str]) -> str | None:
-    """The subcommand named on the command line, if any (used when parsing failed)."""
-    choices = build_subparser_names()
-    for token in argv:
-        if token in choices:
-            return token
+    """The subcommand named on the command line, if any (used when parsing failed).
+
+    Only the command position counts: a subcommand name appearing later is an
+    argument of whatever came first, so ``typo check`` must keep the top-level
+    synopsis rather than borrowing ``check``'s.
+    """
+    if argv and argv[0] in build_subparser_names():
+        return argv[0]
     return None
 
 

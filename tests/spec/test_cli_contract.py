@@ -458,6 +458,32 @@ SUBCOMMAND_SYNOPSIS_CASES = {
     "scan": ["scan", "--fail-on", "bogus"],
 }
 
+INVALID_COMMAND_CASES = {
+    "typo_alone": ["typo"],
+    "typo_before_check": ["typo", "check"],
+}
+
+
+@pytest.mark.parametrize(
+    "args",
+    list(INVALID_COMMAND_CASES.values()),
+    ids=list(INVALID_COMMAND_CASES),
+)
+def test_cli_contract_unknown_command_keeps_the_top_level_synopsis(
+    cli: list[str], tmp_path: Path, args: list[str]
+) -> None:
+    """I-4: an invalid command shows the top-level synopsis, even if a real
+    subcommand name appears later on the line (``typo check`` is not ``check``)."""
+    proc = _run(cli, args, tmp_path)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    first_line = proc.stderr.splitlines()[0]
+    assert first_line.startswith("usage: conventiondrift [-h]"), (
+        f"I-4: the top-level synopsis: {first_line!r}"
+    )
+    assert not first_line.startswith("usage: conventiondrift check"), (
+        f"I-4: a later token must not lend its synopsis: {first_line!r}"
+    )
+
 
 @pytest.mark.parametrize(
     "command,args",
