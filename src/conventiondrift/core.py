@@ -2,19 +2,25 @@
 
 T-006a ships the ``run()`` skeleton, the pure I-4 exit-code policy, the
 exception-to-``InternalError`` helper and the ``fail-on`` fallback used when an
-error happens before policy loads. The pipeline itself is T-028. ``run`` writes the Internal
+error happens before policy loaded. The pipeline itself is T-028. ``run`` writes the Internal
 error section through ``fallback`` (T-006b).
 """
+
+from __future__ import annotations
 
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 
 from conventiondrift.components import Components
+
+if TYPE_CHECKING:
+    from conventiondrift.pipeline.args import ParsedArgs
 from conventiondrift.errors import ComponentError, GitTooOld
 from conventiondrift.fallback import write_internal_errors
 from conventiondrift.model import InternalError
+from conventiondrift.pipeline.args import ParsedArgs
 
 FailOn = Literal["none", "new-stale", "any-stale"]
 _FAIL_ON_VALUES: tuple[FailOn, ...] = get_args(FailOn)
@@ -42,6 +48,9 @@ class BasePhaseDone:
 @dataclass(frozen=True, slots=True)
 class UsageErrorOutcome:
     """The run stopped on a usage error (I-4 exit 2), e.g. an unresolvable revision."""
+
+    message: str | None = None
+    """Human-readable error text from the argument parser."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,11 +169,17 @@ def _pipeline(
     entry: Literal["action", "cli"],
     components: Components,
     context: RunContext,
+    parsed_cli: ParsedArgs | None = None,
 ) -> RunOutcome:
     """The C3-to-C12 pipeline (DESIGN §2), sequenced in ``pipeline.runner``."""
     from conventiondrift.pipeline.runner import pipeline_run
 
-    return pipeline_run(argv, env, entry=entry, components=components, context=context)
+    outcome = pipeline_run(
+        argv, env, entry=entry, components=components, context=context, parsed_cli=parsed_cli
+    )
+    if isinstance(outcome, tuple):
+        return outcome[0]
+    return outcome
 
 
 def run(
@@ -173,6 +188,7 @@ def run(
     *,
     entry: Literal["action", "cli"],
     components: Components | None = None,
+    parsed_cli: ParsedArgs | None = None,
 ) -> int:
     """The single entrypoint for ``conventiondrift.action`` and ``conventiondrift.cli`` (I-2).
 
@@ -184,7 +200,7 @@ def run(
     """
     context = RunContext()
     try:
-        outcome = _pipeline(argv, env, entry, components or Components(), context)
+        outcome = _pipeline(argv, env, entry, components or Components(), context, parsed_cli)
     except KeyboardInterrupt:
         raise
     # I-14, SR F3: argument parsing never raises SystemExit, so any BaseException here came
@@ -208,4 +224,9 @@ def run(
         # A-8: the minimal fallback writer, for both entries. It never raises and never
         # changes the exit status.
         write_internal_errors(context.internal_errors, entry=entry, env=env)
+    # CLI: render usage errors to stderr (I-4 exit 2).
+    if isinstance(outcome, UsageErrorOutcome) and entry == "cli":
+        from conventiondrift.render.usage import render_usage_error
+
+        render_usage_error(outcome)
     return exit_code(outcome)

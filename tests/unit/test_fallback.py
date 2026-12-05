@@ -36,6 +36,7 @@ from conventiondrift.fallback import (
     write_internal_errors,
 )
 from conventiondrift.model import CheckerId, InternalError, SinkStatus, SummarySink
+from conventiondrift.pipeline.args import ParsedArgs
 from conventiondrift.sinks import NOFOLLOW, REPARSE_POINT
 
 # The testkit is not on mypy's path (T-011 style: it is loaded by name, as in test_checkers_pool).
@@ -331,7 +332,13 @@ class _Raises:
         self.fail_on = fail_on
 
     def __call__(
-        self, argv: list[str], env: object, entry: str, components: Components, context: RunContext
+        self,
+        argv: list[str],
+        env: object,
+        entry: str,
+        components: Components,
+        context: RunContext,
+        parsed_cli: ParsedArgs | None = None,
     ) -> core.RunOutcome:
         context.explicit_fail_on = self.fail_on
         raise self.exc
@@ -399,7 +406,12 @@ def test_errors_recorded_before_the_failure_are_written_with_it(
     earlier = _error(f"checker:{CHECKER_IDS[0]}")
 
     def pipeline(
-        argv: list[str], env: object, entry: str, components: Components, context: RunContext
+        argv: list[str],
+        env: object,
+        entry: str,
+        components: Components,
+        context: RunContext,
+        parsed_cli: ParsedArgs | None = None,
     ) -> core.RunOutcome:
         context.internal_errors = (earlier,)
         raise ComponentError("render", PLANTED)
@@ -456,7 +468,7 @@ def test_a_run_without_an_error_writes_nothing(
     summary = tmp_path / "s.md"
     called: list[object] = []
     monkeypatch.setattr(core, "write_internal_errors", lambda *a, **k: called.append(a))
-    monkeypatch.setattr(core, "_pipeline", lambda *a: outcome)
+    monkeypatch.setattr(core, "_pipeline", lambda *a, **k: outcome)
     assert run([], {SUMMARY_ENV: str(summary)}, entry="action") == 0
     assert called == []
     assert not summary.exists()

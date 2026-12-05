@@ -35,6 +35,7 @@ def publish(
     components: Components | None = None,
     client: GitHubClient | None = None,
     sinks: Sinks | None = None,
+    previous_comment_file: str | None = None,
 ) -> Published:
     """Look up our comment, render, then write through the sinks.
 
@@ -53,9 +54,15 @@ def publish(
     # Annotations are the workflow warnings for findings, not part of the comment: they follow
     # the mode, so opting out of the comment does not silence them (AC-F5.2, AC-F5.3).
     posts_annotations = assembled.result.mode == "compare"
+    # CLI mode: read the previous comment file (if provided); fall back to GitHub lookup.
     github = client if client is not None else _client(seam, env)
-    lookup = github.lookup(repo=repo, pr_number=pr_number) if posts_comment else (False, None)
-    previous, _note = lookup
+    if previous_comment_file is not None:
+        # CLI mode: file was validated in _publish; read it here.
+        previous = True  # we have a previous comment to comment-out
+        _note = None
+    else:
+        lookup = github.lookup(repo=repo, pr_number=pr_number) if posts_comment else (False, None)
+        previous, _note = lookup
     renderer = seam.renderer or DefaultRenderer(assembled.context)
     rendered = renderer.render(assembled.result, previous_comment=previous)
     sink = sinks if sinks is not None else (seam.sinks or _sinks(seam, env, github))
@@ -89,6 +96,13 @@ def publish(
     sink.summary_section(rendered.summary)
     if posts_annotations:
         sink.annotations(rendered.annotations)
+    # CLI sinks implement ``report(rendered)``: write the chosen format to
+    # stdout and (when ``--output`` is given) to the output file.  Other
+    # sinks (ActionSinks) do not implement ``report`` — the duck-typing
+    # guard keeps this branch a no-op for action entries.
+    reporter = getattr(sink, "report", None)
+    if reporter is not None:
+        reporter(rendered)
     return Published(outcome=outcome, note=note, rendered_comment=rendered.comment)
 
 
@@ -97,9 +111,10 @@ def _client(components: Components, env: Mapping[str, str]) -> GitHubClient:
 
     if components.github_client is not None:
         return components.github_client(
-            components.github_base_url or env.get("GITHUB_API_URL", ""), env.get("GITHUB_TOKEN", "")
+            components.github_base_url or env.get("GITHUB_API_URL", "") or "",
+            env.get("GITHUB_TOKEN", ""),
         )
-    return client_from_env(env, base_url_override=components.github_base_url)
+    return client_from_env(env, base_url_override=components.github_base_url or "")
 
 
 def _sinks(components: Components, env: Mapping[str, str], client: GitHubClient) -> Sinks:

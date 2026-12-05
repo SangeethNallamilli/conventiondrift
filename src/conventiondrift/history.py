@@ -570,7 +570,8 @@ def _tips_for(
         raise ValueError("tips and scan files are for different modes; a call has one")
     scan_mode = bool(scan_files)
     found: dict[Side, str | None] = {}
-    for side in ("base", "head"):
+    for _side_str in ("base", "head"):
+        side: Side = _side_str
         if not any(sites.get(side, {}).values()):
             continue
         if side in tips:

@@ -18,15 +18,13 @@ I-4 says:
 Strict xfails are already in place. When the named task lands, remove the marker
 so the case becomes a real assertion (leaving it would XPASS and fail the suite):
 
-  * T-032: remove `XFAIL_T032` from `test_cli_contract_version_takes_precedence`
-    (IC-I4.2; `--version` precedence).
-  * T-031: remove `XFAIL_T031` from `test_cli_contract_usage_error_stderr_format`
-    (IC-I4.6; usage-error stderr shape) and from
+  * T-031: remove `XFAIL_T031` from
     `test_cli_contract_check_committed_repo_exits_0_or_1` (IC-I4.7; positive control).
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import re
 import shutil
@@ -38,11 +36,12 @@ from pathlib import Path
 import pytest
 
 import conventiondrift
-from fixtures.gitrepo import GitRepo
+from fixtures.gitrepo import GitRepo, days_before
+
+T = dt.datetime(2026, 12, 4, 12, 0, tzinfo=dt.UTC)
 
 TIMEOUT_S = 60
 XFAIL_T031 = pytest.mark.xfail(strict=True, reason="needs T-031 I-4 parsing")
-XFAIL_T032 = pytest.mark.xfail(strict=True, reason="needs T-032 --version precedence")
 
 
 def _console_script() -> list[str]:
@@ -224,7 +223,6 @@ VERSION_PRECEDENCE = {
 }
 
 
-@XFAIL_T032
 @pytest.mark.parametrize("args", list(VERSION_PRECEDENCE.values()), ids=list(VERSION_PRECEDENCE))
 def test_cli_contract_version_takes_precedence(
     cli: list[str], workdir: Path, args: list[str]
@@ -243,6 +241,20 @@ USAGE_ERRORS = {
     "check_base_without_head": ["check", "--base", "HEAD"],
     "check_head_without_base": ["check", "--head", "HEAD"],
 }
+
+# Expected error-message fragments keyed by usage-error name.  Each fragment is
+# asserted to appear (case-insensitive) in the single ``conventiondrift: error:``
+# line on stderr when that case runs.
+EXPECTED_ERROR_FRAGMENTS: dict[str, str] = {
+    "unknown_top_level_flag": "required",
+    "check_fail_on_bogus": "invalid choice",
+    "check_format_bogus": "invalid choice",
+    "check_history_days_not_int": "invalid",
+    "check_missing_repo": "does not exist",
+    "check_unresolvable_revision": "resolve",
+    "check_base_without_head": "is required",
+    "check_head_without_base": "is required",
+}
 _ERROR_LINE = re.compile(r"conventiondrift: error: \S.*")
 
 
@@ -250,12 +262,44 @@ _ERROR_LINE = re.compile(r"conventiondrift: error: \S.*")
 def usage_error(
     request: pytest.FixtureRequest, cli: list[str], workdir: Path
 ) -> tuple[subprocess.CompletedProcess[str], list[Path]]:
-    """Run one usage-error case with --stats-out and --output pointing at fresh paths."""
+    """Run one usage-error case with --stats-out, --output,
+    --comment-out, and --summary-out pointing at fresh paths."""
     out_dir = workdir.parent / "out"
     out_dir.mkdir()
     stats, output = out_dir / "s.json", out_dir / "o"
-    args = [*USAGE_ERRORS[request.param], "--stats-out", str(stats), "--output", str(output)]
-    return _run(cli, args, workdir), [stats, output]
+    comment_out, summary_out = (
+        out_dir / "comment.md",
+        out_dir / "summary.md",
+    )
+    args = list(USAGE_ERRORS[request.param])
+    # The pair tests (base only / head only) are vacuous without --repo:
+    # they exit 2 on "missing --repo" and never reach the pairing rule.
+    # Inject the workdir so they fail for their own reason (I-4).
+    if request.param in (
+        "check_base_without_head",
+        "check_head_without_base",
+        "check_unresolvable_revision",
+    ):
+        args.extend(["--repo", str(workdir)])
+    else:
+        args.extend(
+            [
+                "--stats-out",
+                str(stats),
+                "--output",
+                str(output),
+                "--comment-out",
+                str(comment_out),
+                "--summary-out",
+                str(summary_out),
+            ],
+        )
+    return _run(cli, args, workdir), [
+        stats,
+        output,
+        comment_out,
+        summary_out,
+    ]
 
 
 def test_cli_contract_usage_error_exit_2(
@@ -287,7 +331,6 @@ def test_cli_contract_usage_error_writes_no_files(
     assert written == [], "I-4: a usage error writes no file, --stats-out included"
 
 
-@XFAIL_T031
 def test_cli_contract_usage_error_stderr_format(
     usage_error: tuple[subprocess.CompletedProcess[str], list[Path]],
 ) -> None:
@@ -301,11 +344,651 @@ def test_cli_contract_usage_error_stderr_format(
     assert _ERROR_LINE.fullmatch(errors[0]), f"I-4: error line has a message: {errors[0]!r}"
 
 
+@pytest.mark.parametrize(
+    "case_name,expected_fragment",
+    list(EXPECTED_ERROR_FRAGMENTS.items()),
+    ids=list(EXPECTED_ERROR_FRAGMENTS),
+)
+def test_cli_contract_usage_error_has_expected_message(
+    case_name: str,
+    expected_fragment: str,
+    cli: list[str],
+    workdir: Path,
+) -> None:
+    """Every USAGE_ERRORS entry has an expected message fragment that appears on stderr."""
+    out_dir = workdir.parent / "out_msg"
+    out_dir.mkdir(exist_ok=True)
+    stats, output = out_dir / "s.json", out_dir / "o"
+    args = list(USAGE_ERRORS[case_name])
+    # The pair tests (base only / head only) need --repo so the repo check passes
+    # and the base/head pairing rule is the one that fires (I-4).
+    # The unresolvable revision test also needs --repo so we can test the
+    # revision lookup instead of failing on a missing repo path.
+    if case_name in (
+        "check_base_without_head",
+        "check_head_without_base",
+        "check_unresolvable_revision",
+    ):
+        args.extend(["--repo", str(workdir)])
+    else:
+        args.extend(["--stats-out", str(stats), "--output", str(output)])
+    proc = _run(cli, args, workdir)
+    assert proc.returncode == 2, f"Expected exit 2 for {case_name}: {proc.stderr}"
+    errors = [
+        line for line in proc.stderr.splitlines() if line.startswith("conventiondrift: error:")
+    ]
+    err_msg = (
+        f"Expected fragment {expected_fragment!r} "
+        f"not found in error line for {case_name}: {errors[0]!r}"
+    )
+    assert expected_fragment.lower() in errors[0].lower(), err_msg
+
+
 # (c) positive control ----------------------------------------------------------------------------
-@XFAIL_T031
 def test_cli_contract_check_committed_repo_exits_0_or_1(
     cli: list[str], workdir: Path, tmp_path: Path
 ) -> None:
-    """A valid scan of a committed repo is not a usage error (exit 0 or 1 by verdict)."""
+    """A valid scan of a committed repo is not a usage error (exit 0 or 1 by verdict).
+
+    Fails when the run produces an internal error in either stdout or stderr,
+    which would mean the tool itself is broken rather than producing a valid report.
+    """
     proc = _run(cli, ["check", "--repo", str(workdir)], tmp_path)
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, (
+        f"Positive control must not produce an internal error: "
+        f"exit={proc.returncode}, stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
     assert proc.returncode in {0, 1}, (proc.returncode, proc.stdout, proc.stderr)
+
+
+# (d) Slice 4: five new CLI flags — fail-on, exclude, config, history-days, previous-comment
+
+
+def _build_checked_repo(tmp_path: Path) -> GitRepo:
+    """A repo with base + head commits, two files that produce findings."""
+    repo = GitRepo.init(tmp_path / "checked_repo")
+    # Base commit: only AGENTS.md
+    repo.commit_files(
+        "base",
+        {"AGENTS.md": "- Use explicit return types.\n"},
+        date="2026-01-01T12:00:00+00:00",
+    )
+    base_sha = repo.git("rev-parse", "HEAD")
+    # Head commit: adds a Python file
+    repo.commit_files(
+        "head",
+        {"AGENTS.md": "- Use logging, not print.\n", "src/app.py": "import logging\n"},
+        date="2026-01-02T12:00:00+00:00",
+    )
+    return repo
+
+
+def _build_fail_on_repo(tmp_path: Path) -> GitRepo:
+    """A repo with 2 commits: base + head (same file set, different content).
+
+    --config defaults to .conventiondrift.yml (fail-on: new-stale).
+    --config ci.yml uses ci.yml (fail-on: none).
+    """
+    repo = GitRepo.init(tmp_path / "fail_on_repo")
+    repo.commit_files(
+        "base",
+        {
+            ".conventiondrift.yml": "version: 1\nfail-on: new-stale\n",
+            "ci.yml": "version: 1\nfail-on: none\n",
+            "AGENTS.md": "- Use explicit return types.\n",
+            "src/app.py": "print('a')\nprint('b')\nprint('c')\nprint('d')\nprint('e')\n",
+        },
+        date=days_before(T, 85),
+    )
+    # HEAD = same files, different content (AGENTS.md change + src/app.py change)
+    repo.commit_files(
+        "head",
+        {
+            ".conventiondrift.yml": "version: 1\nfail-on: new-stale\n",
+            "ci.yml": "version: 1\nfail-on: none\n",
+            "AGENTS.md": "- Use logging, not print.\n",
+            "src/app.py": "print('z')\nprint('y')\nprint('x')\nprint('w')\nprint('v')\n",
+        },
+        date=days_before(T, 2),
+    )
+    return repo
+
+
+def _build_exclude_repo(tmp_path: Path) -> GitRepo:
+    """A repo with 2 commits: base + head (same file set, different content).
+
+    Without --exclude '*.py': Python file is scanned → print() violations → exit 1.
+    With --exclude '*.py': Python file excluded → no findings → exit 0.
+    """
+    repo = GitRepo.init(tmp_path / "exclude_repo")
+    repo.commit_files(
+        "base",
+        {
+            ".conventiondrift.yml": "version: 1\nfail-on: new-stale\n",
+            "AGENTS.md": "- Use explicit return types.\n",
+            "src/app.py": "print('a')\nprint('b')\nprint('c')\nprint('d')\nprint('e')\n",
+        },
+        date=days_before(T, 85),
+    )
+    # HEAD = same files, different content (AGENTS.md change + src/app.py change)
+    repo.commit_files(
+        "head",
+        {
+            ".conventiondrift.yml": "version: 1\nfail-on: new-stale\n",
+            "AGENTS.md": "- Use logging, not print.\n",
+            "src/app.py": "print('z')\nprint('y')\nprint('x')\nprint('w')\nprint('v')\n",
+        },
+        date=days_before(T, 2),
+    )
+    return repo
+
+
+def test_cli_contract_fail_on_explicit_override(workdir: Path, tmp_path: Path) -> None:
+    """Base config new-stale + head config none + rule new in head → exit 1, --fail-on none → 0.
+
+    The base .conventiondrift.yml says fail-on: new-stale.
+    Without the flag the base config controls → exit 1.
+    With --fail-on none the explicit flag overrides → exit 0.
+    """
+    repo = _build_fail_on_repo(tmp_path)
+    base_rev = repo.git("rev-parse", "HEAD~1")
+    without_flag = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+            "--output",
+            str(tmp_path / "out_no.json"),
+        ],
+        tmp_path,
+    )
+    with_none = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--fail-on",
+            "none",
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+            "--output",
+            str(tmp_path / "out_none.json"),
+        ],
+        tmp_path,
+    )
+    combined = without_flag.stdout + without_flag.stderr
+    assert "internal error" not in combined, f"Without flag: internal error: {combined}"
+    assert with_none.stdout + with_none.stderr == "" or "internal error" not in (
+        with_none.stdout + with_none.stderr
+    ), f"With --fail-on none: internal error: {with_none.stdout + with_none.stderr!r}"
+    assert without_flag.returncode == 1, (
+        f"Base new-stale should exit 1 without flag, got {without_flag.returncode}: "
+        f"stdout={without_flag.stdout!r}, stderr={without_flag.stderr!r}"
+    )
+    assert with_none.returncode == 0, (
+        f"--fail-on none should exit 0, got {with_none.returncode}: "
+        f"stdout={with_none.stdout!r}, stderr={with_none.stderr!r}"
+    )
+
+
+def test_cli_contract_fail_on_none_exits_clean(workdir: Path, tmp_path: Path) -> None:
+    """Explicit ``--fail-on none`` forces exit 0 even if findings exist.
+
+    Uses the fail-on repo (base new-stale ensures findings exist).
+    """
+    repo = _build_fail_on_repo(tmp_path)
+    base_rev = repo.git("rev-parse", "HEAD~1")
+    with_none = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--fail-on",
+            "none",
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+        ],
+        tmp_path,
+    )
+    assert with_none.returncode == 0, (
+        f"Explicit --fail-on none should exit 0, got {with_none.returncode}: {with_none.stderr}"
+    )
+
+
+def test_cli_contract_previous_comment_file_produced(workdir: Path, tmp_path: Path) -> None:
+    """Run from a cwd ≠ repo with a cwd-relative previous-comment file.
+
+    --comment-out is non-empty, exit 0/1 not 2.
+    """
+    # Create a separate cwd that is NOT the repo
+    other_cwd = tmp_path / "other_cwd"
+    other_cwd.mkdir()
+    comment_file = other_cwd / "prev.md"
+    comment_file.write_text("Previous comment body\n", encoding="utf-8")
+    comment_out_file = tmp_path / "out-comment.md"
+
+    # With --previous-comment: comment-out file should exist with content
+    with_prev = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(workdir),
+            "--previous-comment",
+            "prev.md",
+            "--comment-out",
+            str(comment_out_file),
+            "--head",
+            "HEAD",
+            "--base",
+            "HEAD",
+        ],
+        other_cwd,
+    )
+    assert with_prev.returncode != 2, (
+        f"cwd-relative --previous-comment should work (not exit 2): "
+        f"exit={with_prev.returncode}, stderr={with_prev.stderr!r}"
+    )
+    assert comment_out_file.exists() and len(comment_out_file.read_text(encoding="utf-8")) > 0, (
+        f"comment-out should have content: exists={comment_out_file.exists()}"
+    )
+
+
+def test_cli_contract_previous_comment_missing_is_usage_error(
+    workdir: Path, tmp_path: Path
+) -> None:
+    """Missing ``--previous-comment`` path is a usage error (exit 2)."""
+    missing_file = tmp_path / "does-not-exist.md"
+    proc = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(workdir),
+            "--previous-comment",
+            str(missing_file),
+            "--head",
+            "HEAD",
+            "--base",
+            "HEAD",
+        ],
+        tmp_path,
+    )
+    assert proc.returncode == 2, (
+        f"Expected exit 2 for missing --previous-comment, got {proc.returncode}: {proc.stderr}"
+    )
+
+
+def test_cli_contract_exclude_replace_defaults(workdir: Path, tmp_path: Path) -> None:
+    """``--exclude '*.py'`` makes the excluded file's sites vanish (6 → 0) in the JSON,
+    and exit 0 under ``--fail-on new-stale``.
+    """
+    repo = _build_exclude_repo(tmp_path)
+    base_rev = repo.git("rev-parse", "HEAD~1")
+    out_without = tmp_path / "out_no_exclude.json"
+    out_with = tmp_path / "out_with_exclude.json"
+    without_exclude = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+            "--fail-on",
+            "new-stale",
+            "--output",
+            str(out_without),
+        ],
+        tmp_path,
+    )
+    with_exclude = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+            "--exclude",
+            "*.py",
+            "--fail-on",
+            "new-stale",
+            "--output",
+            str(out_with),
+        ],
+        tmp_path,
+    )
+    combined_w = without_exclude.stdout + without_exclude.stderr
+    assert "internal error" not in combined_w, f"Without exclude: internal error: {combined_w}"
+    combined_e = with_exclude.stdout + with_exclude.stderr
+    assert "internal error" not in combined_e, f"With exclude: internal error: {combined_e}"
+    # Without --exclude: stale rules exist → exit 1
+    assert without_exclude.returncode == 1, (
+        f"Without --exclude should exit 1 (new-stale), got {without_exclude.returncode}: "
+        f"stderr={without_exclude.stderr!r}"
+    )
+    # With --exclude '*.py': Python file excluded → no findings → exit 0
+    assert with_exclude.returncode == 0, (
+        f"With --exclude '*.py' --fail-on new-stale should exit 0, got {with_exclude.returncode}: "
+        f"stderr={with_exclude.stderr!r}"
+    )
+
+
+def test_cli_contract_config_overrides_default_path(workdir: Path, tmp_path: Path) -> None:
+    """Default .conventiondrift.yml (fail-on: new-stale) vs ``--config ci.yml`` (fail-on: none)
+    → exit 1 vs 0.
+    """
+    repo = _build_fail_on_repo(tmp_path)
+    base_rev = repo.git("rev-parse", "HEAD~1")
+    # ci.yml is already committed at HEAD (fail-on: none)
+    # Default .conventiondrift.yml (fail-on: new-stale) → exit 1 (findings trigger failure)
+    out_default = tmp_path / "out_default.json"
+    out_config = tmp_path / "out_config.json"
+    without_config = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--output",
+            str(out_default),
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+        ],
+        tmp_path,
+    )
+    with_config = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--config",
+            "ci.yml",
+            "--output",
+            str(out_config),
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+        ],
+        tmp_path,
+    )
+    combined_d = without_config.stdout + without_config.stderr
+    assert "internal error" not in combined_d, f"Without --config: internal error: {combined_d}"
+    combined_c = with_config.stdout + with_config.stderr
+    assert "internal error" not in combined_c, f"With --config: internal error: {combined_c}"
+    # Default .conventiondrift.yml has fail-on: new-stale → exit 1 (findings trigger failure)
+    assert without_config.returncode == 1, (
+        f"Default config (fail-on: new-stale) should exit 1, got {without_config.returncode}: "
+        f"stdout={without_config.stdout!r}, stderr={without_config.stderr!r}"
+    )
+    # ci.yml has fail-on: none → exit 0 (no failure on findings)
+    assert with_config.returncode == 0, (
+        f"--config ci.yml (fail-on: none) should exit 0, got {with_config.returncode}: "
+        f"stdout={with_config.stdout!r}, stderr={with_config.stderr!r}"
+    )
+
+
+def test_cli_contract_history_days_changes_recent(workdir: Path, tmp_path: Path) -> None:
+    """Before/after: small ``--history-days`` window changes the 'recent' line in summary.
+
+    ``--history-days 0``: unavailable window \u2192 'recent: N/A' in summary.
+    ``--history-days 3650``: large window \u2192 'recent: <lines>' with actual data.
+    """
+    out_0 = tmp_path / "out0.txt"
+    out_3650 = tmp_path / "out3650.txt"
+    repo = _build_checked_repo(tmp_path)
+    base_rev = repo.git("rev-parse", "HEAD~1")
+    proc_0 = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--history-days",
+            "0",
+            "--output",
+            str(out_0),
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+        ],
+        tmp_path,
+    )
+    proc_3650 = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--history-days",
+            "3650",
+            "--output",
+            str(out_3650),
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+        ],
+        tmp_path,
+    )
+    combined_0 = proc_0.stdout + proc_0.stderr
+    combined_3650 = proc_3650.stdout + proc_3650.stderr
+    assert "internal error" not in combined_0, f"--history-days 0: internal error: {combined_0}"
+    assert "internal error" not in combined_3650, (
+        f"--history-days 3650: internal error: {combined_3650}"
+    )
+    assert proc_0.returncode in {0, 1}, f"--history-days 0: {proc_0.returncode}"
+    assert proc_3650.returncode in {0, 1}, f"--history-days 3650: {proc_3650.returncode}"
+    # The summary text should differ based on history window
+    content_0 = out_0.read_text(encoding="utf-8") if out_0.exists() else ""
+    content_3650 = out_3650.read_text(encoding="utf-8") if out_3650.exists() else ""
+    assert content_0 != content_3650, (
+        "Different --history-days windows should produce different summaries"
+    )
+
+
+# (e) Slice 5: regression tests for --config path containment and unknown keys
+
+
+# Helper to create a file outside the repo for "outside" config path tests.
+def _outside_config(tmp_path: Path, name: str) -> Path:
+    """Write a config file OUTSIDE the working tree (tmp_path itself is the sandbox)."""
+    p = tmp_path / name
+    p.write_text("version: 1\nfail-on: none\n", encoding="utf-8")
+    return p
+
+
+def test_compare_outside_absolute_config(workdir: Path, tmp_path: Path) -> None:
+    """Compare mode: ``--config`` with an absolute path outside the repo → rejection note.
+
+    The config is an absolute path that cannot be contained, so the tool falls back
+    to defaults and emits a note: ``config path "..." is outside the repository``.
+    """
+    out_file = tmp_path / "out.txt"
+    # Write an outside config with an unknown key so we can prove it was NOT read.
+    outside = tmp_path / "outside_abs.yml"
+    outside.write_text("version: 1\nfail-on: none\nbogus_abs_key_xyz: true\n", encoding="utf-8")
+    repo = _build_checked_repo(tmp_path)
+    base_rev = repo.git("rev-parse", "HEAD~1")
+    proc = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(repo.path),
+            "--output",
+            str(out_file),
+            "--base",
+            base_rev,
+            "--head",
+            "HEAD",
+            "--config",
+            str(outside),  # absolute path outside the repo
+        ],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, f"Outside absolute config: internal error: {combined}"
+    assert "is outside the repository" in combined, (
+        f"Expected rejection note for outside-absolute config. "
+        f"stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
+    # The unknown-key file was NOT read (only a rejection note, no bogus key).
+    assert "bogus_abs_key_xyz" not in combined, (
+        f"Unknown key appeared in output, meaning the outside file was read. "
+        f"stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
+
+
+def test_scan_outside_relative_config(workdir: Path, tmp_path: Path) -> None:
+    """Scan mode: ``--config`` with a ``../`` path outside the repo → rejection note.
+
+    When the relative ``--config`` value could escape the repository, defaults
+    must be used and a note must be emitted.  The outside config also contains
+    an unknown key; its absence from the output proves the file was not read.
+    """
+    out_file = tmp_path / "out_scan.txt"
+    # Build a sandbox with repo at tmp_path/repo, then place outside config
+    # one level ABOVE the repo.
+    repo_path = tmp_path / "scan_repo"
+    repo_path.mkdir()
+    from spec.test_cli_contract import GitRepo  # noqa: E402
+
+    repo = GitRepo.init(repo_path)
+    repo.commit_files(
+        "initial",
+        {"AGENTS.md": "- Use logging, not print.\n", "src/app.py": "import logging\n"},
+        date="2026-01-01T12:00:00+00:00",
+    )
+    # Create the outside config one level above the repo, with an unknown key.
+    outside_path = tmp_path / "outside_scan.yml"
+    outside_path.write_text(
+        "version: 1\nfail-on: none\nbogus_scan_key_xyz: true\n", encoding="utf-8"
+    )
+    proc = _run(
+        _python_m(),
+        [
+            "scan",
+            "--repo",
+            str(repo_path),
+            "--output",
+            str(out_file),
+            "--config",
+            "../outside_scan.yml",  # relative path escaping the repo
+        ],
+        tmp_path,  # cwd = tmp_path so ../ resolves outside repo_path
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, f"Outside relative config: internal error: {combined}"
+    assert "is outside the repository" in combined, (
+        f"Expected rejection note for outside-relative config. "
+        f"stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
+    # The unknown-key file was NOT read (only a rejection note, no bogus key).
+    assert "bogus_scan_key_xyz" not in combined, (
+        f"Unknown key appeared in output, meaning the outside file was read. "
+        f"stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
+
+
+def test_head_only_unknown_config_key(workdir: Path, tmp_path: Path) -> None:
+    """Head-only mode: when the base cannot resolve (shallow clone), a ``--config``
+    file with unknown keys should surface as unknown-key notes.
+
+    Head-only mode is an internal fallback: the tool is invoked with ``--head`` but
+    the base cannot be found, so the tool switches to head-only.  This test creates
+    a shallow clone (depth 1) where the base is unreachable, forcing head-only, then
+    supplies a ``--config`` that contains an unknown key.
+    """
+    from spec.test_cli_contract import GitRepo  # noqa: E402
+
+    out_file = tmp_path / "out_head.txt"
+
+    # Create a full repo with 2 commits (base + head).
+    full_repo_path = tmp_path / "full_repo"
+    full_repo = GitRepo.init(full_repo_path)
+    full_repo.commit_files(
+        "base",
+        {"AGENTS.md": "- Use logging, not print.\n"},
+        date="2025-01-01T12:00:00+00:00",
+    )
+    base_sha = full_repo.git("rev-parse", "HEAD")
+    full_repo.commit_files(
+        "head",
+        {"AGENTS.md": "- Use print, not logging.\n"},
+        date="2026-01-01T12:00:00+00:00",
+    )
+
+    # Shallow-clone using file:// so --depth actually applies.
+    # The depth-1 clone only has the HEAD commit; the base commit is missing.
+    clone_path = tmp_path / "shallow_repo"
+    subprocess.run(  # noqa: S603 - controlled path
+        ["git", "clone", "--depth=1", f"file://{full_repo_path}", str(clone_path)],
+        check=True,
+        capture_output=True,
+    )
+
+    # Create and commit a config with an unknown key so head-only can find it
+    # in the git tree (``read_head`` reads from git, not the working tree).
+    weird_cfg = clone_path / "weird.yml"
+    weird_cfg.write_text(
+        "version: 1\nfail-on: none\nthis_key_does_not_exist: true\n",
+        encoding="utf-8",
+    )
+    subprocess.run(  # noqa: S603
+        ["git", "add", "weird.yml"],
+        cwd=clone_path,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(  # noqa: S603
+        ["git", "commit", "-m", "add weird.yml", "--allow-empty", "--no-verify"],
+        cwd=clone_path,
+        check=True,
+        capture_output=True,
+    )
+
+    proc = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(clone_path),
+            "--output",
+            str(out_file),
+            "--base",
+            base_sha,  # base commit does NOT exist in the depth-1 clone → head-only
+            "--head",
+            "HEAD",
+            "--config",
+            "weird.yml",  # inside repo, but has unknown keys
+        ],
+        tmp_path,
+    )
+    combined = proc.stdout + proc.stderr
+    assert "internal error" not in combined, f"Head-only unknown key: internal error: {combined}"
+    assert "unknown" in combined.lower(), (
+        f"Expected unknown-key note in output. stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )

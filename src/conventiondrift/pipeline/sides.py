@@ -71,14 +71,15 @@ def read_head(
     extractor: Extractor,
     base: BaseSide | None,
     repo_root: str,
-    config_name: str = ".conventiondrift.yml",
+    config_name: str | None = None,
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
     paths: Sequence[str] | None = None,
     max_file_bytes: int | None = None,
 ) -> HeadSide:
     """Read the head side, build the policy exactly once, then extract and analyse."""
+    _name = config_name or ".conventiondrift.yml"
     entries = {entry[3]: entry for entry in git.tree(sha)}
-    blob = entries.get(config_name)
+    blob = entries.get(_name)
     data = git.blob(blob[1], max_file_bytes or 1_048_576) if blob is not None else None
     config = parse_side_config(data) if data is not None else None
     # I-13 SR-015: the phase token is the only proof head content may be read, and outside
@@ -189,7 +190,7 @@ def read_base(
     sha: str,
     checkers: Mapping[str, Checker],
     repo_root: str,
-    config_name: str = ".conventiondrift.yml",
+    config_name: str | None = None,
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
     paths: Sequence[str] | None = None,
     max_file_bytes: int | None = None,
@@ -199,8 +200,9 @@ def read_base(
     The config is read only from the base tree, and only its presence closes the phase gate:
     ``config_known`` never comes from head data or an input (SR-015, D-PM-32).
     """
+    _name = config_name or ".conventiondrift.yml"
     entries = {entry[3]: entry for entry in git.tree(sha)}
-    blob = entries.get(config_name)
+    blob = entries.get(_name)
     data = git.blob(blob[1], max_file_bytes or 1_048_576) if blob is not None else None
     config = parse_side_config(data) if data is not None else None
     phase = base_phase_done(config_known=data is not None)
