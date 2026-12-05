@@ -17,7 +17,14 @@ from typing import NoReturn
 
 from conventiondrift.core import UsageErrorOutcome
 
-__all__ = ["CliUsageError", "ParsedArgs", "build_parser", "build_subparser_usage", "parse_args"]
+__all__ = [
+    "CliUsageError",
+    "ParsedArgs",
+    "UsageErrorOutcome",
+    "build_parser",
+    "build_subparser_usage",
+    "parse_args",
+]
 
 _VALID_FORMATS = ("text", "json", "sarif")
 _VALID_FAIL_ON = ("none", "new-stale", "any-stale")
@@ -207,8 +214,6 @@ def validate(args: ParsedArgs, repo_root: Path | None = None) -> UsageErrorOutco
     checks pass.  The caller (``cli.py``) renders the outcome to stderr and
     returns exit code 2.
     """
-    from conventiondrift.core import UsageErrorOutcome
-
     # Case 5: explicitly provided --repo that doesn't exist.
     repo_path: str | None = args.repo
     if repo_path is not None and repo_root is not None and not repo_root.is_dir():

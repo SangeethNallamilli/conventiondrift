@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 from conventiondrift.errors import ComponentError, GitTooOld
 from conventiondrift.fallback import write_internal_errors
 from conventiondrift.model import InternalError
-from conventiondrift.pipeline.args import ParsedArgs
 
 FailOn = Literal["none", "new-stale", "any-stale"]
 _FAIL_ON_VALUES: tuple[FailOn, ...] = get_args(FailOn)
@@ -46,16 +45,16 @@ class BasePhaseDone:
 
 
 @dataclass(frozen=True, slots=True)
+class RefusedTriggerOutcome:
+    """The Action refused its trigger, ``pull_request_target`` (I-4 exit 4)."""
+
+
+@dataclass(frozen=True, slots=True)
 class UsageErrorOutcome:
     """The run stopped on a usage error (I-4 exit 2), e.g. an unresolvable revision."""
 
     message: str | None = None
     """Human-readable error text from the argument parser."""
-
-
-@dataclass(frozen=True, slots=True)
-class RefusedTriggerOutcome:
-    """The Action refused its trigger, ``pull_request_target`` (I-4 exit 4)."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -169,7 +168,7 @@ def _pipeline(
     entry: Literal["action", "cli"],
     components: Components,
     context: RunContext,
-    parsed_cli: ParsedArgs | None = None,
+    parsed_cli: "ParsedArgs | None" = None,
 ) -> RunOutcome:
     """The C3-to-C12 pipeline (DESIGN §2), sequenced in ``pipeline.runner``."""
     from conventiondrift.pipeline.runner import pipeline_run
@@ -188,7 +187,7 @@ def run(
     *,
     entry: Literal["action", "cli"],
     components: Components | None = None,
-    parsed_cli: ParsedArgs | None = None,
+    parsed_cli: "ParsedArgs | None" = None,
 ) -> int:
     """The single entrypoint for ``conventiondrift.action`` and ``conventiondrift.cli`` (I-2).
 
