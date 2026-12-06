@@ -121,7 +121,11 @@ jobs:
             printf '%s\n' "DCO_HEAD_SHA=${head}" >> "$GITHUB_ENV"
           fi
       - name: Check Signed-off-by on each commit in the range
+        # EVENT_NAME lets check_dco.py apply its narrow GitHub-squash
+        # exemption on the push path only (PRs into release/develop land
+        # as squash commits, which GitHub writes without a trailer).
         env:
+          EVENT_NAME: ${{ github.event_name }}
           DCO_BASE_SHA: ${{ env.DCO_BASE_SHA }}
           DCO_HEAD_SHA: ${{ env.DCO_HEAD_SHA }}
           DCO_EXCLUDE_REFS: ${{ env.DCO_EXCLUDE_REFS }}
