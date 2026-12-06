@@ -832,3 +832,20 @@ def test_a_cli_run_publishes_through_the_cli_sink(monkeypatch: pytest.MonkeyPatc
 
     sink = _published_sinks(monkeypatch, ParsedArgs(repo="/repo", command="check"))
     assert isinstance(sink, CliSinks)
+
+
+def test_a_cli_pipeline_run_without_a_repository_fails_closed() -> None:
+    """Only a local command parses without --repo; the pipeline must not guess one.
+
+    ``cli.py`` answers ``suggest-precedence`` before the pipeline exists, so this
+    state is defensive: a pipeline run handed no repository is a usage error (I-4),
+    never an analysis of whatever directory the process happens to be in.
+    """
+    code = run(
+        ["check"],
+        {"GITHUB_WORKSPACE": "/repo"},
+        entry="cli",
+        components=Components(git_reader=lambda _root: TwoRevGit()),
+        parsed_cli=ParsedArgs(repo=None, command="check"),
+    )
+    assert code == 2
