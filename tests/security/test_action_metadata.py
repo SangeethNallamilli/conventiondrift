@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
+from conventiondrift.policy.yamlsafe import YamlRejected, load_yaml
 from conventiondrift.sinks import OUTPUT_NAMES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -40,6 +40,16 @@ EXPECTED_RUN_LINES = [
 FORBIDDEN_IN_RUN = ("${{", ">", "eval", "curl", "wget")
 # ``pip`` as a word: the launcher path ``pick-python.sh`` must not trip a substring check.
 FORBIDDEN_PIP = re.compile(r"\bpip3?\b")
+
+
+def _load(path: Path) -> dict[str, Any]:
+    """The document, through the project's own safe loader (no PyYAML in CI)."""
+    try:
+        document = load_yaml(path.read_bytes())
+    except YamlRejected as exc:  # pragma: no cover - action.yml is plain core-schema YAML
+        raise AssertionError(f"action.yml was refused by load_yaml: {exc.note}") from exc
+    assert isinstance(document, dict), document
+    return document
 
 
 def _strings(node: Any) -> list[str]:
@@ -156,7 +166,7 @@ def _violations(doc: Any) -> list[str]:
 
 
 def _tampered(mutate) -> Any:
-    doc = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+    doc = _load(ACTION)
     changed = copy.deepcopy(doc)
     mutate(changed)
     return changed
@@ -166,31 +176,31 @@ def _tampered(mutate) -> Any:
 
 
 def test_action_metadata_satisfies_the_contract() -> None:
-    doc = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+    doc = _load(ACTION)
     assert _violations(doc) == []
 
 
 def test_the_run_body_is_the_three_launch_lines() -> None:
-    doc = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+    doc = _load(ACTION)
     body = doc["runs"]["steps"][0]["run"]
     assert [line.strip() for line in body.splitlines() if line.strip()] == EXPECTED_RUN_LINES
 
 
 def test_input_names_and_defaults_are_exact() -> None:
-    doc = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+    doc = _load(ACTION)
     assert set(doc["inputs"]) == set(EXPECTED_INPUTS)
     assert {name: entry["default"] for name, entry in doc["inputs"].items()} == EXPECTED_INPUTS
 
 
 def test_outputs_are_the_pipeline_outputs() -> None:
-    doc = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+    doc = _load(ACTION)
     assert tuple(doc["outputs"]) == OUTPUT_NAMES
     for name in OUTPUT_NAMES:
         assert doc["outputs"][name]["value"] == "${{ steps.cd.outputs." + name + " }}"
 
 
 def test_the_step_maps_every_input_to_its_input_env() -> None:
-    doc = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+    doc = _load(ACTION)
     env = doc["runs"]["steps"][0]["env"]
     assert env == {
         f"INPUT_{name.upper().replace('-', '_')}": "${{ inputs." + name + " }}"
@@ -250,7 +260,7 @@ def test_a_tampered_metadata_file_is_rejected(mutate) -> None:
 
 def test_the_checker_is_not_vacuous() -> None:
     """The same function on the real file and on a tampered copy must disagree."""
-    real = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+    real = _load(ACTION)
     tampered = _tampered(_add_uses_step)
     assert _violations(real) == []
     assert _violations(tampered) != []
@@ -258,6 +268,6 @@ def test_the_checker_is_not_vacuous() -> None:
 
 def test_the_launch_lines_have_no_shell_metacharacters_beyond_the_two_variables() -> None:
     """The body is a fixed launcher: no redirection, no substitution besides the two vars."""
-    doc = yaml.safe_load(ACTION.read_text(encoding="utf-8"))
+    doc = _load(ACTION)
     body = doc["runs"]["steps"][0]["run"]
     assert not re.search(r"(?<!\$)\$\(", body.replace('$(bash "$GITHUB_ACTION_PATH', "")), body
