@@ -55,8 +55,13 @@
 # Signed-off-by line and is checked by the dco job like any other
 # commit.
 #
-# Security: no checkout and no repository code runs here. It only makes
-# GitHub API calls with the short-lived GITHUB_TOKEN, scoped to this job.
+# Security: the sync step checks out main (pinned action, credentials
+# not persisted) for one purpose only - scripts/ci/check_sync_needed.py
+# answers the content-containment question with git plumbing, because
+# commit counting cannot (see the step). Nothing else from the tree is
+# executed, and the promotion step itself runs no repository code. The
+# rest of the job only makes GitHub API calls with the short-lived
+# GITHUB_TOKEN, scoped to this job.
 # No secrets, no PAT, no App, no branch-protection bypass. For the
 # promotion, the merge goes through main's normal protection (required
 # `ci`, up to date; conversation resolution is no longer required on
@@ -107,6 +112,18 @@ jobs:
       BR: nightly/promote
       SOB: "Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
     steps:
+      - name: Check out main for the sync content guard
+        # Pinned, main only, credentials not persisted. The working tree is
+        # never used for anything else: the guard reads objects through
+        # git plumbing and the promotion step below runs no repository code.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          # Both trees and the merge base are needed locally; a shallow
+          # clone cannot answer the question.
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Sync release/develop with main (owner request 2026-11-26)
         # Merge policy 2026-12-06: release/develop takes SQUASH commits
         # (ruleset 27675422 allows only "squash"), and this step is now a
@@ -123,9 +140,11 @@ jobs:
         # the PR would block forever. Build the sync branch as rd's tip
         # plus a merges-API merge of main (bot merge commit with the
         # Signed-off-by line), so the head contains the base tip.
-        # CI is dispatched explicitly below, because a GITHUB_TOKEN PR
-        # triggers no `pull_request` run of its own (F2). A merge imports
-        # history: behind_by reaches 0 for real once synced.
+        # Whether there is anything to sync is decided by CONTENT, not by
+        # compare's commit counts (see the guard below): `behind_by` never
+        # returns to 0 once release/develop lands squashes and the
+        # promotion is a merge commit, which made every night look like
+        # work (PR #123, 2026-12-06, closed as superseded).
         run: |
           set -euo pipefail
           # Sync when release/develop lacks main's work, decided on
@@ -152,13 +171,29 @@ jobs:
             retire_pr "$SB" release/develop
             exit 0
           fi
-          behind="$(gh api "repos/$REPO/compare/main...release/develop" --jq .behind_by)"
-          if [ "$behind" = "0" ]; then
-            echo "release/develop has everything main has (compare behind_by: 0); nothing to sync"
-            retire_pr "$SB" release/develop
-            exit 0
-          fi
-          echo "main is $behind commits ahead of the merge base; building the sync branch"
+          # F5 (2026-12-06): commit counts cannot answer this. After a squash
+          # on release/develop and a merge-commit promotion, compare's
+          # behind_by never returns to 0, so the old guard opened a sync PR
+          # every night whose content release/develop already had - useless
+          # under the squash-only ruleset (PR #123, closed as superseded).
+          # Ask the real question instead: does main hold a path change that
+          # release/develop lacks? The helper uses plumbing only (merge-base,
+          # diff-tree, ls-tree blobs); it never materialises a file. Exit 0
+          # means contained, 1 means real work, 2 means it could not decide -
+          # and that must fail closed rather than skip a real sync.
+          guard_rc=0
+          python3 scripts/ci/check_sync_needed.py origin/main origin/release/develop || guard_rc=$?
+          case "$guard_rc" in
+            0)
+              retire_pr "$SB" release/develop
+              exit 0
+              ;;
+            1) echo "sync needed: main carries path changes release/develop lacks" ;;
+            *)
+              echo "::error::sync content guard could not decide (check_sync_needed.py exit $guard_rc); failing closed"
+              exit 1
+              ;;
+          esac
           rd_sha="$(gh api "repos/$REPO/git/ref/heads/release/develop" --jq .object.sha)"
           if gh api "repos/$REPO/git/ref/heads/$SB" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$REPO/git/refs/heads/$SB" -f sha="$rd_sha" -F force=true >/dev/null
@@ -193,9 +228,9 @@ jobs:
           # forever even when the trees are identical (they were on
           # 2026-12-02: ahead 23, behind 1, same tree SHA), so an
           # ancestry count would re-dispatch the whole matrix every
-          # night. The tree SHA is exact content equality and needs no
-          # checkout, so the job keeps its "no repository code runs"
-          # property.
+          # night. The tree SHA is exact content equality, and this step
+          # makes no use of the sync step's checkout, so it still runs no
+          # repository code.
           tree_of() { gh api "repos/$REPO/commits/$1" --jq .commit.tree.sha; }
           # Same rule as the sync step: never leave an open promotion PR
           # behind on an early exit, or it could be merged with content
