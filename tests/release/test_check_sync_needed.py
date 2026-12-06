@@ -9,6 +9,17 @@ used it to import ancestry).
 These tests pin the replacement rule on real throwaway repositories, one per case, and run the
 script exactly as the workflow does: as a subprocess, with the repository as the working
 directory. No network, no fixtures.
+
+A path counts as contained only when its tree entry matches on kind, mode AND object id. The
+mode-only, symlink/regular and gitlink cases below are the Tester's false-negative fixtures from
+PR #126: identical bytes with a different mode or type used to be reported as contained, so the
+sync step retired the branch and nothing ever copied the change into release/develop - and
+because the promotion compares tree SHAs, which include modes, the two trees never converged.
+
+Fixtures are built through the index (``hash-object`` + ``update-index --cacheinfo`` +
+``commit-tree``) rather than through the working tree, so a symlink entry never has to be
+created on disk: Windows runners cannot always create one, and none of these cases needs the
+file to exist.
 """
 
 from __future__ import annotations
@@ -43,6 +54,47 @@ def _write_commit(repo: Path, files: dict[str, str], message: str) -> str:
     _git(repo, "add", "-A")
     _git(repo, "commit", "-q", "-m", message)
     return _git(repo, "rev-parse", "HEAD")
+
+
+def _hash_blob(repo: Path, data: bytes) -> str:
+    return (
+        subprocess.run(
+            ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+            input=data,
+            check=True,
+            capture_output=True,
+        )
+        .stdout.decode("ascii")
+        .strip()
+    )
+
+
+def _put_index_entry(repo: Path, path: str, mode: str, sha: str) -> None:
+    _git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{sha},{path}")
+
+
+def _commit_index(repo: Path, branch: str, parent: str | None, message: str) -> str:
+    """Commit the current index onto ``branch`` without touching the working tree."""
+    tree = _git(repo, "write-tree")
+    args = ["commit-tree", tree, "-m", message]
+    if parent is not None:
+        args += ["-p", parent]
+    sha = _git(repo, *args)
+    _git(repo, "update-ref", f"refs/heads/{branch}", sha)
+    return sha
+
+
+def _stage_base(repo: Path, entries: list[tuple[str, str, bytes]]) -> str:
+    """Create the first commit from ``(path, mode, content)`` entries."""
+    for path, mode, content in entries:
+        _put_index_entry(repo, path, mode, _hash_blob(repo, content))
+    return _commit_index(repo, "main", None, "base")
+
+
+def _branch_from(repo: Path, branch: str, base: str) -> None:
+    """Reset ``branch`` (and the index) to ``base`` so a second line can be built."""
+    _git(repo, "update-ref", f"refs/heads/{branch}", base)
+    _git(repo, "read-tree", base)
 
 
 def _run(repo: Path, base: str, head: str) -> subprocess.CompletedProcess[str]:
@@ -153,6 +205,103 @@ def test_a_deletion_main_has_and_release_develop_does_not_is_sync_work(tmp_path:
 
     assert result.returncode == 1, result.stdout + result.stderr
     assert "f.py" in result.stdout
+
+
+def test_a_mode_change_with_identical_bytes_is_sync_work(tmp_path: Path) -> None:
+    """The Tester's false negative: 100644 vs 100755, same blob, status M.
+
+    Both directions: main is the side that changed the mode, in either direction.
+    """
+    for index, (base_mode, main_mode) in enumerate((("100644", "100755"), ("100755", "100644"))):
+        repo = _repo(tmp_path, f"mode-{index}")
+        base = _stage_base(repo, [("f.py", base_mode, b"same bytes\n")])
+        _put_index_entry(repo, "f.py", main_mode, _git(repo, "rev-parse", f"{base}:f.py"))
+        _commit_index(repo, "main", base, "main changes the mode only")
+        _branch_from(repo, "release/develop", base)
+        _put_index_entry(repo, "g.py", "100644", _hash_blob(repo, b"rd work\n"))
+        _commit_index(repo, "release/develop", base, "rd work")
+
+        result = _run(repo, "main", "release/develop")
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "f.py" in result.stdout
+
+
+def test_a_symlink_and_a_regular_file_with_identical_bytes_is_sync_work(tmp_path: Path) -> None:
+    """The Tester's type-change false negative: 120000 vs 100644, same blob, status T."""
+    for index, (base_mode, main_mode) in enumerate((("100644", "120000"), ("120000", "100644"))):
+        repo = _repo(tmp_path, f"type-{index}")
+        base = _stage_base(repo, [("f.py", base_mode, b"x")])
+        _put_index_entry(repo, "f.py", main_mode, _git(repo, "rev-parse", f"{base}:f.py"))
+        _commit_index(repo, "main", base, "main changes the type only")
+        _branch_from(repo, "release/develop", base)
+        _put_index_entry(repo, "g.py", "100644", _hash_blob(repo, b"rd work\n"))
+        _commit_index(repo, "release/develop", base, "rd work")
+
+        result = _run(repo, "main", "release/develop")
+
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "f.py" in result.stdout
+
+
+def test_a_mode_change_with_a_content_change_is_sync_work(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, "mode-and-content")
+    base = _stage_base(repo, [("f.py", "100644", b"one\n")])
+    _put_index_entry(repo, "f.py", "100755", _hash_blob(repo, b"two\n"))
+    _commit_index(repo, "main", base, "main changes mode and content")
+    _branch_from(repo, "release/develop", base)
+    _put_index_entry(repo, "g.py", "100644", _hash_blob(repo, b"rd work\n"))
+    _commit_index(repo, "release/develop", base, "rd work")
+
+    result = _run(repo, "main", "release/develop")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "f.py" in result.stdout
+
+
+def test_an_identical_gitlink_on_both_sides_is_contained(tmp_path: Path) -> None:
+    """A gitlink is a ``commit`` entry, not a missing file: identical gitlinks are contained.
+
+    This was a false positive in the first version of the guard (only ``blob`` entries were
+    kept), so it reported work whenever main moved a submodule pointer that release/develop had
+    already moved to the same commit.
+    """
+    repo = _repo(tmp_path, "gitlink-same")
+    target_one = _hash_blob(repo, b"one\n")
+    target_two = _hash_blob(repo, b"two\n")
+    base = _stage_base(repo, [("f.py", "100644", b"base\n")])
+    _put_index_entry(repo, "sub", "160000", target_one)
+    base = _commit_index(repo, "main", base, "base adds the gitlink")
+    _put_index_entry(repo, "sub", "160000", target_two)
+    _commit_index(repo, "main", base, "main moves the submodule pointer")
+    _branch_from(repo, "release/develop", base)
+    _put_index_entry(repo, "sub", "160000", target_two)
+    _put_index_entry(repo, "g.py", "100644", _hash_blob(repo, b"rd work\n"))
+    _commit_index(repo, "release/develop", base, "rd moves it too and adds a file")
+
+    result = _run(repo, "main", "release/develop")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "nothing to sync" in result.stdout
+
+
+def test_a_gitlink_whose_target_differs_is_sync_work(tmp_path: Path) -> None:
+    repo = _repo(tmp_path, "gitlink-different")
+    target_one = _hash_blob(repo, b"one\n")
+    target_two = _hash_blob(repo, b"two\n")
+    base = _stage_base(repo, [("f.py", "100644", b"base\n")])
+    _put_index_entry(repo, "sub", "160000", target_one)
+    base = _commit_index(repo, "main", base, "base adds the gitlink")
+    _put_index_entry(repo, "sub", "160000", target_two)
+    _commit_index(repo, "main", base, "main moves the submodule pointer")
+    _branch_from(repo, "release/develop", base)
+    _put_index_entry(repo, "g.py", "100644", _hash_blob(repo, b"rd work\n"))
+    _commit_index(repo, "release/develop", base, "rd leaves the gitlink alone")
+
+    result = _run(repo, "main", "release/develop")
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "sub" in result.stdout
 
 
 def test_an_undecidable_ref_fails_closed(tmp_path: Path) -> None:

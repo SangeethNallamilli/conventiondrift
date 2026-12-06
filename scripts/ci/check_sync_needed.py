@@ -14,7 +14,13 @@ The rule implemented here, in plumbing only (no file is ever materialised):
 
     base_point = git merge-base <base> <head>          # base = main, head = release/develop
     for every path that differs between base_point and <base>:
-      - added, modified or type-changed: <head>'s blob at that path must be identical
+      - added, modified or type-changed: <head>'s entry at that path must have the same
+        mode and the same object id, where the mode carries the type as well (100644 and
+        100755 are both regular files, 120000 is a symlink, 160000 is a gitlink).
+        Identical bytes with a different mode or type are NOT contained: the sync step
+        then retires the branch with an exit 0 and nothing ever copies the change over,
+        and because the promotion compares tree SHAs (which include modes) the two trees
+        never converge.
       - deleted: <head> must not have that path either
 
 Anything else means ``<base>`` holds content ``<head>`` lacks, so the sync has real work.
@@ -30,7 +36,11 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-ZERO_SHA = b"0" * 40
+# Entry kinds a path can hold. Trees are not compared as entries: recursion is done by
+# ls-tree -r, so only blobs (regular files and symlinks) and gitlinks appear here.
+BLOB_KIND = b"blob"
+COMMIT_KIND = b"commit"
+NON_TREE_KINDS = frozenset({BLOB_KIND, COMMIT_KIND})
 
 
 class GitError(RuntimeError):
@@ -57,18 +67,34 @@ def _zsplit(payload: bytes) -> list[bytes]:
     return fields
 
 
-def _head_blobs(repo: Path, rev: str) -> dict[bytes, bytes]:
-    """path -> blob sha for every file in ``rev``'s tree, from one ``ls-tree`` call."""
-    blobs: dict[bytes, bytes] = {}
+@dataclass(frozen=True)
+class Entry:
+    """One path's tree entry: its kind, its mode and its object id.
+
+    The mode is kept separate from the id on purpose. Two regular files can hold byte-identical
+    content with different modes (100644 vs 100755), and a symlink (120000) can point at text
+    that is also a small regular file's content; comparing ids alone calls those contained and
+    the mode or type change is then never synced. A gitlink (160000) is a ``commit`` entry, so
+    an identical gitlink compares equal instead of looking like a missing file.
+    """
+
+    kind: bytes
+    mode: bytes
+    sha: bytes
+
+
+def _head_entries(repo: Path, rev: str) -> dict[bytes, Entry]:
+    """path -> entry for every non-tree entry in ``rev``'s tree, from one ``ls-tree`` call."""
+    entries: dict[bytes, Entry] = {}
     for record in _zsplit(_git(repo, "ls-tree", "-r", "-z", "--full-tree", rev)):
         meta, _, path = record.partition(b"\t")
         fields = meta.split(b" ")
         if len(fields) != 3:
             raise GitError(f"unexpected ls-tree record: {record!r}")
-        _mode, kind, sha = fields
-        if kind == b"blob":
-            blobs[path] = sha
-    return blobs
+        mode, kind, sha = fields
+        if kind in NON_TREE_KINDS:
+            entries[path] = Entry(kind=kind, mode=mode, sha=sha)
+    return entries
 
 
 @dataclass(frozen=True)
@@ -77,7 +103,7 @@ class Difference:
 
     status: str
     path: bytes
-    base_blob: bytes
+    base_entry: Entry
 
 
 def _base_differences(repo: Path, base_point: str, base: str) -> list[Difference]:
@@ -107,8 +133,17 @@ def _base_differences(repo: Path, base_point: str, base: str) -> list[Difference
         fields = meta[1:].split(b" ")
         if len(fields) != 5:
             raise GitError(f"unexpected diff-tree meta: {meta!r}")
-        _old_mode, _new_mode, _old_sha, new_sha, status = fields
-        differences.append(Difference(status=status.decode("ascii"), path=path, base_blob=new_sha))
+        _old_mode, new_mode, _old_sha, new_sha, status = fields
+        # The entry kind is carried by the mode: 160000 is a gitlink, everything else that
+        # survives ls-tree -r is a blob (regular file or symlink).
+        kind = COMMIT_KIND if new_mode == b"160000" else BLOB_KIND
+        differences.append(
+            Difference(
+                status=status.decode("ascii"),
+                path=path,
+                base_entry=Entry(kind=kind, mode=new_mode, sha=new_sha),
+            )
+        )
     return differences
 
 
@@ -121,15 +156,18 @@ def missing_from_head(repo: Path, base: str, head: str) -> list[str]:
     base_point = _git(repo, "merge-base", base, head).decode("ascii").strip()
     if not base_point:
         raise GitError(f"no merge base between {base} and {head}")
-    head_blobs = _head_blobs(repo, head)
+    head_entries = _head_entries(repo, head)
     missing: list[str] = []
     for difference in _base_differences(repo, base_point, base):
         if difference.status == "D":
             # Deleted in base: head must have deleted it too.
-            if difference.path in head_blobs:
+            if difference.path in head_entries:
                 missing.append(difference.path.decode("utf-8", "backslashreplace"))
             continue
-        if head_blobs.get(difference.path) != difference.base_blob:
+        # Kind, mode and id must all match. The kind can only differ from the mode when the
+        # sides disagree about a gitlink, since the mode encodes the type; comparing the
+        # whole entry keeps that explicit rather than relying on the mode alone.
+        if head_entries.get(difference.path) != difference.base_entry:
             missing.append(difference.path.decode("utf-8", "backslashreplace"))
     return missing
 
