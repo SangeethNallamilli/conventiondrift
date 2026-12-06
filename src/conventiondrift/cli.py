@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     # ``struct``.  Only import what ``main()`` actually needs.
     from conventiondrift.core import EXIT_USAGE, run
     from conventiondrift.pipeline.args import (
+        SUGGEST_PRECEDENCE,
         CliHelpRequested,
         CliUsageError,
         build_parser,
@@ -54,6 +55,15 @@ def main(argv: list[str] | None = None) -> int:
         full_message = usage_line + "\n" + f"conventiondrift: error: {exc.message}"
         sys.stderr.write(full_message + "\n")
         return EXIT_USAGE
+
+    # AC-F8.1/AC-F8.2: a local, read-only command. It is answered here, before any
+    # pipeline construction, so it opens no git reader, resolves no repository, reads
+    # no config and creates no writer: it prints its fixed text and writes nothing.
+    if parsed.command == SUGGEST_PRECEDENCE:
+        from conventiondrift.render.precedence import render_suggestion
+
+        sys.stdout.write(render_suggestion())
+        return 0
 
     # CLI-level validation (T-031 cases 5-8).
     from pathlib import Path
