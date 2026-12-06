@@ -22,6 +22,7 @@ from conventiondrift.core import (
 )
 from conventiondrift.errors import ComponentError, GitTooOld, GitUnavailable
 from conventiondrift.model import CheckerId, InternalError
+from conventiondrift.pipeline.args import ParsedArgs
 
 PLANTED = "ghp_FAKE0000planted/src/secret.py contents"
 SUFFIX = ": this part of the analysis could not finish; details are withheld"
@@ -241,6 +242,7 @@ class _Recorder:
         entry: str,
         components: Components,
         context: RunContext,
+        parsed_cli: ParsedArgs | None = None,
     ) -> RunOutcome:
         self.calls.append((argv, env, entry, components))
         self.context = context
@@ -477,10 +479,10 @@ def test_pipeline_delegates_to_the_runner(monkeypatch: pytest.MonkeyPatch) -> No
     def fake(
         argv: list[str],
         env: Mapping[str, str],
-        *,
         entry: str,
         components: Components,
         context: RunContext,
+        parsed_cli: ParsedArgs | None = None,
     ) -> UsageErrorOutcome:
         seen.update(argv=argv, entry=entry, env=dict(env))
         return UsageErrorOutcome()

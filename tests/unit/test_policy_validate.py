@@ -7,7 +7,9 @@ module's constants, and each test asserts it covers them (D-TL-25).
 """
 
 import dataclasses
+import os
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, get_args
 
 import pytest
@@ -681,6 +683,87 @@ def test_config_path_inside_is_normalized(value: str, expected: str) -> None:
     assert checked_config_path(value) == (expected, None)
 
 
+# --- config containment with symlinks followed (AC-N3.8, R2.1) --------------------------------
+# Only a caller that opens the config in the working tree passes ``repo_root``; the lexical
+# name can be inside the repository while the file it names is not.
+
+
+def _link(link: Path, target: Path) -> None:
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - platform guard
+        pytest.skip(f"symlinks unavailable here: {exc}")
+
+
+def _outside_note(value: str) -> str:
+    return f'config path "{value}" is outside the repository; the defaults are used'
+
+
+def test_config_path_worktree_plain_file_inside_is_accepted(tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "ci.yml").write_text("version: 1\n", encoding="utf-8")
+    assert checked_config_path("ci.yml", repo_root=str(tmp_path / "repo")) == ("ci.yml", None)
+
+
+def test_config_path_worktree_missing_file_inside_is_accepted(tmp_path: Path) -> None:
+    # Nothing to read either way; containment must not turn a missing file into a note.
+    (tmp_path / "repo").mkdir()
+    assert checked_config_path("ci.yml", repo_root=str(tmp_path / "repo")) == ("ci.yml", None)
+
+
+def test_config_path_worktree_symlink_to_inside_is_accepted(tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "real.yml").write_text("version: 1\n", encoding="utf-8")
+    _link(tmp_path / "repo" / "link.yml", tmp_path / "repo" / "real.yml")
+    assert checked_config_path("link.yml", repo_root=str(tmp_path / "repo")) == ("link.yml", None)
+
+
+def test_config_path_worktree_symlink_to_outside_file_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    outside = tmp_path / "outside.yml"
+    outside.write_text("version: 1\n", encoding="utf-8")
+    _link(tmp_path / "repo" / "evil.yml", outside)
+    assert checked_config_path("evil.yml", repo_root=str(tmp_path / "repo")) == (
+        None,
+        _outside_note("evil.yml"),
+    )
+
+
+def test_config_path_worktree_symlink_to_outside_directory_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "outdir").mkdir()
+    _link(tmp_path / "repo" / "vend", tmp_path / "outdir")
+    assert checked_config_path("vend/c.yml", repo_root=str(tmp_path / "repo")) == (
+        None,
+        _outside_note("vend/c.yml"),
+    )
+
+
+def test_config_path_worktree_symlinked_root_compares_its_real_path(tmp_path: Path) -> None:
+    # ``--repo /link`` where link -> repo: the root is resolved too, so an inside
+    # config stays inside (and an outside one is still caught).
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "ci.yml").write_text("version: 1\n", encoding="utf-8")
+    _link(tmp_path / "repo_link", tmp_path / "repo")
+    assert checked_config_path("ci.yml", repo_root=str(tmp_path / "repo_link")) == ("ci.yml", None)
+
+
+def test_config_path_worktree_other_drive_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Windows: two drives make commonpath raise; that is a rejection, not a crash.
+    (tmp_path / "repo").mkdir()
+
+    def raiser(*_paths: str) -> str:
+        raise ValueError("different drives")
+
+    monkeypatch.setattr(os.path, "commonpath", raiser)
+    assert checked_config_path("ci.yml", repo_root=str(tmp_path / "repo")) == (
+        None,
+        _outside_note("ci.yml"),
+    )
+
+
 # --- checkers -------------------------------------------------------------------------------
 
 
@@ -855,3 +938,26 @@ def test_validate_never_raises_and_check_ranges_finds_nothing(document: dict[str
     for pattern in config.exclude:
         assert contained_path(pattern.removeprefix("!")) is not None
     assert all(isinstance(n, str) and n for n in config.notes)
+
+
+def test_config_path_worktree_default_symlink_outside_is_rejected(tmp_path: Path) -> None:
+    # The default name is read from the working tree in scan mode, so the same
+    # containment rule covers it: a linked default config cannot read outside.
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / ".conventiondrift.yml").parent.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside.yml"
+    outside.write_text("version: 1\n", encoding="utf-8")
+    _link(tmp_path / "repo" / ".conventiondrift.yml", outside)
+    assert checked_config_path(None, repo_root=str(tmp_path / "repo")) == (
+        None,
+        _outside_note(".conventiondrift.yml"),
+    )
+
+
+def test_config_path_worktree_default_plain_file_is_accepted(tmp_path: Path) -> None:
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / ".conventiondrift.yml").write_text("version: 1\n", encoding="utf-8")
+    assert checked_config_path(None, repo_root=str(tmp_path / "repo")) == (
+        ".conventiondrift.yml",
+        None,
+    )

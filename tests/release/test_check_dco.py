@@ -40,25 +40,28 @@ def _commit(repo: Path, message: str, *, signoff: bool) -> str:
     return _run_git(repo, "rev-parse", "HEAD")
 
 
-def _env(base: str, head: str, exclude: list[str]) -> dict[str, str]:
+def _env(base: str, head: str, exclude: list[str], event: str | None = None) -> dict[str, str]:
     """Inherit the ambient environment (so `git` resolves on every OS,
     Windows included) and layer the script's inputs on top."""
     env = dict(os.environ)
     env["DCO_BASE_SHA"] = base
     env["DCO_HEAD_SHA"] = head
     env["DCO_EXCLUDE_REFS"] = " ".join(exclude)
+    env.pop("EVENT_NAME", None)
+    if event is not None:
+        env["EVENT_NAME"] = event
     return env
 
 
 def _run_script(
-    repo: Path, base: str, head: str, exclude: list[str]
+    repo: Path, base: str, head: str, exclude: list[str], event: str | None = None
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
             sys.executable,
             str(SCRIPT),
         ],
-        env=_env(base, head, exclude),
+        env=_env(base, head, exclude, event),
         cwd=str(repo),
         text=True,
         capture_output=True,
@@ -161,3 +164,61 @@ def test_missing_env_fails(tmp_path: Path, missing_env: str) -> None:
         capture_output=True,
     )
     assert done.returncode == 2
+
+
+def _commit_as_github(repo: Path, message: str) -> str:
+    """A commit with GitHub's committer identity, i.e. what a squash landing
+    on release/develop looks like: no Signed-off-by trailer."""
+    env = dict(os.environ)
+    env["GIT_COMMITTER_NAME"] = "GitHub"
+    env["GIT_COMMITTER_EMAIL"] = "noreply@github.com"
+    subprocess.run(
+        ["git", "-C", str(repo), "commit", "--allow-empty", "-m", message],
+        check=True,
+        text=True,
+        capture_output=True,
+        env=env,
+    )
+    return _run_git(repo, "rev-parse", "HEAD")
+
+
+def test_github_squash_commit_exempt_on_push(tmp_path: Path) -> None:
+    """A GitHub-authored squash commit on the push path is exempt (2026-12-06
+    owner instruction: PRs into release/develop land as squashes, which GitHub
+    writes unsigned)."""
+    repo = _init_repo(tmp_path)
+    base = _commit(repo, "base", signoff=False)
+    head = _commit_as_github(repo, "squashed PR (#1)")
+    done = _run_script(repo, base, head, [], event="push")
+    assert done.returncode == 0, done.stderr
+    assert "exempt on push" in done.stdout
+
+
+def test_github_squash_commit_not_exempt_on_pull_request(tmp_path: Path) -> None:
+    """The exemption is push-only: the same commit still fails a PR's own CI,
+    so authored commits keep their trailer requirement."""
+    repo = _init_repo(tmp_path)
+    base = _commit(repo, "base", signoff=False)
+    head = _commit_as_github(repo, "squashed PR (#1)")
+    done = _run_script(repo, base, head, [], event="pull_request")
+    assert done.returncode == 1
+    assert "no Signed-off-by" in done.stderr
+
+
+def test_github_squash_commit_not_exempt_without_event_name(tmp_path: Path) -> None:
+    """An unset EVENT_NAME exempts nothing (fail closed)."""
+    repo = _init_repo(tmp_path)
+    base = _commit(repo, "base", signoff=False)
+    head = _commit_as_github(repo, "squashed PR (#1)")
+    done = _run_script(repo, base, head, [])
+    assert done.returncode == 1
+
+
+def test_non_github_unsigned_commit_still_fails_on_push(tmp_path: Path) -> None:
+    """Only GitHub's committer identity is exempt; an ordinary unsigned
+    commit pushed to release/develop still fails."""
+    repo = _init_repo(tmp_path)
+    base = _commit(repo, "base", signoff=False)
+    head = _commit(repo, "unsigned authored commit", signoff=False)
+    done = _run_script(repo, base, head, [], event="push")
+    assert done.returncode == 1

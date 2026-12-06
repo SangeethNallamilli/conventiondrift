@@ -8,7 +8,9 @@ from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
+
+import pytest
 
 from conventiondrift.checkers import registry
 from conventiondrift.components import (
@@ -20,7 +22,7 @@ from conventiondrift.components import (
     SinkStatus,
     TreeEntry,
 )
-from conventiondrift.core import run
+from conventiondrift.core import RunContext, run
 from conventiondrift.model import (
     CheckerId,
     HistoryResult,
@@ -31,6 +33,8 @@ from conventiondrift.model import (
     TrackedState,
     Window,
 )
+from conventiondrift.pipeline.args import ParsedArgs
+from conventiondrift.pipeline.assemble import Assembled
 from conventiondrift.rules.mapping import RuleExtractor
 
 SHA_BASE = "a" * 40
@@ -509,6 +513,8 @@ def test_a_pre_existing_stale_rule_fails_any_stale() -> None:
 
 
 def test_an_unresolvable_explicit_revision_is_a_usage_error(tmp_path: Path) -> None:
+    from conventiondrift.pipeline.args import ParsedArgs
+
     git, client, sinks = TwoRevGit(), Client(), Sinks()
     components = Components(
         git_reader=lambda _root: git,
@@ -524,6 +530,12 @@ def test_an_unresolvable_explicit_revision_is_a_usage_error(tmp_path: Path) -> N
         {"GITHUB_WORKSPACE": str(tmp_path)},
         entry="cli",
         components=components,
+        parsed_cli=ParsedArgs(
+            repo=str(tmp_path),
+            command="check",
+            base="no-such-rev",
+            head="HEAD",
+        ),
     )
     assert code == 2  # a typed revision that does not resolve fails closed (exit 2)
     assert client.calls == []
@@ -770,3 +782,53 @@ def test_scan_uses_the_script_paths_and_the_input_scope(tmp_path: Path) -> None:
         for site in result.head.sites
     ]
     assert logging_sites == [] or all(s.site.file != "scripts/tool.py" for s in logging_sites)
+
+
+# --- which sink a run publishes through (I-9, AC-F5.2) ----------------------------------------
+
+
+def _published_sinks(monkeypatch: pytest.MonkeyPatch, parsed_cli: ParsedArgs | None) -> object:
+    """The ``sinks`` argument ``_publish`` hands to ``publish`` for this run."""
+    from conventiondrift.pipeline import runner
+
+    seen: dict[str, object] = {}
+
+    def fake_publish(assembled: Assembled, **kwargs: object) -> None:
+        seen.update(kwargs)
+
+    monkeypatch.setattr(runner, "publish", fake_publish)
+    run_ = runner._Run(
+        git=TwoRevGit(),
+        components=Components(),
+        env={},
+        context=RunContext(),
+        repo_root="/repo",
+        _parsed_cli=parsed_cli,
+    )
+    # ``_publish`` only forwards the assembled result to ``publish`` (stubbed here).
+    assert run_._publish(cast(Assembled, object()), head_sha=SHA_HEAD) is None
+    return seen["sinks"]
+
+
+def test_an_action_run_leaves_the_sink_choice_to_publish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Entry "action" has no parsed CLI, so it must not get an inert ``CliSinks()``.
+
+    A no-op CLI sink there would swallow the comment lookup, the comment, the SARIF
+    upload, the outputs, the summary and the annotations while the run still returns a
+    normal verdict. ``None`` makes ``publish()`` build its own Action sink (I-9, AC-F5.2).
+    """
+    from conventiondrift.cli_sinks import CliSinks
+
+    sink = _published_sinks(monkeypatch, None)
+    assert sink is None
+    assert not isinstance(sink, CliSinks)
+
+
+def test_a_cli_run_publishes_through_the_cli_sink(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A parsed CLI run still gets ``CliSinks`` (it writes the report, not a comment)."""
+    from conventiondrift.cli_sinks import CliSinks
+
+    sink = _published_sinks(monkeypatch, ParsedArgs(repo="/repo", command="check"))
+    assert isinstance(sink, CliSinks)

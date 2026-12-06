@@ -80,6 +80,7 @@ class Inputs:
     sarif: str | None = None
     history_days: str | None = None
     config: str | None = None
+    previous_comment: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
