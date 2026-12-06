@@ -205,8 +205,14 @@ jobs:
     name: test (${{ matrix.os }}, ${{ matrix.python-version }})
     needs: [lockfile]
     runs-on: ${{ matrix.os }}
-    # D-TL-58a (2026-11-20), D-TL-95 (2026-11-23): Windows legs get 40 min; Ubuntu stays at 15.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 15 }}
+    # D-TL-58a (2026-11-20), D-TL-95 (2026-11-23): Windows legs get 40 min.
+    # 2026-12-05 (CON-47/T-031): Ubuntu legs raised from 15 to 35 min because
+    # this PR's suite (including the AC-E.12 large-PR spec run: a 10,000-file
+    # repo and a 5,000-file PR) legitimately takes 14-25 min under coverage
+    # tracing and was cancelled at the 25-minute cap on a loaded runner.
+    # This cap is a wall-clock safety net only: no test, budget, threshold,
+    # marker or deselection changes.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 40 || 35 }}
     permissions:
       contents: read
     strategy:

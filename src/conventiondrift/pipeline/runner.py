@@ -20,13 +20,15 @@ from conventiondrift.core import (
 )
 from conventiondrift.errors import ComponentError, UnresolvableRevision
 from conventiondrift.model import HistoryResult, Policy, Side
+from conventiondrift.pipeline.args import ParsedArgs
 from conventiondrift.pipeline.assemble import Assembled, assemble
 from conventiondrift.pipeline.builders import window_for
 from conventiondrift.pipeline.publish import publish
 from conventiondrift.pipeline.resolve import resolve_mode
 from conventiondrift.pipeline.sides import read_base, read_head
 from conventiondrift.pipeline.verdicts import compare_sides, side_results
-from conventiondrift.policy import Inputs, PolicySide
+from conventiondrift.policy import DEFAULT_CONFIG_PATH, Inputs, PolicySide
+from conventiondrift.policy.validate import checked_config_path
 
 __all__ = ["pipeline_run"]
 
@@ -41,25 +43,38 @@ def pipeline_run(
     entry: Literal["action", "cli"],
     components: Components,
     context: RunContext,
-) -> RunOutcome:
+    parsed_cli: ParsedArgs | None = None,
+    _return_result: bool = False,
+) -> RunOutcome | tuple[RunOutcome, Assembled]:
     """Sequence the stages, using only ``Components`` seams.
 
     ``entry`` is the caller's, never inferred from ``env`` (I-2). The facts the resolver needs
     come from the git reader, so mode selection and the head-only reason stay the resolver's
     decision, and the runner only obeys it.
+
+    When ``entry == "cli"`` and ``parsed_cli`` is provided, the pipeline reads
+    the parsed arguments once (``repo`` from the dataclass, not re-scanning argv)
+    and uses ``--repo`` to drive the analysis instead of ``GITHUB_WORKSPACE``.
     """
     if entry == "action" and env.get("GITHUB_EVENT_NAME") == REFUSED_EVENT:
         return RefusedTriggerOutcome()
     # The requested fail-on is recorded before anything can fail: an internal error anywhere
     # later must still gate as the input asked (I-4, D-PM-32), never fail open as "none".
-    context.explicit_fail_on = _inputs(env).fail_on
-    repo_root = Path(env.get("GITHUB_WORKSPACE") or ".")
+    context.explicit_fail_on = _inputs(env, parsed_cli).fail_on
+    repo_root: Path = (
+        Path(parsed_cli.repo)
+        if entry == "cli" and parsed_cli is not None
+        else Path(env.get("GITHUB_WORKSPACE") or ".")
+    )
     owned = components.git_reader is None
     git = _git_reader(components, repo_root)
     try:
-        base_rev, head_rev = _revisions(argv, env, entry=entry)
+        base_rev, head_rev = _revisions(argv, env, parsed_cli=parsed_cli, entry=entry)
+        command = parsed_cli.command if parsed_cli is not None else None
         if head_rev is None:
-            return UsageErrorOutcome()  # an explicit head that the arguments did not carry
+            return UsageErrorOutcome(
+                message="the argument is missing: --head must be specified", command=command
+            )
         facts = _Facts.read(git, base_rev, head_rev)
         resolved = resolve_mode(
             argv=argv,
@@ -76,33 +91,52 @@ def pipeline_run(
             explicit_revs=entry == "cli" and base_rev is not None,
         )
         if resolved.usage_error:
-            return UsageErrorOutcome()
+            return UsageErrorOutcome(
+                message="an explicitly specified revision did not resolve in a non-shallow clone",
+                command=command,
+            )
         if resolved.mode == "scan":
-            return _Run(
+            result = _Run(
                 git=git,
                 components=components,
                 env=env,
                 context=context,
                 repo_root=str(repo_root),
-            ).scan(head_sha=facts.head_sha)
+                _parsed_cli=parsed_cli,
+            ).scan(head_sha=facts.head_sha, _return_result=_return_result)
+            if _return_result and isinstance(result, tuple):
+                return result
+            return result
         run = _Run(
             git=git,
             components=components,
             env=env,
             context=context,
             repo_root=str(repo_root),
+            _parsed_cli=parsed_cli,
         )
         if resolved.mode == "head-only":
-            return run.head_only(
+            result = run.head_only(
                 head_sha=facts.head_sha,
                 reason=resolved.head_only_reason or "no merge base",
                 analyzed_pr_head=resolved.analyzed_pr_head,
+                _return_result=_return_result,
             )
+            if _return_result and isinstance(result, tuple):
+                return result
+            return result
         if facts.base_sha is None or facts.head_sha is None:
             # The resolver cannot say "compare" without both revisions; this is a contract
             # guard, not a reachable state.
             raise AssertionError("compare mode needs both revisions")
-        return run.compare(base_sha=facts.base_sha, head_sha=facts.head_sha)
+        result = run.compare(
+            base_sha=facts.base_sha,
+            head_sha=facts.head_sha,
+            _return_result=_return_result,
+        )
+        if _return_result and isinstance(result, tuple):
+            return result
+        return result
     finally:
         if owned:
             git.close()
@@ -152,21 +186,63 @@ class _Run:
     env: Mapping[str, str]
     context: RunContext
     repo_root: str
+    _parsed_cli: ParsedArgs | None = None
 
-    def compare(self, *, base_sha: str, head_sha: str) -> RunOutcome:
+    def _command(self) -> str | None:
+        """The subcommand this run was invoked with (``None`` for an Action run)."""
+        return self._parsed_cli.command if self._parsed_cli is not None else None
+
+    def _config_path(self, *, from_worktree: bool = False) -> tuple[str | None, list[str]]:
+        """Resolve the ``--config`` path once and collect any notes.
+
+        Returns (path, notes) where:
+        - ``path`` is the I-5 default name when no ``--config`` was given, the
+          resolved name when one was, or ``None`` when the chosen path is
+          outside the repository — then no config file is read at all and the
+          built-in defaults apply, as the note says (AC-N3.8)
+        - ``notes`` lists any rejection/validation notes for the policy.
+
+        ``from_worktree`` is set by scan mode, the one mode that opens the config
+        from the working tree: the path is then containment-checked with its
+        symlinks followed, so a link inside the repository cannot read a file
+        outside it (AC-N3.8, R2.1). Compare and head-only read the config blob
+        from the git tree, where a committed link is content, not a path
+        (AC-N3.9), so they keep the lexical check alone.
+        """
+        if self._parsed_cli is None:
+            return DEFAULT_CONFIG_PATH, []
+        path, note = checked_config_path(
+            self._parsed_cli.config, repo_root=self.repo_root if from_worktree else None
+        )
+        notes: list[str] = []
+        if note is not None:
+            notes.append(note)
+        return path, notes
+
+    def compare(
+        self, *, base_sha: str, head_sha: str, _return_result: bool = False
+    ) -> RunOutcome | tuple[RunOutcome, Assembled]:
         from conventiondrift.checkers import registry
         from conventiondrift.rules.mapping import RuleExtractor
 
         checkers = dict(self.components.checkers or registry())
         extractor = self.components.extractor or RuleExtractor()
-        base = read_base(git=self.git, sha=base_sha, checkers=checkers, repo_root=self.repo_root)
+        config_name, config_notes = self._config_path()
+        base = read_base(
+            git=self.git,
+            sha=base_sha,
+            checkers=checkers,
+            repo_root=self.repo_root,
+            config_name=config_name,
+        )
         self.context.base_fail_on = base.config.fail_on if base.config is not None else None
         self.context.config_known_present = base.phase.base_config_known
         head = read_head(
             git=self.git,
             sha=head_sha,
             mode="compare",
-            inputs=_inputs(self.env),
+            inputs=_inputs(self.env, self._parsed_cli),
+            config_name=config_name,
             checkers=checkers,
             extractor=extractor,
             base=base,
@@ -216,17 +292,22 @@ class _Run:
             conflicts=head.extraction.conflicts,
             conflicts_incomplete=head.extraction.conflicts_dropped,
             python_files_found=bool(head.discovery.py_files),
-            notes=(*head.discovery.notes, *head.policy.notes, *_notes(history)),
+            notes=(*head.discovery.notes, *config_notes, *head.policy.notes, *_notes(history)),
             errors=self.context.internal_errors,
         )
-        self._publish(assembled, head_sha=head_sha)
-        return AnalysisOutcome(
+        publish_result = self._publish(assembled, head_sha=head_sha)
+        if isinstance(publish_result, UsageErrorOutcome):
+            return publish_result
+        outcome = AnalysisOutcome(
             fail_on=head.policy.effective_fail_on,
             head_only=False,
             new_stale_met=assembled.result.counts.new_stale > 0,
             any_stale_met=assembled.result.counts.stale > 0,
             internal_error=bool(assembled.result.internal_errors),
         )
+        if _return_result:
+            return (outcome, assembled)
+        return outcome
 
     def head_only(
         self,
@@ -234,20 +315,25 @@ class _Run:
         head_sha: str | None,
         reason: Literal["shallow clone", "missing object", "no merge base"],
         analyzed_pr_head: bool,
-    ) -> RunOutcome:
+        _return_result: bool = False,
+    ) -> RunOutcome | tuple[RunOutcome, Assembled]:
         """The head side alone: a summary only, never a comment, and never a failing verdict."""
         from conventiondrift.checkers import registry
         from conventiondrift.rules.mapping import RuleExtractor
 
         if head_sha is None:  # the head could not be resolved: nothing to analyse
-            return UsageErrorOutcome()
+            return UsageErrorOutcome(
+                message="the head revision could not be resolved", command=self._command()
+            )
         checkers = dict(self.components.checkers or registry())
         extractor = self.components.extractor or RuleExtractor()
+        config_name, config_notes = self._config_path()
         head = read_head(
             git=self.git,
             sha=head_sha,
             mode="head-only",
-            inputs=_inputs(self.env),
+            inputs=_inputs(self.env, self._parsed_cli),
+            config_name=config_name,
             checkers=checkers,
             extractor=extractor,
             base=None,
@@ -288,19 +374,26 @@ class _Run:
             conflicts=head.extraction.conflicts,
             conflicts_incomplete=head.extraction.conflicts_dropped,
             python_files_found=bool(head.discovery.py_files),
-            notes=(*head.discovery.notes, *head.policy.notes, *_notes(history)),
+            notes=(*head.discovery.notes, *config_notes, *head.policy.notes, *_notes(history)),
             errors=self.context.internal_errors,
         )
-        self._publish(assembled, head_sha=head_sha)
-        return AnalysisOutcome(
+        publish_result = self._publish(assembled, head_sha=head_sha)
+        if isinstance(publish_result, UsageErrorOutcome):
+            return publish_result
+        outcome = AnalysisOutcome(
             fail_on=head.policy.effective_fail_on,
             head_only=True,
             new_stale_met=assembled.result.counts.new_stale > 0,
             any_stale_met=assembled.result.counts.stale > 0,
             internal_error=bool(assembled.result.internal_errors),
         )
+        if _return_result:
+            return (outcome, assembled)
+        return outcome
 
-    def scan(self, *, head_sha: str | None) -> RunOutcome:
+    def scan(
+        self, *, head_sha: str | None, _return_result: bool = False
+    ) -> RunOutcome | tuple[RunOutcome, Assembled]:
         """Scan the working tree: a report only, never a comment, and its verdicts never fail."""
         from conventiondrift.checkers import registry
         from conventiondrift.checkers.pool import analyze
@@ -316,12 +409,17 @@ class _Run:
         from conventiondrift.policy.validate import parse_side_config
         from conventiondrift.rules.mapping import RuleExtractor
 
-        inputs = _inputs(self.env)
+        inputs = _inputs(self.env, self._parsed_cli)
         checkers = dict(self.components.checkers or registry())
         extractor = self.components.extractor or RuleExtractor()
         phase = base_phase_done(config_known=False)
-        config_path = Path(self.repo_root) / ".conventiondrift.yml"
-        config = parse_side_config(config_path.read_bytes()) if config_path.is_file() else None
+        config_name, scan_config_notes = self._config_path(from_worktree=True)
+        config_path = Path(self.repo_root) / config_name if config_name else None
+        config = (
+            parse_side_config(config_path.read_bytes())
+            if config_path and config_path.is_file()
+            else None
+        )
         # The working tree is walked with the same scope the policy will describe (I-5, I-6):
         # user excludes, `paths`, the size limit and this tree's own config excludes.
         excludes, paths, max_bytes = scope_for(inputs, config, DEFAULT_EXCLUDES, None, None)
@@ -390,11 +488,13 @@ class _Run:
             conflicts=extraction.conflicts,
             conflicts_incomplete=extraction.conflicts_dropped,
             python_files_found=bool(found.discovery.py_files),
-            notes=(*found.discovery.notes, *policy.notes, *_notes(history)),
+            notes=(*found.discovery.notes, *scan_config_notes, *policy.notes, *_notes(history)),
             errors=self.context.internal_errors,
         )
-        self._publish(assembled, head_sha=head_sha or "")
-        return AnalysisOutcome(
+        publish_result = self._publish(assembled, head_sha=head_sha or "")
+        if isinstance(publish_result, UsageErrorOutcome):
+            return publish_result
+        outcome = AnalysisOutcome(
             fail_on=policy.effective_fail_on,
             # Scan verdicts never fail a run (the same rule as head-only); an internal error
             # still exits 3, because exit_code() reads internal_error before head_only.
@@ -403,6 +503,9 @@ class _Run:
             any_stale_met=assembled.result.counts.stale > 0,
             internal_error=bool(assembled.result.internal_errors),
         )
+        if _return_result:
+            return (outcome, assembled)
+        return outcome
 
     def _scan_history(
         self,
@@ -460,7 +563,28 @@ class _Run:
             self.context.internal_errors += (internal_error(exc),)
             return None
 
-    def _publish(self, assembled: Assembled, *, head_sha: str) -> None:
+    def _publish(self, assembled: Assembled, *, head_sha: str) -> RunOutcome | None:
+        from pathlib import Path
+
+        from conventiondrift.cli_sinks import CliSinks
+
+        parsed = self._parsed_cli
+        prev_comment_file = None
+        if parsed is not None and parsed.previous_comment:
+            prev_path = Path(parsed.previous_comment)
+            if prev_path.is_file():
+                prev_comment_file = str(prev_path)
+            else:
+                # --previous-comment with a non-existent path is a usage error.
+                return UsageErrorOutcome(
+                    message=(f"the --previous-comment path does not exist: {prev_path}"),
+                    command=self._command(),
+                )
+        # Only a CLI run gets the CLI sink. An Action run must fall through to
+        # ``publish()``'s own Action sink: an inert ``CliSinks()`` here would
+        # silently drop the comment lookup, the comment, the SARIF upload, the
+        # workflow outputs, the job summary and the annotations (I-9, AC-F5.2).
+        sink = self.components.sinks or (CliSinks(parsed=parsed) if parsed is not None else None)
         publish(
             assembled,
             env=self.env,
@@ -470,7 +594,10 @@ class _Run:
             sarif_commit_sha=self.env.get("GITHUB_SHA", head_sha),
             sarif_ref=self.env.get("GITHUB_REF", ""),
             components=self.components,
+            sinks=sink,
+            previous_comment_file=prev_comment_file,
         )
+        return None
 
 
 def _git_reader(components: Components, repo_root: Path) -> GitReaderProtocol:
@@ -482,21 +609,47 @@ def _git_reader(components: Components, repo_root: Path) -> GitReaderProtocol:
 
 
 def _revisions(
-    argv: list[str], env: Mapping[str, str], *, entry: Literal["action", "cli"]
+    argv: list[str],
+    env: Mapping[str, str],
+    *,
+    parsed_cli: ParsedArgs | None,
+    entry: Literal["action", "cli"],
 ) -> tuple[str | None, str | None]:
     """The base and head revisions this run asks git to resolve.
 
-    Action mode reads only what the runner proves (I-5); the explicit-revision CLI syntax is
-    T-031's, so a CLI run uses ``HEAD`` against the environment's base when present.
+    Action mode reads only what the runner proves (I-5); CLI mode reads from the
+    already-parsed ``ParsedArgs`` so the pipeline never re-scans ``argv``.
+    When ``parsed_cli`` is not provided, falls back to the env-based path
+    (backward-compatible with tests that bypass CLI parsing).
     """
     if entry == "action":
         return env.get("GITHUB_BASE_SHA"), env.get("GITHUB_HEAD_SHA") or "HEAD"
-    base = argv[1] if len(argv) > 1 else None
-    head = argv[2] if len(argv) > 2 else "HEAD"
-    return base, head
+    # CLI mode: use the pre-parsed dataclass, or fall back to env (backward compat).
+    if parsed_cli is not None:
+        base_rev: str | None = parsed_cli.base
+        head_rev: str | None = parsed_cli.head
+    else:
+        return env.get("GITHUB_BASE_SHA"), env.get("GITHUB_HEAD_SHA") or "HEAD"
+    # Scan mode: both absent → resolve head to "HEAD" (pipeline-level default).
+    if head_rev is None:
+        head_rev = "HEAD"
+    return base_rev, head_rev
 
 
-def _inputs(env: Mapping[str, str]) -> Inputs:
+def _inputs(env: Mapping[str, str], parsed_cli: ParsedArgs | None = None) -> Inputs:
+    if parsed_cli is not None:
+        return Inputs(
+            fail_on=parsed_cli.fail_on,
+            comment=None,  # CLI: no event inputs
+            sarif=None,
+            history_days=(
+                str(parsed_cli.history_days) if parsed_cli.history_days is not None else None
+            ),
+            paths=(env["INPUT_PATHS"],) if env.get("INPUT_PATHS") else None,
+            exclude=tuple(parsed_cli.exclude) if parsed_cli.exclude else None,
+            config=parsed_cli.config,
+            previous_comment=parsed_cli.previous_comment,
+        )
     return Inputs(
         fail_on=env.get("INPUT_FAIL_ON"),
         comment=env.get("INPUT_COMMENT"),
@@ -515,8 +668,12 @@ def _pr_number(env: Mapping[str, str]) -> int:
 def _site_lines(analysis: Analysis) -> dict[str, frozenset[int]]:
     """Every site line on one side, per file, in the shape C8 dates (I-14)."""
     lines: dict[str, set[int]] = {}
-    for checker_id in analysis.checker_ids():
-        for site in analysis.sites(checker_id):
+    for per_file in analysis.py_sites.values():
+        for sites in per_file.values():
+            for site in sites:
+                lines.setdefault(site.file, set()).add(site.line)
+    for sites in analysis.manifest_sites.values():
+        for site in sites:
             lines.setdefault(site.file, set()).add(site.line)
     return {path: frozenset(found) for path, found in lines.items()}
 

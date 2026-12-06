@@ -29,6 +29,7 @@ and one more note counts the rest, so a file can't flood the summary.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from typing import Final, TypeGuard, get_args
 
@@ -50,6 +51,7 @@ from conventiondrift.policy.yamlsafe import YamlRejected, load_yaml
 
 __all__ = [
     "CHECKER_KEYS",
+    "DEFAULT_CONFIG_PATH",
     "IGNORE_KEYS",
     "LIMIT_KEYS",
     "MAX_FILE_BYTES_RANGE",
@@ -145,23 +147,54 @@ def contained_path(value: str) -> str | None:
         return None
 
 
-def checked_config_path(value: str | None) -> tuple[str | None, str | None]:
+def checked_config_path(
+    value: str | None, *, repo_root: str | None = None
+) -> tuple[str | None, str | None]:
     """The config file to read for a ``config`` input or flag, and a note (SR #35 L3).
 
     Unset or empty gives the I-5 default. A value that could leave the
     repository (``contained_path``) gives ``None``, meaning no config file is
     read and the defaults apply, with a note listing it (AC-N3.8: "A rejected
     ``config`` path means defaults are used"). Otherwise the normalized path.
-    Not following a symlinked config is the reader's job (safefs, AC-N3.9).
+
+    A caller that reads the file from the **working tree** passes ``repo_root``:
+    the path is then resolved with every symlink followed (``os.path.realpath``,
+    both the root and the target) and rejected by the same rule when the real
+    target is outside the repository (AC-N3.8, R2.1). A lexical check alone is
+    not enough there: ``repo/evil.yml -> /host/secret.yml`` is inside the
+    repository as a name but outside it as a file. A link whose target stays
+    inside the repository still reads normally. Callers that read the config
+    from a git tree (compare, head-only) do not pass it: there the entry is
+    content, never a path to follow, so a committed link is judged as a
+    non-mapping by the YAML reader instead (AC-N3.9).
     """
     if not value:
-        return DEFAULT_CONFIG_PATH, None
-    path = contained_path(value)
-    if path is None:
-        return None, (
-            f'config path "{_shown(value)}" is outside the repository; the defaults are used'
-        )
-    return path, None
+        # The default name is a worktree read too, so it gets the same realpath check;
+        # an unset path with no ``repo_root`` (git-tree modes) stays a plain default.
+        if repo_root is None:
+            return DEFAULT_CONFIG_PATH, None
+        path: str | None = DEFAULT_CONFIG_PATH
+        shown = DEFAULT_CONFIG_PATH
+    else:
+        path = contained_path(value)
+        shown = _shown(value)
+    if path is not None and (repo_root is None or _real_path_within(repo_root, path)):
+        return path, None
+    return None, f'config path "{shown}" is outside the repository; the defaults are used'
+
+
+def _real_path_within(root: str, relative: str) -> bool:
+    """True if ``relative`` under ``root``, with symlinks followed, stays in ``root``.
+
+    The root is resolved too, so a symlinked repository path cannot shift the
+    comparison (``--repo /tmp/link``, where ``link`` points elsewhere).
+    """
+    root_real = os.path.normcase(os.path.realpath(root))
+    target = os.path.normcase(os.path.realpath(os.path.join(root_real, relative)))
+    try:
+        return os.path.commonpath([root_real, target]) == root_real
+    except ValueError:  # different drives on Windows, or a relative realpath
+        return False
 
 
 class _Notes:

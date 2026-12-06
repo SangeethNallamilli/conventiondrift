@@ -331,3 +331,96 @@ def test_the_scope_re_walks_once_when_the_policy_composes_more(
     assert len(calls) == 2  # the provisional walk, then one re-walk with the policy's scope
     assert "extra/**" in calls[1]["excludes"]  # type: ignore[operator]
     assert "extra/**" in head.policy.excludes
+
+
+def test_partial_compare_reanalyzes_only_changed_head_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Compare mode reuses unchanged base files and analyzes only changed head files."""
+    from conventiondrift.checkers.pool import analyze as real_analyze
+
+    base_files = {
+        "AGENTS.md": b"# Rules\n\nUse requests for HTTP calls.\n",
+        "src/unchanged.py": b'import requests\nrequests.get("http://a")\n',
+        "src/changed.py": b'import requests\nrequests.get("http://b")\n',
+        "src/deleted.py": b'import urllib.request\nurllib.request.urlopen("http://c")\n',
+    }
+    head_files = {
+        "AGENTS.md": b"# Rules\n\nUse requests for HTTP calls.\n",
+        "src/unchanged.py": b'import requests\nrequests.get("http://a")\n',
+        "src/changed.py": b'import httpx\nhttpx.get("http://b")\n',
+    }
+
+    class DiffGit(FakeGit):
+        def changed_files(self, base_sha: str, head_sha: str) -> list[tuple[str, str | None, str]]:
+            return [("M", None, "src/changed.py"), ("D", None, "src/deleted.py")]
+
+    base = read_base(git=FakeGit(base_files), sha=SHA, checkers=registry(), repo_root="/repo")
+    seen_paths: list[list[str]] = []
+
+    def spy_analyze(py_files: object, **kwargs: object) -> object:
+        seen_paths.append([f.path for f in py_files])  # type: ignore[attr-defined]
+        return real_analyze(py_files, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("conventiondrift.pipeline.sides.analyze", spy_analyze)
+    head = read_head(
+        git=DiffGit(head_files),
+        sha="b" * 40,
+        mode="compare",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=base,
+        repo_root="/repo",
+    )
+    assert seen_paths == [["src/changed.py"]]
+    http_by_file = {s.file: s.option for s in head.analysis.sites("http-client")}
+    assert http_by_file == {"src/unchanged.py": "requests", "src/changed.py": "httpx"}
+
+
+def test_compare_falls_back_to_full_analysis_when_script_paths_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Changing logging.script-paths between base and head forces a full head analysis."""
+    from conventiondrift.checkers.pool import analyze as real_analyze
+
+    base_files = {
+        "AGENTS.md": b"# Rules\n\nUse logging.\n",
+        ".conventiondrift.yml": b"version: 1\nfail-on: none\n",
+        "src/app.py": b'print("a")\n',
+        "tools/cli.py": b'print("b")\n',
+    }
+    head_files = {
+        "AGENTS.md": b"# Rules\n\nUse logging.\n",
+        ".conventiondrift.yml": (
+            b"version: 1\nfail-on: none\ncheckers:\n  logging:\n    script-paths:\n"
+            b'      - "tools/**"\n'
+        ),
+        "src/app.py": b'print("a")\n',
+        "tools/cli.py": b'print("b")\n',
+    }
+
+    class ConfigDiffGit(FakeGit):
+        def changed_files(self, base_sha: str, head_sha: str) -> list[tuple[str, str | None, str]]:
+            return [("M", None, ".conventiondrift.yml")]
+
+    base = read_base(git=FakeGit(base_files), sha=SHA, checkers=registry(), repo_root="/repo")
+    seen_paths: list[list[str]] = []
+
+    def spy_analyze(py_files: object, **kwargs: object) -> object:
+        seen_paths.append(sorted(f.path for f in py_files))  # type: ignore[attr-defined]
+        return real_analyze(py_files, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("conventiondrift.pipeline.sides.analyze", spy_analyze)
+    head = read_head(
+        git=ConfigDiffGit(head_files),
+        sha="b" * 40,
+        mode="compare",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=base,
+        repo_root="/repo",
+    )
+    assert seen_paths == [["src/app.py", "tools/cli.py"]]
+    assert {s.file for s in head.analysis.sites("logging")} == {"src/app.py"}
