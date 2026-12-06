@@ -159,3 +159,31 @@ def artifacts(env: Mapping[str, str]) -> dict[str, bytes]:
 def summary(env: Mapping[str, str]) -> str:
     """The ``GITHUB_STEP_SUMMARY`` text."""
     return Path(env["GITHUB_STEP_SUMMARY"]).read_text(encoding="utf-8")
+
+
+def make_repo_with(
+    tmp_path: Path,
+    *,
+    instruction: str,
+    code: str,
+    base_code: str | None = None,
+    extra_files: Mapping[str, str] | None = None,
+) -> Path:
+    """A repo whose instruction file and head code are given (for annotation fixtures)."""
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    (repo.parent / "gitconfig").write_text("", encoding="utf-8")
+    (repo / "AGENTS.md").write_text(instruction, encoding="utf-8")
+    (repo / "src").mkdir()
+    (repo / "src/app.py").write_text(base_code if base_code is not None else code, encoding="utf-8")
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "base")
+    (repo / "src/app.py").write_text(code, encoding="utf-8")
+    for name, content in (extra_files or {}).items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "head", date="2026-01-02T12:00:00+00:00")
+    return repo
