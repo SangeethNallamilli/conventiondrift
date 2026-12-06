@@ -290,6 +290,7 @@ class _Run:
             base_sha=base_sha,
             head_only_reason=None,
             head_kind="pr_head",
+            read_only_reason=_read_only_reason(self.env),
             window_end=window_end,
             policy=head.policy,
             rule_results=rows,
@@ -372,6 +373,7 @@ class _Run:
             base_sha=None,
             head_only_reason=reason,
             head_kind="pr_head" if analyzed_pr_head else "checkout",
+            read_only_reason=_read_only_reason(self.env),
             window_end=window_end,
             policy=head.policy,
             rule_results=rows,
@@ -475,6 +477,7 @@ class _Run:
             head_sha=head_sha or "",
             base_sha=None,
             head_only_reason=None,
+            read_only_reason=_read_only_reason(self.env),
             window_end=window_end,
             policy=policy,
             rule_results=compare_sides(
@@ -605,6 +608,25 @@ class _Run:
             previous_comment_file=prev_comment_file,
         )
         return None
+
+
+def _read_only_reason(
+    env: Mapping[str, str],
+) -> Literal["fork", "dependabot", "unreadable"] | None:
+    """The read-only reason the Action entry recorded, if any (AC-N3.6, AC-E.6, AC-E.24).
+
+    One env key carries the decision across the entry boundary; only its two exact values
+    are accepted, and anything else means "not read-only", so a stray value cannot silence
+    the comment or the SARIF upload.
+    """
+    value = env.get("CONVENTIONDRIFT_READ_ONLY")
+    if value == "fork":
+        return "fork"
+    if value == "dependabot":
+        return "dependabot"
+    if value == "unreadable":
+        return "unreadable"
+    return None
 
 
 def _git_reader(components: Components, repo_root: Path) -> GitReaderProtocol:
