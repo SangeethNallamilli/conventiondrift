@@ -160,7 +160,11 @@ def test_probe_cli_init_without_dash_b_for_old_git(
 
     monkeypatch.setattr(gitrepo, "init_with_branch", wrapped)
     reason = benchlib.probe_cli(tmp_path)
-    assert reason is not None and "not implemented yet" in reason
+    # T-031/T-033 replaced the skeleton: the CLI is fully implemented, so probe
+    # succeeds and returns None (no skip reason).  The git init behaviour is
+    # still what we are testing: for git < 2.28 no ``-b`` flag is used, and
+    # ``symbolic-ref`` does the work instead.
+    assert reason is None
     repo = tmp_path / "probe"
     branch = subprocess.run(
         ["git", "rev-parse", "--abbrev-ref", "HEAD"],  # noqa: S607

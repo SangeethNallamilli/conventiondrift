@@ -20,6 +20,7 @@ from hypothesis import strategies as st
 
 from conventiondrift import core
 from conventiondrift.core import FailOn, RunContext, run
+from conventiondrift.pipeline.args import ParsedArgs
 
 PLANTED = "ghp_FAKE0000 /home/runner/key.pem planted-token"
 
@@ -81,6 +82,7 @@ def _install_pipeline(update: Mapping[str, Any], *, then_clear: bool = False) ->
         entry: Literal["action", "cli"],
         components: object,
         context: RunContext,
+        parsed_cli: ParsedArgs | None = None,
         update: Mapping[str, Any] = update,
         then_clear: bool = then_clear,
     ) -> object:

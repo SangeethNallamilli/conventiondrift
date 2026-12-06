@@ -307,7 +307,11 @@ def test_forced_symlink_unavailability_skips_only_symlink_cases(tmp_path: Path) 
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=120,
+        # Hang guard, not a budget: this inner run re-runs tests/spec/test_cli_contract.py,
+        # which gained the I-4 usage/help cases (each one a real CLI subprocess), and
+        # Windows process startup pushes the run past 120 s. The junit assertions below
+        # are unchanged, so a genuine hang still fails here.
+        timeout=300,
         check=False,
     )
     assert junit.is_file(), proc.stdout + proc.stderr

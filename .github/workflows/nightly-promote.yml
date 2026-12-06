@@ -1,11 +1,21 @@
 # Nightly promotion of release/develop into main (owner decision
 # 2026-11-19, amended 2026-11-26; merge policy reversed 2026-11-26;
-# promotion gates re-set by owner instruction 2026-12-03).
-# PRs land in release/develop as MERGE COMMITS (3.11 CI). Each night
-# this job first syncs main into release/develop through a merge-commit
-# PR (only when release/develop lacks main's content), then opens or
-# reuses a PR from nightly/promote into main and arms squash auto-merge
-# on it.
+# promotion gates re-set by owner instruction 2026-12-03; merge methods
+# reversed by owner instruction 2026-12-06).
+# PRs land in release/develop as SQUASH COMMITS (owner instruction
+# 2026-12-06). Each night this job first syncs main into release/develop
+# through a merge-commit PR (only when release/develop lacks main's
+# content), then opens or reuses a PR from nightly/promote into main and
+# arms MERGE-COMMIT auto-merge on it.
+#
+# Why the promotion is a merge commit and not a squash (owner
+# instruction 2026-12-06): a squash onto main rewrites release/develop's
+# history into one new commit, so main and release/develop share no
+# ancestry and the next night's merges API cannot build nightly/promote
+# (it failed with "gh: Merge conflict (HTTP 409)" on 2026-12-04 and
+# 2026-12-05 for exactly this reason). A merge commit keeps
+# release/develop's tip as a parent of main, so ancestry is preserved and
+# the nightly merge stops conflicting.
 #
 # Promotion gates (owner instruction 2026-12-03): release/develop is
 # promoted to main if and only if (1) the promotion PR is mergeable with
@@ -27,8 +37,9 @@
 # commit to nightly/promote), which fires the full 3.11-3.15 matrix on
 # the exact head, associated with the PR and counted by protection.
 # Re-arming after a close/reopen is one command: gh pr merge --auto
-# --squash. If DevOps fires the run by pushing instead, the armed
-# auto-merge survives and lands the squash by itself once `ci` is green.
+# --merge. If DevOps fires the run by pushing instead, the armed
+# auto-merge survives and lands the merge commit by itself once `ci` is
+# green.
 #
 # Schedule: 09:00 UTC = 04:00 Eastern Standard Time (owner request
 # 2026-11-26). GitHub cron is UTC-only, so during US daylight time
@@ -49,15 +60,24 @@
 # No secrets, no PAT, no App, no branch-protection bypass. For the
 # promotion, the merge goes through main's normal protection (required
 # `ci`, up to date; conversation resolution is no longer required on
-# main) and lands as a squash. The sync opens a PR of main into
+# main) and lands as a MERGE COMMIT (merge-only ruleset 28142725,
+# owner instruction 2026-12-06). The sync opens a PR of main into
 # release/develop, so the branch's own gates (required `ci`, Macroscope
-# threads, merge-commit ruleset) still apply to its merge; it
+# threads, squash-only ruleset 27675422) still apply to it; it
 # introduces no authored content beyond main's commits. Schedule and
 # manual runs on main only.
-# nightly/promote is guarded by a ruleset (only the GitHub Actions app may
-# create, update or delete it), and this job also re-checks its contents,
-# failing closed on anything but release/develop commits and its own
-# signed bot merges (H-52-1).
+# NOTE (2026-12-03, verified): nothing guards the nightly/promote branch
+# itself - no ruleset, no branch protection (an earlier header claim of a
+# GitHub-Actions-only ruleset was false). The guard that matters is this
+# job's own content re-check, failing closed on anything but
+# release/develop commits and its own signed bot merges (H-52-1).
+# The auto-merge arming path is still UNEXERCISED as of 2026-12-03: the
+# first promotion under these gates (PR #114) was built and merged by
+# hand because the workflow change itself had to land first, and that
+# night's scheduled run was a no-op (trees identical). The first real
+# exercise of arming comes on the first nightly after release/develop
+# gains new content - watch that the armed auto-merge completes the
+# merge commit once the DevOps-fired ci run goes green.
 name: nightly-promote
 
 on:
@@ -80,8 +100,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write        # create/update nightly/promote, and the sync branch + PR for the sync
-      pull-requests: write   # open the sync and promotion PRs
-      actions: write         # dispatch ci.yml on nightly/promote
+      pull-requests: write   # open the sync and promotion PRs, and arm merge-commit auto-merge
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -89,12 +108,14 @@ jobs:
       SOB: "Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
     steps:
       - name: Sync release/develop with main (owner request 2026-11-26)
-        # Merge policy 2026-11-26: release/develop takes merge commits
-        # (linear history relaxed, ruleset 27675422 allows "merge"), so
-        # the sync is a plain merge-commit PR of main into
-        # release/develop. A merge keeps release/develop's newer
-        # content, so the sync can never roll anything back — the guard
-        # below only decides whether a sync is needed.
+        # Merge policy 2026-12-06: release/develop takes SQUASH commits
+        # (ruleset 27675422 allows only "squash"), and this step is now a
+        # NO-OP GUARD rather than the thing that restores ancestry: once
+        # the first promotion lands as a merge commit, release/develop's
+        # tip becomes a parent of main and main's tree equals
+        # release/develop's, so the content-equality check below exits
+        # without building anything. It stays as a guard for the case
+        # where main carries content release/develop lacks.
         #
         # The sync branch must contain release/develop's tip: rd's
         # classic protection has strict `ci` ("branches must be up to
@@ -108,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           # Sync when release/develop lacks main's work, decided on
-          # CONTENT first: a squash promotion leaves release/develop one
+          # CONTENT first: a promotion whose tree already matches leaves release/develop one
           # commit "behind" main with an identical tree, and syncing that
           # would open a no-op PR every night. Identical trees mean there
           # is nothing to sync, whatever compare's counts say.
@@ -154,17 +175,17 @@ jobs:
           if [ -z "$pr" ]; then
             url="$(gh pr create --repo "$REPO" --base release/develop --head "$SB" \
               --title "Sync main into release/develop (nightly)" \
-              --body "Automated nightly sync (owner request 2026-11-26): a merge of main into release/develop, so release/develop is current with main — history included. CI is dispatched on this head; merge once the branch's own gates are met (a DevOps step — this job does not auto-merge).")"
+              --body "Automated nightly sync (owner request 2026-11-26): a merge of main into release/develop, so release/develop is current with main — history included. A GITHUB_TOKEN PR triggers no pull_request CI of its own and a dispatched run is never protection-counted, so no CI is dispatched here: the counted ci run is fired by the standing DevOps step (close and reopen this PR). Merge once release/develop's own gates are met (a DevOps step — this job does not auto-merge).")"
             pr="${url##*/}"
           fi
-          # F2: the PR's own pull_request CI never runs (GITHUB_TOKEN),
-          # so dispatch it on the head branch. F1: no auto-merge - a
-          # dispatched run is not attached to the PR (check-runs show
-          # pull_requests: []), so auto-merge would wait forever.
-          gh workflow run ci.yml --repo "$REPO" --ref "$SB"
-          echo "sync PR #$pr: ci dispatched on $SB; merge is the standing DevOps step (no auto-merge)"
+          # F2/F4, same as the promotion step: the PR's own pull_request
+          # CI never runs (GITHUB_TOKEN) and a dispatched run is never
+          # protection-counted, so nothing is dispatched here. The counted
+          # ci run for the sync PR is fired by the standing DevOps step
+          # (close and reopen this PR, or push to the sync branch).
+          echo "sync PR #$pr is open; merge is the standing DevOps step (no auto-merge)"
 
-      - name: Open or reuse the promotion PR and start full CI
+      - name: Open or reuse the promotion PR and arm merge-commit auto-merge
         run: |
           set -euo pipefail
           # F3: decide on CONTENT, not on ancestry. A squash promotion
@@ -190,7 +211,7 @@ jobs:
           main_tree="$(tree_of main)"
           rd_tree="$(tree_of release/develop)"
           if [ "$main_tree" = "$rd_tree" ]; then
-            echo "nothing to promote: main and release/develop have identical trees ($main_tree); history differs only because promotions squash"
+            echo "nothing to promote: main and release/develop have identical trees ($main_tree); with merge-commit promotions the histories now converge"
             retire_pr "$BR" main
             exit 0
           fi
@@ -248,27 +269,31 @@ jobs:
           fi
           pr="$(gh pr list --repo "$REPO" --head "$BR" --base main --state open --json number --jq '.[0].number // empty')"
           if [ -z "$pr" ]; then
-            promo_body="$(printf '%s\n\n%s' "Automated nightly promotion (owner decision 2026-11-19; gates re-set 2026-12-03: one squash commit per promotion). Promotion gates: this PR mergeable with no conflicts and up to date, and the required ci context green on this exact head. Macroscope and the Software Tester's PASS are NOT gates for main. The protection-counted CI run is fired by the standing DevOps step (close and reopen this PR, or push a real commit to nightly/promote); squash auto-merge is armed below and lands the promotion by itself once ci is green." "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>")"
+            promo_body="$(printf '%s\n\n%s' "Automated nightly promotion (owner decision 2026-11-19; gates re-set 2026-12-03; merge methods reversed 2026-12-06: the promotion lands as a MERGE COMMIT, which preserves ancestry so the nightly merge stops conflicting). Promotion gates: this PR mergeable with no conflicts and up to date, and the required ci context green on this exact head. Macroscope and the Software Tester's PASS are NOT gates for main. The protection-counted CI run is fired by the standing DevOps step (close and reopen this PR, or push a real commit to nightly/promote); merge-commit auto-merge is armed below and lands the promotion by itself once ci is green." "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>")"
             url="$(gh pr create --repo "$REPO" --base main --head "$BR" \
               --title "Nightly: promote release/develop to main" \
               --body "$promo_body")"
             pr="${url##*/}"
           fi
-          # The promotion lands as a SQUASH (policy 2026-11-26: one
-          # squash commit per nightly promotion; main-squash-only ruleset
-          # 28142725 requires it). The squash message is the PR title plus
-          # body, and the body carries the Signed-off-by so the promoted
-          # commit stays DCO-signed like every other commit - ci.yml's dco
-          # job skips push to main, so nothing enforces it there; it is
-          # convention, not a gate.
+          # The promotion lands as a MERGE COMMIT (owner instruction
+          # 2026-12-06: merge-only ruleset 28142725 requires it). A
+          # squash here would rewrite release/develop's history into one
+          # new commit, main would share no ancestry with
+          # release/develop, and the next night's merges API would fail
+          # with a 409 again; a merge commit keeps release/develop's tip
+          # as a parent, so ancestry survives. The merge commit's message
+          # is the PR title plus body, and the body carries the
+          # Signed-off-by so the landing commit stays DCO-signed; ci.yml's
+          # dco job skips push to main, so nothing enforces it there - it
+          # is convention, not a gate.
           #
           # F2/F4: a dispatched run is never protection-counted, so the
-          # job does not dispatch CI at all. It arms squash auto-merge:
-          # once the DevOps-fired pull_request run goes green on this
-          # head, the promotion lands without a further merge command.
-          # Arming tolerates failure: if auto-merge cannot be armed, the
-          # standing DevOps step arms it after firing CI.
-          gh pr merge "$pr" --repo "$REPO" --auto --squash \
+          # job does not dispatch CI at all. It arms merge-commit
+          # auto-merge: once the DevOps-fired pull_request run goes green
+          # on this head, the promotion lands without a further merge
+          # command. Arming tolerates failure: if auto-merge cannot be
+          # armed, the standing DevOps step arms it after firing CI.
+          gh pr merge "$pr" --repo "$REPO" --auto --merge \
             || echo "WARN: could not arm auto-merge on #$pr; DevOps arms it after firing CI"
-          echo "promotion PR #$pr is open at $built; squash auto-merge armed"
-          echo "standing DevOps step: close/reopen (or push to) $BR to fire the protection-counted ci run; promotion lands when ci is green"
+          echo "promotion PR #$pr is open at $built; merge-commit auto-merge armed"
+          echo "standing DevOps step: close/reopen (or push to) $BR to fire the protection-counted ci run; the merge commit lands when ci is green"

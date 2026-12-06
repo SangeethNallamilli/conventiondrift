@@ -14,6 +14,13 @@ from conventiondrift.verdicts import side_result
 __all__ = ["compare_sides", "rule_sites", "side_results"]
 
 
+def _filter_scope(sites: tuple[Site, ...], scope_dir: str) -> tuple[Site, ...]:
+    if not scope_dir:
+        return sites
+    prefix = f"{scope_dir}/"
+    return tuple(site for site in sites if site.file.startswith(prefix))
+
+
 def rule_sites(rule: Rule, analysis: Analysis) -> tuple[Site, ...]:
     """The checker's sites that fall inside the rule's scope directory.
 
@@ -22,11 +29,7 @@ def rule_sites(rule: Rule, analysis: Analysis) -> tuple[Site, ...]:
     """
     if rule.checker is None:
         return ()
-    sites = analysis.sites(rule.checker)
-    if not rule.scope_dir:
-        return sites
-    prefix = f"{rule.scope_dir}/"
-    return tuple(site for site in sites if site.file.startswith(prefix))
+    return _filter_scope(analysis.sites(rule.checker), rule.scope_dir)
 
 
 def side_results(
@@ -38,6 +41,8 @@ def side_results(
     recent_lines: Iterable[tuple[str, int]] | None = None,
 ) -> tuple[RuleSide, ...]:
     """One ``(Rule, SideResult)`` per rule, with the checker's options applied per side."""
+    cached_recent = frozenset(recent_lines) if recent_lines is not None else None
+    sites_by_checker: dict[str, tuple[Site, ...]] = {}
     out: list[RuleSide] = []
     for rule in rules:
         # I-13: a disabled rule is dropped before C9 — it gets no verdict, so it can never gate.
@@ -47,12 +52,20 @@ def side_results(
         # which analysis already applied. S3 must not re-filter by them (double-apply).
         checker = checkers.get(rule.checker) if rule.checker is not None else None
         options = frozenset(checker.options) if checker is not None else frozenset()
+        if rule.checker is None:
+            scoped_sites: tuple[Site, ...] = ()
+        else:
+            checker_sites = sites_by_checker.get(rule.checker)
+            if checker_sites is None:
+                checker_sites = analysis.sites(rule.checker)
+                sites_by_checker[rule.checker] = checker_sites
+            scoped_sites = _filter_scope(checker_sites, rule.scope_dir)
         try:
             verdict = side_result(
                 rule,
-                rule_sites(rule, analysis),
+                scoped_sites,
                 options=options,
-                recent_lines=recent_lines,
+                recent_lines=cached_recent,
                 thresholds=policy.thresholds,
             )
         except ValueError as exc:

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import MappingProxyType
-from typing import get_args
+from typing import cast, get_args
 
 import pytest
 
@@ -137,6 +138,136 @@ def test_a_disabled_rule_gets_no_verdict_and_cannot_gate() -> None:
     assert rows == ()  # no verdict at all, not a Not-verifiable placeholder
     counts = report_counts(compare_sides(None, rows, ()))
     assert (counts.stale, counts.new_stale) == (0, 0)
+
+
+def _rule_without_checker() -> Rule:
+    """A rule whose checker never resolved: S3 must give C9 no sites and no options."""
+    return replace(_rule(scope="src"), checker=None, match=None)
+
+
+def test_rule_sites_is_empty_for_a_rule_without_a_checker() -> None:
+    analysis = _analysis(*_sites("requests"))
+    assert rule_sites(_rule_without_checker(), analysis) == ()
+
+
+def test_a_rule_without_a_checker_is_not_verifiable_and_carries_no_sites() -> None:
+    rows = side_results(
+        [_rule_without_checker()], _analysis(*_sites("requests")), _policy(), registry()
+    )
+    (pair,) = rows
+    assert pair[1].verdict is Verdict.NOT_VERIFIABLE
+    assert pair[1].sites == ()
+    assert pair[1].recent is None
+
+
+def test_a_checker_missing_from_the_registry_gives_no_options_and_no_verdict() -> None:
+    """Options come from the checker (I-10); without it the match is invalid, never Holds."""
+    rows = side_results(
+        [_rule(scope="src")], _analysis(*_sites("requests")), _policy(), {}, recent_lines=None
+    )
+    (pair,) = rows
+    assert pair[1].verdict is Verdict.NOT_VERIFIABLE
+    assert pair[1].overall.relevant == 0
+
+
+def test_an_empty_scope_dir_keeps_every_site() -> None:
+    """``scope_dir == ""`` is the whole-repository scope: nothing is filtered out."""
+    inside = Site("src/a.py", 1, 0, "requests")
+    outside = Site("tests/b.py", 2, 0, "requests")
+    analysis = Analysis(
+        py_sites=MappingProxyType(
+            {"http-client": {"src/a.py": (inside,), "tests/b.py": (outside,)}}
+        ),
+        manifest_sites=MappingProxyType({}),
+        skipped=(),
+        failed=(),
+    )
+    assert set(rule_sites(_rule(scope=""), analysis)) == {inside, outside}
+    assert set(rule_sites(_rule(scope="src"), analysis)) == {inside}
+
+
+def test_one_flatten_per_checker_is_reused_by_every_rule_of_that_checker() -> None:
+    """Two rules on one checker must flatten that checker's sites once, not once per rule."""
+
+    class CountingAnalysis:
+        """An ``Analysis`` whose ``sites()`` records each call (the cache probe)."""
+
+        def __init__(self, inner: Analysis) -> None:
+            self.inner = inner
+            self.calls: list[str] = []
+
+        def sites(self, checker_id: str) -> tuple[Site, ...]:
+            self.calls.append(checker_id)
+            return self.inner.sites(checker_id)
+
+    counting = CountingAnalysis(_analysis(*_sites("requests")))
+    shared = [_rule(scope="src"), replace(_rule(scope="src"), id="AGENTS.md:10", line=10)]
+    rows = side_results(shared, cast(Analysis, counting), _policy(), registry())
+    assert len(rows) == 2
+    assert counting.calls == ["http-client"]  # the second rule hit the cache
+
+
+def test_each_checker_gets_its_own_cache_entry() -> None:
+    class CountingAnalysis:
+        """An ``Analysis`` whose ``sites()`` records each call (the cache probe)."""
+
+        def __init__(self, inner: Analysis) -> None:
+            self.inner = inner
+            self.calls: list[str] = []
+
+        def sites(self, checker_id: str) -> tuple[Site, ...]:
+            self.calls.append(checker_id)
+            return self.inner.sites(checker_id)
+
+    counting = CountingAnalysis(_analysis(*_sites("requests")))
+    logging_rule = replace(
+        _rule(scope="src"),
+        id="AGENTS.md:11",
+        line=11,
+        checker="logging",
+        match=RuleMatch(frozenset({"logging"}), frozenset(), 1),
+    )
+    rows = side_results(
+        [_rule(scope="src"), logging_rule], cast(Analysis, counting), _policy(), registry()
+    )
+    assert len(rows) == 2
+    assert counting.calls == ["http-client", "logging"]
+
+
+def test_recent_lines_none_empty_and_populated() -> None:
+    """``recent_lines`` is materialised once: None, empty, and a populated list."""
+    analysis = _analysis(*_sites("requests"))
+    unavailable = side_results([_rule(scope="src")], analysis, _policy(), registry())[0][1]
+    assert unavailable.recent is None
+    assert unavailable.recent_unavailable_reason == "no history"
+
+    empty = side_results([_rule(scope="src")], analysis, _policy(), registry(), recent_lines=[])[0][
+        1
+    ]
+    assert empty.recent is None
+    assert empty.recent_unavailable_reason == "no relevant sites in the window"
+
+    recent = side_results(
+        [_rule(scope="src")],
+        analysis,
+        _policy(),
+        registry(),
+        recent_lines=[("src/a.py", line) for line in range(1, 7)],
+    )[0][1]
+    assert recent.recent is not None
+    assert (recent.recent.following, recent.recent.relevant) == (6, 6)
+    assert recent.recent_unavailable_reason is None
+
+    # A generator is consumed once, into the same frozenset every rule sees.
+    generated = side_results(
+        [_rule(scope="src")],
+        analysis,
+        _policy(),
+        registry(),
+        recent_lines=(("src/a.py", line) for line in range(1, 7)),
+    )[0][1]
+    assert generated.recent is not None
+    assert generated.recent.relevant == 6
 
 
 def test_c6_conflicts_reach_the_compared_result() -> None:

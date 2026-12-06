@@ -171,3 +171,50 @@ def test_a_run_without_sarif_still_sets_all_four_outputs() -> None:
     assert published.outcome == "skipped"
     assert "artifact:results.sarif" not in order.calls  # nothing to write for a None SARIF body
     assert order.calls.count("outputs") == 1
+
+
+def test_the_client_honours_github_api_url_when_no_override_is_set() -> None:
+    """The normal Action path (``github_base_url is None``) must not disable GitHub I/O.
+
+    ``base_url_override=""`` reads as an override and installs the skipping client, so the
+    comment lookup, the PR comment and the SARIF write would silently vanish.
+    """
+    from conventiondrift.github import GitHubApiClient
+    from conventiondrift.pipeline.publish import _client
+
+    client = _client(
+        Components(), {"GITHUB_API_URL": "https://api.github.example", "GITHUB_TOKEN": "tok"}
+    )
+    assert isinstance(client, GitHubApiClient)
+
+
+def test_an_explicit_github_base_url_is_still_passed_to_the_factory() -> None:
+    from conventiondrift.pipeline.publish import _client
+
+    seen: list[tuple[str, str]] = []
+
+    def factory(base_url: str, token: str) -> Client:
+        seen.append((base_url, token))
+        return Client(Order())
+
+    _client(
+        Components(github_client=factory, github_base_url="http://api.test"),
+        {"GITHUB_API_URL": "https://api.github.example", "GITHUB_TOKEN": "tok"},
+    )
+    assert seen == [("http://api.test", "tok")]
+
+
+def test_the_factory_falls_back_to_github_api_url_when_no_override_is_set() -> None:
+    from conventiondrift.pipeline.publish import _client
+
+    seen: list[tuple[str, str]] = []
+
+    def factory(base_url: str, token: str) -> Client:
+        seen.append((base_url, token))
+        return Client(Order())
+
+    _client(
+        Components(github_client=factory),
+        {"GITHUB_API_URL": "https://api.github.example", "GITHUB_TOKEN": "tok"},
+    )
+    assert seen == [("https://api.github.example", "tok")]

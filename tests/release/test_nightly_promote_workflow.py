@@ -10,13 +10,13 @@ F2  a GITHUB_TOKEN PR triggers no useful `pull_request` run of its own
 F3  the no-work guard deciding on content (tree SHA), not on ancestry counts
 F4  a dispatched `ci` run is never protection-counted (check runs carry "pull_requests: []"),
     so the promotion PR's counted run is fired by the standing DevOps step (close/reopen or a
-    real push) and the promotion lands through squash auto-merge armed by the job
+    real push) and the promotion lands through merge-commit auto-merge armed by the job
 
 Promotion gates (owner instruction 2026-12-03): the promotion PR mergeable with no conflicts
 and up to date, and `ci` green on its exact head. Macroscope and the Tester's PASS are NOT
 gates for main. The behavioural acceptance is manual and documented in the PR body: run the
 workflow with `workflow_dispatch`, then check the promotion PR is open, `ci` attaches to its
-head as a protection-counted check, and the squash lands once `ci` is green.
+head as a protection-counted check, and the merge commit lands once `ci` is green.
 """
 
 from __future__ import annotations
@@ -48,7 +48,6 @@ def test_the_workflow_parses_and_keeps_its_triggers_and_permissions() -> None:
     assert permissions == {
         "contents": "write",
         "pull-requests": "write",
-        "actions": "write",
     }
 
 
@@ -59,31 +58,34 @@ def test_the_sync_and_promotion_steps_both_exist() -> None:
     assert "nightly/promote" in steps[1]
 
 
-# --- F1: no REST auto-merge endpoint; the only merge call is the armed squash --------------
+# --- F1: no REST auto-merge endpoint; the only merge call is the armed merge commit ---------
 
 
 def test_no_auto_merge_endpoint_or_uncontrolled_merge_call_remains() -> None:
     """F1 was an unsupported `PUT /pulls/{n}/auto-merge`; that REST path must never return.
-    The only merge call is the armed squash auto-merge on the promotion PR (owner rule
-    2026-12-03); the sync PR must never auto-merge - it merges through release/develop's own
-    protocol, as a merge commit."""
+    The only merge call is the armed merge-commit auto-merge on the promotion PR (owner
+    instruction 2026-12-06: a squash onto main destroys ancestry, which is what made the
+    nightly merge 409); the sync PR must never auto-merge - it merges through
+    release/develop's own protocol."""
     assert "/auto-merge" not in TEXT
     sync_step, promotion_step = _steps()
     assert sum(step.count("gh pr merge") for step in (sync_step, promotion_step)) == 1
-    assert 'gh pr merge "$pr" --repo "$REPO" --auto --squash' in promotion_step
+    assert 'gh pr merge "$pr" --repo "$REPO" --auto --merge' in promotion_step
+    assert "--squash" not in promotion_step  # a squash landing would destroy ancestry
     assert "gh pr merge" not in sync_step
 
 
 # --- F2/F4: sync CI is dispatched; the promotion's counted run is fired by DevOps ----------
 
 
-def test_the_sync_pr_dispatches_ci_and_the_promotion_does_not() -> None:
+def test_no_step_dispatches_ci() -> None:
     """F2/F4: a GITHUB_TOKEN PR triggers no pull_request run, and a dispatched run is never
-    protection-counted (check runs carry \"pull_requests: []\"), so a dispatch on the promotion
-    branch is dead weight; the counted run is fired by the standing DevOps step."""
+    protection-counted (check runs carry \"pull_requests: []\"), so dispatching CI anywhere in
+    this job is dead weight; the counted runs are fired by the standing DevOps step."""
     sync_step, promotion_step = _steps()
-    assert 'gh workflow run ci.yml --repo "$REPO" --ref "$SB"' in sync_step
+    assert "gh workflow run" not in sync_step
     assert "gh workflow run" not in promotion_step
+    assert 'gh workflow run ci.yml --repo "$REPO" --ref "$SB"' not in sync_step
 
 
 # --- F3: content guard, not ancestry -------------------------------------------------------
@@ -154,14 +156,15 @@ def _occurrences(text: str, needle: str) -> list[int]:
     return found
 
 
-def test_the_promotion_arms_squash_auto_merge_with_a_signed_body() -> None:
-    """Owner rule 2026-12-03: once the DevOps-fired counted run goes green, the promotion lands
-    by itself. The squash message is the PR title plus body, so the body carries the
-    Signed-off-by so the promoted commit stays DCO-signed - ci.yml's dco job skips push to
-    main, so on main that line is convention, not an enforced gate."""
+def test_the_promotion_arms_merge_commit_auto_merge_with_a_signed_body() -> None:
+    """Owner rule 2026-12-03 (method reversed 2026-12-06): once the DevOps-fired counted run
+    goes green, the promotion lands by itself, as a MERGE COMMIT so release/develop stays an
+    ancestor of main and the nightly merge stops conflicting. The message is the PR title plus
+    body, so the body carries the Signed-off-by - ci.yml's dco job skips push to main, so on
+    main that line is convention, not an enforced gate."""
     promotion = _steps()[1]
     assert "gh pr create" in promotion
-    assert 'gh pr merge "$pr" --repo "$REPO" --auto --squash' in promotion
+    assert 'gh pr merge "$pr" --repo "$REPO" --auto --merge' in promotion
     assert "WARN: could not arm auto-merge" in promotion  # arming must not fail the job closed
     assert (
         "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>"
@@ -178,3 +181,17 @@ def test_the_workflow_documents_the_promotion_gates_and_firing_mechanism() -> No
     # Tester's PASS named as NOT gates for main.
     assert "Macroscope plays no part in the promotion" in TEXT
     assert "NOT gates for main" in TEXT
+
+
+def test_the_workflow_states_why_the_promotion_is_a_merge_commit() -> None:
+    """Owner instruction 2026-12-06: the promotion lands as a merge commit, and the file says
+    why (a squash destroys ancestry, which is what made the nightly merge 409)."""
+    assert "arms MERGE-COMMIT auto-merge" in TEXT
+    assert "Why the promotion is a merge commit and not a squash" in TEXT
+    assert "preserves ancestry" in TEXT
+
+
+def test_the_sync_step_is_documented_as_a_no_op_guard() -> None:
+    """After the first merge-commit promotion main's tree equals release/develop's, so the
+    sync step exits at its content-equality check instead of building anything."""
+    assert "NO-OP GUARD" in TEXT
