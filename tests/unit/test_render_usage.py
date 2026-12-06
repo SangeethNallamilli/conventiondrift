@@ -10,7 +10,7 @@ from conventiondrift.core import UsageErrorOutcome
 from conventiondrift.render.usage import render_usage_error
 
 
-@pytest.mark.parametrize("command", ["check", "scan"])
+@pytest.mark.parametrize("command", ["check", "scan", "suggest-precedence"])
 def test_the_usage_line_names_the_invoked_subcommand(command: str) -> None:
     out = io.StringIO()
     render_usage_error(
@@ -27,7 +27,8 @@ def test_an_unknown_command_falls_back_to_the_top_level_synopsis() -> None:
     out = io.StringIO()
     render_usage_error(UsageErrorOutcome(message="the head revision could not be resolved"), out)
     first = out.getvalue().splitlines()[0]
-    assert first == "usage: conventiondrift [-h] {check,scan} ...", first
+    # The synopsis lists every subcommand the parser accepts; T-032 added the third.
+    assert first == "usage: conventiondrift [-h] {check,scan,suggest-precedence} ...", first
 
 
 def test_stderr_is_resolved_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:

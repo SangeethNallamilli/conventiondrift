@@ -14,17 +14,12 @@ I-4 says:
     usage error"; the synopsis also fixes the `--format` values and `--history-days N`.
   * On a usage error stdout stays empty, stderr gets the usage line then one line
     `conventiondrift: error: <message>`, and no file is written (`--stats-out` included).
-
-Strict xfails are already in place. When the named task lands, remove the marker
-so the case becomes a real assertion (leaving it would XPASS and fail the suite):
-
-  * T-031: remove `XFAIL_T031` from
-    `test_cli_contract_check_committed_repo_exits_0_or_1` (IC-I4.7; positive control).
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import os
 import re
 import shutil
@@ -36,12 +31,16 @@ from pathlib import Path
 import pytest
 
 import conventiondrift
+from conventiondrift.render.precedence import (
+    ATTRIBUTION,
+    INSTRUCTION_FILES,
+    PRECEDENCE_SENTENCE,
+)
 from fixtures.gitrepo import GitRepo, days_before
 
 T = dt.datetime(2026, 12, 4, 12, 0, tzinfo=dt.UTC)
 
 TIMEOUT_S = 60
-XFAIL_T031 = pytest.mark.xfail(strict=True, reason="needs T-031 I-4 parsing")
 
 
 def _console_script() -> list[str]:
@@ -73,10 +72,15 @@ _GIT_NAMES = ("git", "git.exe", "git.cmd", "git.bat")
 
 
 def _clean_env(home: Path, *, path: str | None = None) -> dict[str, str]:
+    # COVERAGE_* must not reach the child: CI's coverage step exports
+    # COVERAGE_PROCESS_START and a startup .pth, so a traced child writes
+    # ``.coverage.<host>.<pid>.<rand>`` into whatever cwd it is given (the fixture
+    # repo here), which breaks the no-writes assertions. Same rule as
+    # tests/bench/benchlib.py after the #116 fix.
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith(("PYTHON", "GIT_", "GITHUB_", "CONVENTIONDRIFT"))
+        if not k.startswith(("PYTHON", "GIT_", "GITHUB_", "CONVENTIONDRIFT", "COVERAGE"))
     }
     home.mkdir(parents=True, exist_ok=True)
     cfg = home / "isolated.gitconfig"
@@ -169,12 +173,17 @@ def workdir(tmp_path: Path) -> Path:
 
 
 def _run(
-    cmd: list[str], args: list[str], cwd: Path, *, path: str | None = None
+    cmd: list[str],
+    args: list[str],
+    cwd: Path,
+    *,
+    path: str | None = None,
+    home: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 - argv list, no shell
         [*cmd, *args],
         cwd=cwd,
-        env=_clean_env(cwd.parent, path=path),
+        env=_clean_env(cwd.parent if home is None else home, path=path),
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -220,6 +229,7 @@ VERSION_PRECEDENCE = {
     "version_then_bad_subcommand_flag": ["--version", "check", "--bogus"],
     "check_then_version": ["check", "--version"],
     "version_with_missing_repo": ["check", "--repo", "does-not-exist-cd", "--version"],
+    "version_before_suggest_precedence": ["--version", "suggest-precedence"],
 }
 
 
@@ -1467,3 +1477,106 @@ def test_a_valid_config_replaces_the_default(tmp_path: Path) -> None:
         f"The default config was read alongside an explicit --config. output={combined!r}"
     )
     assert "ci_only_key" in combined, f"The explicit config was not read. output={combined!r}"
+
+
+# (h) AC-F8.1/AC-F8.2: suggest-precedence ----------------------------------------------------
+# One fixed recommendation, its source, and where to put it; the command reads no
+# repository, runs no git, and writes nothing anywhere.
+
+
+def _snapshot_tree(root: Path) -> dict[str, tuple[str, int, str]]:
+    """Every path under *root* with its kind, size and content hash (AC-F8.2)."""
+    snapshot: dict[str, tuple[str, int, str]] = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in sorted(dirnames):
+            rel = (Path(dirpath) / name).relative_to(root)
+            snapshot[f"{rel}{os.sep}"] = ("dir", 0, "")
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            data = path.read_bytes()
+            rel = path.relative_to(root)
+            snapshot[str(rel)] = ("file", len(data), hashlib.sha256(data).hexdigest())
+    return snapshot
+
+
+def test_suggest_precedence_prints_the_sentence(cli: list[str], tmp_path: Path) -> None:
+    """AC-F8.1: exit 0, the sentence verbatim on one line, nothing on stderr."""
+    proc = _run(cli, ["suggest-precedence"], tmp_path)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stderr == ""
+    assert PRECEDENCE_SENTENCE in proc.stdout
+    assert proc.stdout.splitlines()[0] == PRECEDENCE_SENTENCE, "the sentence must be one line"
+    assert "\x1b[" not in proc.stdout, "plain text: no ANSI"
+
+
+def test_suggest_precedence_names_its_source(cli: list[str], tmp_path: Path) -> None:
+    """AC-F8.1: the attribution line names Xu, Wu and the arXiv id."""
+    proc = _run(cli, ["suggest-precedence"], tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    for part in ("Xu", "Wu", "arXiv:2610.30571"):
+        assert part in proc.stdout, part
+    assert ATTRIBUTION in proc.stdout
+
+
+def test_suggest_precedence_offers_an_instruction_file_location(
+    cli: list[str], tmp_path: Path
+) -> None:
+    """AC-F8.1: at least one instruction-file location the sentence can be placed in."""
+    proc = _run(cli, ["suggest-precedence"], tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    assert any(location in proc.stdout for location in INSTRUCTION_FILES), proc.stdout
+
+
+def test_suggest_precedence_writes_nothing(cli: list[str], tmp_path: Path) -> None:
+    """AC-F8.2: no file in the repository and none under HOME is created, changed or removed."""
+    repo = GitRepo.init(tmp_path / "nowrite_repo")
+    repo.commit_files(
+        "initial",
+        {"AGENTS.md": "- Use logging, not print.\n", "src/app.py": "import logging\n"},
+        date="2026-01-01T12:00:00+00:00",
+    )
+    home = tmp_path / "nowrite_home"
+    _clean_env(home)  # the helper's own isolated gitconfig exists before the snapshot
+    before_repo = _snapshot_tree(repo.path)
+    before_home = _snapshot_tree(home)
+    proc = _run(cli, ["suggest-precedence"], repo.path, home=home)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert PRECEDENCE_SENTENCE in proc.stdout
+    assert _snapshot_tree(repo.path) == before_repo, "the repository was modified"
+    assert _snapshot_tree(home) == before_home, "the home directory was modified"
+
+
+def test_suggest_precedence_runs_outside_a_git_repository(cli: list[str], tmp_path: Path) -> None:
+    """AC-F8.1: works from any cwd, and cannot have called git (no git on PATH)."""
+    cwd = tmp_path / "not-a-repo"
+    cwd.mkdir()
+    assert not (cwd / ".git").exists()
+    restricted = _path_without_git(tmp_path)
+    sentinel_dir = tmp_path / "git-sentinel"
+    sentinel_dir.mkdir()
+    marker = _install_git_sentinel(sentinel_dir)
+    path = os.pathsep.join([str(sentinel_dir), restricted]) if restricted else str(sentinel_dir)
+    proc = _run(cli, ["suggest-precedence"], cwd, path=path)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert PRECEDENCE_SENTENCE in proc.stdout
+    assert not marker.exists(), "suggest-precedence must not invoke git"
+
+
+def test_suggest_precedence_help_exits_0(cli: list[str], tmp_path: Path) -> None:
+    """I-4: --help exits 0, writes the help to stdout and nothing to stderr."""
+    proc = _run(cli, ["suggest-precedence", "--help"], tmp_path)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stderr == ""
+    assert "usage: conventiondrift suggest-precedence" in proc.stdout
+
+
+def test_suggest_precedence_usage_error_names_its_own_synopsis(
+    cli: list[str], tmp_path: Path
+) -> None:
+    """I-4: a usage error shows this command's synopsis, not the top-level one."""
+    proc = _run(cli, ["suggest-precedence", "--no-such-flag-cd"], tmp_path)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    lines = proc.stderr.splitlines()
+    assert lines[0].startswith("usage: conventiondrift suggest-precedence"), lines
+    assert lines[-1].startswith("conventiondrift: error:"), lines

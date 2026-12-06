@@ -61,11 +61,18 @@ def pipeline_run(
     # The requested fail-on is recorded before anything can fail: an internal error anywhere
     # later must still gate as the input asked (I-4, D-PM-32), never fail open as "none".
     context.explicit_fail_on = _inputs(env, parsed_cli).fail_on
-    repo_root: Path = (
-        Path(parsed_cli.repo)
-        if entry == "cli" and parsed_cli is not None
-        else Path(env.get("GITHUB_WORKSPACE") or ".")
-    )
+    if entry == "cli" and parsed_cli is not None:
+        if parsed_cli.repo is None:
+            # Only a local command (suggest-precedence) parses without --repo, and cli.py
+            # answers it before the pipeline exists; a pipeline run without one fails
+            # closed rather than analysing whatever directory it was started in (I-4).
+            return UsageErrorOutcome(
+                message="the argument is missing: --repo must be specified",
+                command=parsed_cli.command,
+            )
+        repo_root = Path(parsed_cli.repo)
+    else:
+        repo_root = Path(env.get("GITHUB_WORKSPACE") or ".")
     owned = components.git_reader is None
     git = _git_reader(components, repo_root)
     try:
