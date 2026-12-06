@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -104,19 +105,26 @@ HOSTILE_RULE = (
     "Use requests for HTTP calls ::warning file=x::injected ::add-mask::secret "
     "::stop-commands::tok %0A::error::x %0D"
 )
-HOSTILE_PATH = "src/a::warning::b%0A,c%d.py"
+# Legal on every platform, and still hostile as a workflow-command property: a comma,
+# a lone ``%`` and an encoded newline. ``:`` is left out on purpose (see the POSIX case).
+HOSTILE_PATH = "src/a%0A,b%d.py"
+POSIX_ONLY_PATH = "src/a::warning::b%0A,c%d.py"
+"""POSIX-only: ``:`` is not a legal filename character on Windows."""
 
 
-def _hostile_run(tmp_path: Path) -> tuple[int, dict[str, str], FakeGitHub, str]:
+def _hostile_instruction() -> str:
     # Two findings: the hostile one on line 9 and an ordinary one on line 20, so an
     # injected ::stop-commands would visibly silence the second annotation.
-    instruction = (
-        "\n" * 8 + f"- {HOSTILE_RULE}\n" + "\n" * 10 + "- Use requests for HTTP calls, always.\n"
-    )
+    return "\n" * 8 + f"- {HOSTILE_RULE}\n" + "\n" * 10 + "- Use requests for HTTP calls, always.\n"
+
+
+def _hostile_run(
+    tmp_path: Path, *, path: str = HOSTILE_PATH
+) -> tuple[int, dict[str, str], FakeGitHub, str]:
     return _run(
         tmp_path,
-        instruction=instruction,
-        extra_files={HOSTILE_PATH: py_source("urllib")},
+        instruction=_hostile_instruction(),
+        extra_files={path: py_source("urllib")},
     )
 
 
@@ -218,3 +226,24 @@ def test_a_real_newline_in_the_instruction_file_cannot_start_a_command(tmp_path:
         assert props["file"] == "AGENTS.md"
     # No command can name the injected file, and no line outside the annotation set exists.
     assert not any(line.startswith("::warning file=x") for line in stdout.splitlines())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="':' is not a legal Windows filename character")
+def test_a_colon_in_a_code_filename_cannot_inject_a_command(tmp_path: Path) -> None:
+    """POSIX-only: a ``::warning::`` inside a code filename is a path, never a command.
+
+    Windows cannot even create that name, so the portable case above carries the same
+    injection coverage with ``%``, ``,`` and ``%0A`` only.
+    """
+    exit_code, env, fake, stdout = _hostile_run(tmp_path, path=POSIX_ONLY_PATH)
+    assert exit_code == 0
+    commands = _parsed(stdout)
+    assert [command for command, _props, _message in commands] == ["warning", "warning"]
+    assert all(props["file"] == "AGENTS.md" for _c, props, _m in commands)
+    assert not any(
+        line.startswith("::warning file=") and "AGENTS.md" not in line
+        for line in stdout.splitlines()
+    )
+    report = json.loads(artifacts(env)["report.json"])
+    assert [entry["path"] for entry in report["skipped_files"]] == []
+    assert any(POSIX_ONLY_PATH in body for body in fake.comment_bodies())
