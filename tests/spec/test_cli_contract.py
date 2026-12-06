@@ -79,10 +79,15 @@ _GIT_NAMES = ("git", "git.exe", "git.cmd", "git.bat")
 
 
 def _clean_env(home: Path, *, path: str | None = None) -> dict[str, str]:
+    # COVERAGE_* must not reach the child: CI's coverage step exports
+    # COVERAGE_PROCESS_START and a startup .pth, so a traced child writes
+    # ``.coverage.<host>.<pid>.<rand>`` into whatever cwd it is given (the fixture
+    # repo here), which breaks the no-writes assertions. Same rule as
+    # tests/bench/benchlib.py after the #116 fix.
     env = {
         k: v
         for k, v in os.environ.items()
-        if not k.startswith(("PYTHON", "GIT_", "GITHUB_", "CONVENTIONDRIFT"))
+        if not k.startswith(("PYTHON", "GIT_", "GITHUB_", "CONVENTIONDRIFT", "COVERAGE"))
     }
     home.mkdir(parents=True, exist_ok=True)
     cfg = home / "isolated.gitconfig"
