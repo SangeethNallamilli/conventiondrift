@@ -51,6 +51,13 @@ class ActionEvent:
     is_draft: bool = False
     actor: str = ""
     read_only: bool = False
+    payload_unreadable: bool = False
+    """A ``pull_request`` whose payload could not be used: the provenance is unknown.
+
+    A missing, unreadable, oversized, invalid or wrong-typed payload says nothing about
+    the head repository, so such a run must not write to GitHub (AC-N3.6): the safe side
+    is the read-only side. A ``push`` or manual run with no payload is ordinary.
+    """
 
     def env_overrides(self) -> dict[str, str]:
         """The pipeline's env keys this event can fill, and only when it knows them.
@@ -78,7 +85,10 @@ def read_event(env: Mapping[str, str]) -> ActionEvent:
     name = env.get("GITHUB_EVENT_NAME", "")
     payload = _payload(env.get("GITHUB_EVENT_PATH", ""))
     if payload is None:
-        return ActionEvent(name=name)
+        # A pull request whose payload cannot be read has unknown provenance: fail closed
+        # by treating it as read-only. Other events have nothing to prove and stay ordinary.
+        unreadable = name == "pull_request"
+        return ActionEvent(name=name, payload_unreadable=unreadable, read_only=unreadable)
     if name == "pull_request":
         return _pull_request(name, payload)
     if name == "push":
@@ -89,9 +99,14 @@ def read_event(env: Mapping[str, str]) -> ActionEvent:
 def _pull_request(name: str, payload: Mapping[str, object]) -> ActionEvent:
     raw_pull = payload.get("pull_request")
     if not isinstance(raw_pull, dict):
-        # A ``pull_request`` event with no PR object is unusable: the zero event, not a
-        # guessed fork (a guess here would call an ordinary run read-only).
-        return ActionEvent(name=name, actor=_sender(payload))
+        # A decoded ``pull_request`` document with no PR object is just as unusable as one
+        # that would not decode: unknown provenance, so read-only (never a guessed fork).
+        return ActionEvent(
+            name=name,
+            actor=_sender(payload),
+            payload_unreadable=True,
+            read_only=True,
+        )
     pull = _object(raw_pull)
     base = _object(pull.get("base"))
     head = _object(pull.get("head"))

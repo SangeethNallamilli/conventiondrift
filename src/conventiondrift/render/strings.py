@@ -93,6 +93,10 @@ _HEAD_ONLY_WHY: Final = {
 _READ_ONLY: Final = {
     "fork": "The comment was skipped because the token is read-only (fork pull request).",
     "dependabot": "The comment was skipped because the token is read-only (Dependabot).",
+    "unreadable": (
+        "The comment was skipped because the token is read-only "
+        "(the pull request event could not be read)."
+    ),
 }
 
 
@@ -183,7 +187,7 @@ def error_policy_source_line(
     return "Policy source: default (none)"
 
 
-def read_only_line(reason: Literal["fork", "dependabot"]) -> str:
+def read_only_line(reason: Literal["fork", "dependabot", "unreadable"]) -> str:
     return _READ_ONLY[reason]
 
 

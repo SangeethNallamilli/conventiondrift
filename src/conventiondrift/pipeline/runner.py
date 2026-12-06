@@ -610,7 +610,9 @@ class _Run:
         return None
 
 
-def _read_only_reason(env: Mapping[str, str]) -> Literal["fork", "dependabot"] | None:
+def _read_only_reason(
+    env: Mapping[str, str],
+) -> Literal["fork", "dependabot", "unreadable"] | None:
     """The read-only reason the Action entry recorded, if any (AC-N3.6, AC-E.6, AC-E.24).
 
     One env key carries the decision across the entry boundary; only its two exact values
@@ -622,6 +624,8 @@ def _read_only_reason(env: Mapping[str, str]) -> Literal["fork", "dependabot"] |
         return "fork"
     if value == "dependabot":
         return "dependabot"
+    if value == "unreadable":
+        return "unreadable"
     return None
 
 

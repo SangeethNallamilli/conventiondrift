@@ -162,7 +162,11 @@ def test_the_head_is_the_events_head_not_github_sha(tmp_path: Path) -> None:
 
 
 def _assert_zero(event: ActionEvent, name: str = "") -> None:
-    assert event == ActionEvent(name=name)
+    """The zero event — and, for a pull request, the fail-closed read-only flags (AC-N3.6)."""
+    expected = ActionEvent(name=name)
+    if name == "pull_request":
+        expected = ActionEvent(name=name, payload_unreadable=True, read_only=True)
+    assert event == expected
 
 
 def test_a_missing_file_is_the_zero_event(tmp_path: Path) -> None:
@@ -239,3 +243,44 @@ def test_env_overrides_omits_a_zero_pr_number_and_empty_values(tmp_path: Path) -
 def test_env_overrides_on_the_zero_event_is_empty() -> None:
     assert ActionEvent().env_overrides() == {}
     assert all(value != "" for value in ActionEvent().env_overrides().values())
+
+
+# --- unreadable provenance: a PR whose payload cannot be read fails closed -------------------
+
+_UNUSABLE = ("missing", "invalid_json", "array", "oversized")
+
+
+def _unusable_payload(tmp_path: Path, kind: str) -> Path:
+    path = tmp_path / f"{kind}.json"
+    if kind == "invalid_json":
+        path.write_text("{not json", encoding="utf-8")
+    elif kind == "array":
+        path.write_text("[1, 2]", encoding="utf-8")
+    elif kind == "oversized":
+        path.write_bytes(b'{"padding": "' + b"x" * MAX_EVENT_BYTES + b'"}')
+    return path  # "missing": never created
+
+
+@pytest.mark.parametrize("kind", _UNUSABLE)
+def test_an_unreadable_pull_request_payload_is_read_only(tmp_path: Path, kind: str) -> None:
+    event = read_event(_env(_unusable_payload(tmp_path, kind), "pull_request"))
+    assert event.payload_unreadable is True
+    assert event.read_only is True
+
+
+@pytest.mark.parametrize("kind", _UNUSABLE)
+@pytest.mark.parametrize("name", ["push", "workflow_dispatch"])
+def test_an_unreadable_payload_on_another_event_is_not_read_only(
+    tmp_path: Path, kind: str, name: str
+) -> None:
+    event = read_event(_env(_unusable_payload(tmp_path, kind), name))
+    assert event.payload_unreadable is False
+    assert event.read_only is False
+
+
+def test_a_decoded_but_wrong_typed_pull_request_is_also_unreadable(tmp_path: Path) -> None:
+    """A document that decodes but has no PR object cannot prove its provenance either."""
+    payload = {"pull_request": "not-an-object", "sender": {"login": "alice"}}
+    event = read_event(_env(_write(tmp_path, payload), "pull_request"))
+    assert event.payload_unreadable is True
+    assert event.read_only is True

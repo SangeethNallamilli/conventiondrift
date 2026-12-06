@@ -50,7 +50,7 @@ def assemble(
     instruction_files: Sequence[InstructionFile],
     analyzer_python: str = sys.version.split()[0],
     head_kind: Literal["pr_head", "checkout"] | None = None,
-    read_only_reason: Literal["fork", "dependabot"] | None = None,
+    read_only_reason: Literal["fork", "dependabot", "unreadable"] | None = None,
     skipped: Sequence[SkippedFile] = (),
     conflicts: Sequence[Conflict] = (),
     markers: Sequence[tuple[str, int]] = (),

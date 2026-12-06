@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime
+from typing import Literal
 
 from conventiondrift.model import Case, ReportCounts, RuleResult, Verdict, Window
 from conventiondrift.render.context import RenderContext, WindowAnchor
@@ -102,7 +103,7 @@ def render_context(
     mode: str,
     analyzed_sha: str,
     head_kind: str | None,
-    read_only_reason: str | None,
+    read_only_reason: Literal["fork", "dependabot", "unreadable"] | None,
     analyzer_python: str,
     policy_source: str,
     window: Window,
@@ -113,7 +114,7 @@ def render_context(
         mode=mode,  # type: ignore[arg-type]
         analyzed_sha=analyzed_sha,
         head_kind=head_kind,  # type: ignore[arg-type]
-        read_only_reason=read_only_reason,  # type: ignore[arg-type]
+        read_only_reason=read_only_reason,
         analyzer_python=analyzer_python,
         policy_source=policy_source,  # type: ignore[arg-type]
         window_anchor=window_anchor(window, analyzed_sha),

@@ -11,7 +11,9 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
+import pytest
 from action_support import (
+    PR_NUMBER,
     REPO,
     artifacts,
     event,
@@ -23,6 +25,7 @@ from action_support import (
 )
 
 from conventiondrift import action
+from conventiondrift.event import ActionEvent
 from conventiondrift.render.strings import read_only_line
 from conventiondrift_testkit.fake_gh import FakeGitHub
 
@@ -135,3 +138,65 @@ def test_an_ordinary_pr_still_comments(tmp_path: Path) -> None:
     assert action.main(env=env, components=components) == 0
     assert _comment_posts(fake) == ["POST"]
     assert REPO in fake.writes()[0].url
+
+
+# --- an unreadable pull_request payload fails closed (AC-N3.6) ------------------------------
+
+
+def _unreadable_env(
+    tmp_path: Path, repo: Path, *, inputs: dict[str, str] | None = None
+) -> dict[str, str]:
+    """A writable-token compare run whose event payload cannot be read at all."""
+    env = runner_env(tmp_path / "run", repo, inputs=inputs)
+    env["GITHUB_EVENT_PATH"] = str(tmp_path / "run" / "absent.json")  # never written
+    env["GITHUB_BASE_SHA"] = rev(repo, "HEAD~1")
+    env["GITHUB_HEAD_SHA"] = rev(repo, "HEAD")
+    env["PR_NUMBER"] = str(PR_NUMBER)
+    return _writable(env)
+
+
+def test_an_unreadable_event_writes_nothing_to_github(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    fake = FakeGitHub(head_sha=rev(repo, "HEAD"))
+    env = _unreadable_env(tmp_path, repo)
+    assert action.main(env=env, components=fake.components(env=env, stdout=io.BytesIO())) == 0
+    assert fake.requests == []
+    # The report, the SARIF file, the outputs and the summary still happen.
+    assert "results.sarif" in artifacts(env)
+    assert Path(outputs(env)["report-path"]).is_file()
+    assert read_only_line("unreadable") in summary(env)
+
+
+def test_an_unreadable_event_keeps_its_verdict(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    fake = FakeGitHub(head_sha=rev(repo, "HEAD"))
+    env = _unreadable_env(tmp_path, repo, inputs={"fail-on": "new-stale"})
+    assert action.main(env=env, components=fake.components(env=env, stdout=io.BytesIO())) == 1
+    assert fake.requests == []
+    assert read_only_line("unreadable") in summary(env)
+
+
+def test_dependabot_wins_over_an_unreadable_payload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Precedence, asserted on the decision itself: a real payload cannot carry both.
+
+    With an unreadable payload the actor is unknown, so Dependabot + unreadable never
+    arrives from ``read_event``; the writer's order is still pinned here.
+    """
+    seen: dict[str, str] = {}
+
+    def fake_run(_argv: list[str], env: dict[str, str], **_kwargs: object) -> int:
+        seen.update(env)
+        return 0
+
+    monkeypatch.setattr(
+        action,
+        "read_event",
+        lambda _env: ActionEvent(actor=DEPENDABOT, payload_unreadable=True, read_only=True),
+    )
+    monkeypatch.setattr("conventiondrift.core.run", fake_run)
+    assert action.main(env={}) == 0
+    assert seen["CONVENTIONDRIFT_READ_ONLY"] == "dependabot"
+    # "Unreadable fork" is the same unreachable combination: the fork flag also comes from
+    # the payload, so there is no state in which both are known.

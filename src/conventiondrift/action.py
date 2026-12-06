@@ -58,9 +58,14 @@ def main(
     # The event wins over the environment: the merge-ref sha is never the head.
     merged = {**environ, **event.env_overrides()}
     # AC-N3.6 / AC-E.6 / AC-E.24: the one read-only decision, written once for the
-    # pipeline to read once. Dependabot wins over a fork when both apply.
+    # pipeline to read once. Precedence: Dependabot (always read-only), then an
+    # unreadable pull request (provenance unknown, so fail closed), then a fork.
+    # "Unreadable fork" cannot occur: an unreadable payload is also where the fork flag
+    # would come from, so there is nothing to distinguish.
     if event.actor == DEPENDABOT_ACTOR:
         merged["CONVENTIONDRIFT_READ_ONLY"] = "dependabot"
+    elif event.payload_unreadable:
+        merged["CONVENTIONDRIFT_READ_ONLY"] = "unreadable"
     elif event.is_fork:
         merged["CONVENTIONDRIFT_READ_ONLY"] = "fork"
     fail_on = merged.get("INPUT_FAIL_ON", "")
