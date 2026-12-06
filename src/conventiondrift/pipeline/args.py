@@ -14,12 +14,13 @@ from argparse import ArgumentParser
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Final, NoReturn
 
 if TYPE_CHECKING:
     from conventiondrift.core import UsageErrorOutcome
 
 __all__ = [
+    "SUGGEST_PRECEDENCE",
     "CliHelpRequested",
     "CliUsageError",
     "ParsedArgs",
@@ -28,6 +29,9 @@ __all__ = [
     "parse_args",
     "requested_command",
 ]
+
+SUGGEST_PRECEDENCE: Final = "suggest-precedence"
+"""AC-F8.1: the local subcommand that prints the precedence suggestion."""
 
 _VALID_FORMATS = ("text", "json", "sarif")
 _VALID_FAIL_ON = ("none", "new-stale", "any-stale")
@@ -41,7 +45,9 @@ class ParsedArgs:
     the parsed value once (single parser) and never scans ``argv`` again.
     """
 
-    repo: str
+    repo: str | None = None
+    """``--repo``; ``None`` only for a command that reads no repository (AC-F8.1)."""
+
     command: str | None = None
     base: str | None = None
     head: str | None = None
@@ -182,6 +188,13 @@ def build_parser() -> ArgumentParser:
     scan.add_argument("--history-days", type=int, default=None, help="history window in days")
     scan.add_argument("--stats-out", default=None, help="write statistics to file")
 
+    # suggest-precedence takes no repository and reads no pipeline input (AC-F8.1): it
+    # only prints a fixed suggestion, so it must parse from any cwd, git repo or not.
+    subparsers.add_parser(
+        SUGGEST_PRECEDENCE,
+        help="print a recommendation for documentation that disagrees with the code",
+    )
+
     return parser
 
 
@@ -239,23 +252,27 @@ def parse_args(argv: list[str]) -> ParsedArgs:
     # I-4: no subcommand is a usage error, not an AttributeError on ``ns.repo``.
     if getattr(ns, "command", None) is None:
         raise CliUsageError(
-            "the argument is missing: a subcommand (check or scan) must be specified"
+            "the argument is missing: a subcommand (check, scan or "
+            f"{SUGGEST_PRECEDENCE}) must be specified"
         )
+    # Only check and scan define the pipeline flags; suggest-precedence takes none, so
+    # every pipeline field is read with a default instead of failing on a missing
+    # attribute (AC-F8.1: no repository argument, no pipeline input).
     return ParsedArgs(
-        repo=ns.repo,
+        repo=getattr(ns, "repo", None),
         command=ns.command,
         base=getattr(ns, "base", None),
         head=getattr(ns, "head", None),
-        fail_on=ns.fail_on,
-        format=ns.format,
-        output=ns.output,
-        comment_out=ns.comment_out,
-        summary_out=ns.summary_out,
-        previous_comment=ns.previous_comment,
-        exclude=ns.exclude or [],
-        config=ns.config,
-        history_days=ns.history_days,
-        stats_out=ns.stats_out,
+        fail_on=getattr(ns, "fail_on", None),
+        format=getattr(ns, "format", "text"),
+        output=getattr(ns, "output", None),
+        comment_out=getattr(ns, "comment_out", None),
+        summary_out=getattr(ns, "summary_out", None),
+        previous_comment=getattr(ns, "previous_comment", None),
+        exclude=getattr(ns, "exclude", None) or [],
+        config=getattr(ns, "config", None),
+        history_days=getattr(ns, "history_days", None),
+        stats_out=getattr(ns, "stats_out", None),
     )
 
 
