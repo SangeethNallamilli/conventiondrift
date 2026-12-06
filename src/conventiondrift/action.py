@@ -30,7 +30,7 @@ from typing import Final, get_args
 from conventiondrift import core
 from conventiondrift.components import Components
 from conventiondrift.core import FailOn
-from conventiondrift.event import read_event
+from conventiondrift.event import DEPENDABOT_ACTOR, read_event
 
 __all__ = ["FAIL_ON_ERROR", "main"]
 
@@ -57,6 +57,12 @@ def main(
     event = read_event(environ)
     # The event wins over the environment: the merge-ref sha is never the head.
     merged = {**environ, **event.env_overrides()}
+    # AC-N3.6 / AC-E.6 / AC-E.24: the one read-only decision, written once for the
+    # pipeline to read once. Dependabot wins over a fork when both apply.
+    if event.actor == DEPENDABOT_ACTOR:
+        merged["CONVENTIONDRIFT_READ_ONLY"] = "dependabot"
+    elif event.is_fork:
+        merged["CONVENTIONDRIFT_READ_ONLY"] = "fork"
     fail_on = merged.get("INPUT_FAIL_ON", "")
     if fail_on and fail_on not in _VALID_FAIL_ON:
         sys.stderr.write(FAIL_ON_ERROR + "\n")
