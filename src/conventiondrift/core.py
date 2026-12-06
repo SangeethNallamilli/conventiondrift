@@ -169,6 +169,26 @@ class RunContext:
     config_known_present: bool = False
     internal_errors: tuple[InternalError, ...] = ()
 
+    def __setattr__(self, name: str, value: object) -> None:
+        """`config_known_present` is set once (SR-015 condition 1, D-PM-32).
+
+        The base-side read sets it exactly once per run. Once it is True the gate is
+        known and stays closed: a later write, including a write of False, raises
+        instead of silently opening the gate for an early crash (CR1). Writing False
+        while it is still False stays legal, so the one production write site works
+        whichever way the base side answered.
+        """
+        if name == "config_known_present" and getattr(self, "config_known_present", False):
+            raise AttributeError(
+                "config_known_present is set once: the base-config gate cannot be "
+                "cleared or rewritten after it is known (SR-015, D-PM-32)"
+            )
+        # ``super()`` cannot be used here: ``@dataclass(slots=True)`` rebuilds the class to
+        # add ``__slots__``, which leaves the zero-argument form's cell pointing at the
+        # replaced class ("obj must be an instance or subtype of type"). The only base is
+        # ``object``.
+        object.__setattr__(self, name, value)
+
 
 def _pipeline(
     argv: list[str],
