@@ -2,10 +2,8 @@
 
 On the normal path T-031 must reject a bad --fail-on before error_fail_on() is
 consulted. error_fail_on("bogus", "none") would otherwise return the already-read
-base value "none" and exit 0. This is a strict xfail until T-031 lands
-(XFAIL_T031). The assertions require the I-4 usage-error shape and a message
-that lists the valid values, so the T-001 skeleton's generic exit 2 does not
-xpass.
+base value "none" and exit 0. The assertions require the I-4 usage-error shape and
+a message that lists the valid values.
 """
 
 from __future__ import annotations
@@ -20,8 +18,6 @@ import pytest
 
 from conventiondrift.core import FailOn
 from fixtures.gitrepo import GitRepo
-
-XFAIL_T031 = pytest.mark.xfail(strict=True, reason="needs T-031 I-4 parsing")
 
 # AC-F9.1 / I-4: the message must list these three values. Pin the code's
 # FailOn literal to that list (D-TL-25).

@@ -14,12 +14,6 @@ I-4 says:
     usage error"; the synopsis also fixes the `--format` values and `--history-days N`.
   * On a usage error stdout stays empty, stderr gets the usage line then one line
     `conventiondrift: error: <message>`, and no file is written (`--stats-out` included).
-
-Strict xfails are already in place. When the named task lands, remove the marker
-so the case becomes a real assertion (leaving it would XPASS and fail the suite):
-
-  * T-031: remove `XFAIL_T031` from
-    `test_cli_contract_check_committed_repo_exits_0_or_1` (IC-I4.7; positive control).
 """
 
 from __future__ import annotations
@@ -47,7 +41,6 @@ from fixtures.gitrepo import GitRepo, days_before
 T = dt.datetime(2026, 12, 4, 12, 0, tzinfo=dt.UTC)
 
 TIMEOUT_S = 60
-XFAIL_T031 = pytest.mark.xfail(strict=True, reason="needs T-031 I-4 parsing")
 
 
 def _console_script() -> list[str]:

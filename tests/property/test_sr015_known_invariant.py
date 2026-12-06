@@ -5,8 +5,8 @@ Once RunContext.config_known_present is set, run() must exit 3 on an early
 crash, whatever argv, env or head-side data say.
 
 The field is also set-once: a later write of False must not open the gate
-(CR1: a stand-in that cleared it got exit 0). Those two assertions are T-028
-behaviour and are strict xfails until T-028 lands.
+(CR1: a stand-in that cleared it got exit 0). `RunContext` now enforces that
+itself, so both assertions below are plain, non-xfail assertions.
 """
 
 from __future__ import annotations
@@ -28,8 +28,6 @@ PLANTED = "ghp_FAKE0000 /home/runner/key.pem planted-token"
 # literal to that list (D-TL-25) so a drifted constant fails this module.
 SPEC_FAIL_ON: tuple[str, ...] = ("none", "new-stale", "any-stale")
 assert get_args(FailOn) == SPEC_FAIL_ON
-
-XFAIL_T028 = pytest.mark.xfail(strict=True, reason="needs T-028 set-once config_known_present")
 
 argv_strat = st.lists(
     st.sampled_from(
@@ -111,7 +109,6 @@ def test_known_gate_stays_closed_against_argv_env_and_head(
     assert rc == 3
 
 
-@XFAIL_T028
 def test_config_known_present_is_set_once() -> None:
     """Once True, the flag must not be writable back to False (CR1 / SR-015 / T-028)."""
     context = RunContext()
@@ -121,7 +118,6 @@ def test_config_known_present_is_set_once() -> None:
     assert context.config_known_present is True
 
 
-@XFAIL_T028
 def test_clearing_known_after_set_must_not_open_the_gate() -> None:
     """CR1 repro: a stand-in that cleared the flag must not flip the early-crash exit to 0."""
     _install_pipeline({"config_known_present": True}, then_clear=True)
