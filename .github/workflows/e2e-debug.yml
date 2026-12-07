@@ -1,5 +1,7 @@
 name: e2e debug
-on: workflow_dispatch
+on:
+  push:
+    branches: [tmp/e2e-debug]
 permissions:
   contents: read
 jobs:
