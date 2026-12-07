@@ -252,7 +252,9 @@ def run(
         # changes the exit status.
         write_internal_errors(context.internal_errors, entry=entry, env=env)
     # CLI: render usage errors to stderr (I-4 exit 2).
-    if isinstance(outcome, UsageErrorOutcome) and entry == "cli":
+    if isinstance(outcome, UsageErrorOutcome):  # TEMP: render on every entry
+        import sys as _sys
+        _sys.stderr.write(f"TEMP usage error: {outcome.message!r}\n")
         from conventiondrift.render.usage import render_usage_error
 
         render_usage_error(outcome)

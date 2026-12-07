@@ -45,13 +45,6 @@ runs:
         INPUT_PATHS: ${{ inputs.paths }}
         INPUT_EXCLUDE: ${{ inputs.exclude }}
       run: |
-        set -uo pipefail
-        echo "ap_len=${#GITHUB_ACTION_PATH} pwd_len=${#PWD}"
+        set -euo pipefail
         PY="$(bash "$GITHUB_ACTION_PATH/entry/pick-python.sh")"
-        echo "picker_rc=$? py_len=${#PY}"
-        set +e
-        "$PY" -I "$GITHUB_ACTION_PATH/entry/cd_action.py" 2>"$RUNNER_TEMP/launcher.err"
-        rc=$?
-        echo "launcher_rc=$rc err_bytes=$(wc -c <"$RUNNER_TEMP/launcher.err")"
-        sed -E 's#(/[^ :]*)+#<P>#g' "$RUNNER_TEMP/launcher.err" | head -5
-        exit "$rc"
+        "$PY" -I "$GITHUB_ACTION_PATH/entry/cd_action.py"
