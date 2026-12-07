@@ -542,3 +542,26 @@ def test_internal_gate_is_not_presented_as_a_configured_fail_on(
     for text in (error.component, error.message, out, err):
         assert "fail-on" not in text
         assert "new-stale" not in text
+
+
+def test_an_action_usage_error_prints_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The Action entry has no synopsis, so one error line is the whole output (I-4)."""
+    message = "the head revision could not be resolved"
+    monkeypatch.setattr(core, "_pipeline", lambda *_a, **_k: UsageErrorOutcome(message=message))
+    assert run([], {}, entry="action") == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert err == f"conventiondrift: error: {message}\n"
+    assert "usage:" not in err
+
+
+def test_an_action_usage_error_with_no_message_prints_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The single-newline legacy is the CLI's; the Action entry writes nothing."""
+    monkeypatch.setattr(core, "_pipeline", lambda *_a, **_k: UsageErrorOutcome())
+    assert run([], {}, entry="action") == 2
+    out, err = capsys.readouterr()
+    assert (out, err) == ("", "")

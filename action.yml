@@ -1,0 +1,50 @@
+name: Convention Drift
+description: Report where a pull request's code disagrees with the repository's instruction files.
+inputs:
+  fail-on:
+    description: Which finding fails the run - none, new-stale or any-stale. Empty uses the policy default.
+    default: ""
+  comment:
+    description: Update the pull request comment with this run's result.
+    default: "true"
+  sarif:
+    description: Upload a SARIF report to code scanning.
+    default: "true"
+  history-days:
+    description: Length of the history window in days. Empty uses the policy default.
+    default: ""
+  paths:
+    description: Comma-separated repository paths to analyse. Empty analyses the whole repository.
+    default: ""
+  exclude:
+    description: Comma-separated glob patterns to leave out. Empty adds nothing to the policy.
+    default: ""
+outputs:
+  stale-count:
+    description: Number of stale rules after this pull request.
+    value: ${{ steps.cd.outputs.stale-count }}
+  new-stale-count:
+    description: Number of stale rules this pull request caused.
+    value: ${{ steps.cd.outputs.new-stale-count }}
+  report-path:
+    description: Path of the JSON report written for this run.
+    value: ${{ steps.cd.outputs.report-path }}
+  sarif-path:
+    description: Path of the SARIF report written for this run.
+    value: ${{ steps.cd.outputs.sarif-path }}
+runs:
+  using: composite
+  steps:
+    - id: cd
+      shell: bash
+      env:
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_HISTORY_DAYS: ${{ inputs.history-days }}
+        INPUT_PATHS: ${{ inputs.paths }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+      run: |
+        set -euo pipefail
+        PY="$(bash "$GITHUB_ACTION_PATH/entry/pick-python.sh")"
+        "$PY" -I "$GITHUB_ACTION_PATH/entry/cd_action.py"

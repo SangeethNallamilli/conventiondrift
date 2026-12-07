@@ -1,8 +1,9 @@
 # Changes to CI and the Action entry point need the repo owner's review.
 /.github/workflows/ @SangeethNallamilli
 /action.yml @SangeethNallamilli
+/entry/ @SangeethNallamilli
 /.github/CODEOWNERS @SangeethNallamilli
-# Supply chain and security docs (SR, 2026-11-12). Add /entry/ once it exists (T-24).
+# Supply chain and security docs (SR, 2026-11-12); the Action launcher is in /entry/ (T-24).
 /pyproject.toml @SangeethNallamilli
 /requirements/ @SangeethNallamilli
 /src/conventiondrift/_vendor/ @SangeethNallamilli

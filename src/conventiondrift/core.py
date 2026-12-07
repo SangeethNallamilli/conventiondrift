@@ -251,9 +251,16 @@ def run(
         # A-8: the minimal fallback writer, for both entries. It never raises and never
         # changes the exit status.
         write_internal_errors(context.internal_errors, entry=entry, env=env)
-    # CLI: render usage errors to stderr (I-4 exit 2).
-    if isinstance(outcome, UsageErrorOutcome) and entry == "cli":
-        from conventiondrift.render.usage import render_usage_error
+    # Usage errors reach stderr on both entries (I-4 exit 2): the CLI gets its synopsis and
+    # the error line, the Action the one error line (it has no subcommand to name).
+    if isinstance(outcome, UsageErrorOutcome):
+        from conventiondrift.render.usage import (
+            render_action_usage_error,
+            render_usage_error,
+        )
 
-        render_usage_error(outcome)
+        if entry == "cli":
+            render_usage_error(outcome)
+        else:
+            render_action_usage_error(outcome)
     return exit_code(outcome)
