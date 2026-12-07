@@ -507,3 +507,48 @@ def test_a_symlinked_interpreter_outside_the_workspace_is_accepted(tmp_path: Pat
     proc = _run(tmp_path, env, cwd=workspace)
     assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
     assert "real-media" in proc.stdout, proc.stdout
+
+
+# --- a version directory is only as good as its best working interpreter -------------------
+
+
+def test_a_broken_python3_does_not_cost_a_working_python(tmp_path: Path) -> None:
+    """``bin/python3`` exits non-zero; ``bin/python`` beside it still answers 3.11."""
+    cache = _cache(tmp_path)
+    broken = cache / "Python" / "3.12.4" / "bin" / "python3"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    broken.chmod(0o755)
+    _stub_with(cache / "Python" / "3.12.4" / "bin" / "python", 'printf "3.11"\n')
+    chosen = _selected(tmp_path, cache=cache)
+    assert "3.12.4" in chosen, chosen
+    assert chosen.endswith("bin/python"), chosen
+
+
+def test_a_too_old_python3_falls_through_to_python(tmp_path: Path) -> None:
+    cache = _cache(tmp_path)
+    _stub_with(cache / "Python" / "3.12.4" / "bin" / "python3", 'printf "3.10"\n')
+    _stub_with(cache / "Python" / "3.12.4" / "bin" / "python", 'printf "3.12"\n')
+    chosen = _selected(tmp_path, cache=cache)
+    assert "3.12.4" in chosen, chosen
+    assert chosen.endswith("bin/python"), chosen
+
+
+def test_a_fully_broken_version_falls_through_to_the_next(tmp_path: Path) -> None:
+    cache = _cache(tmp_path)
+    _stub_with(cache / "Python" / "3.12.4" / "bin" / "python3", 'printf "3.10"\n')
+    _stub_with(cache / "Python" / "3.12.4" / "bin" / "python", "#!/bin/sh\nexit 1\n")
+    working = _version_dir(cache, "3.11.9", "3.11")
+    chosen = _selected(tmp_path, cache=cache)
+    assert "3.11.9" in chosen, chosen
+    assert "3.12.4" not in chosen, chosen
+    assert chosen.endswith("bin/python3"), (chosen, working)
+
+
+def test_the_documented_binary_order_is_unchanged(tmp_path: Path) -> None:
+    """Both names work: ``bin/python3`` still wins over ``bin/python``."""
+    cache = _cache(tmp_path)
+    _stub_with(cache / "Python" / "3.12.4" / "bin" / "python3", 'printf "3.12"\n')
+    _stub_with(cache / "Python" / "3.12.4" / "bin" / "python", 'printf "3.11"\n')
+    chosen = _selected(tmp_path, cache=cache)
+    assert chosen.endswith("bin/python3"), chosen

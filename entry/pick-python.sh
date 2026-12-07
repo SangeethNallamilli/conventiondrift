@@ -36,7 +36,7 @@ fail() {
   exit 2
 }
 
-# The interpreter inside one version directory, or nothing.
+# The interpreter inside one version directory that actually answers as 3.11+, or nothing.
 interpreter_in() {
   local dir="$1" name
   # Flat POSIX/Windows names first, then the architecture-qualified layouts the runner
@@ -46,7 +46,10 @@ interpreter_in() {
     bin/python3 bin/python python3.exe python.exe \
     x64/bin/python3 x64/bin/python x64/python3.exe x64/python.exe \
     arm64/bin/python3 arm64/bin/python arm64/python3.exe arm64/python.exe; do
-    if [ -f "$dir/$name" ] && [ -x "$dir/$name" ]; then
+    # Probe inside the loop: a broken, stubbed or too-old ``bin/python3`` must not cost
+    # the whole version directory when ``bin/python`` beside it is a working 3.11. The
+    # version always comes from the interpreter's own ``-I`` answer, never the name.
+    if [ -f "$dir/$name" ] && [ -x "$dir/$name" ] && interpreter_is_new_enough "$dir/$name"; then
       printf '%s\n' "$dir/$name"
       return 0
     fi
@@ -125,8 +128,9 @@ if [ -n "$cache" ] && [ -d "$cache/Python" ]; then
     name="${candidate##*/}"
     # Exactly 3.<digits>.<digits>: not 3.12, not 3.12.4.1, not v3.12.4, not 3.12.4-rc1.
     [[ "$name" =~ ^3\.[0-9]+\.[0-9]+$ ]] || continue
+    # ``interpreter_in`` already probed the binary it returns, so there is no second
+    # probe here; the returned path is the one to use.
     interp="$(interpreter_in "$candidate")" || continue
-    interpreter_is_new_enough "$interp" || continue
     key="$(version_key "$name")"
     if [ -z "$found_path" ] || [ "$key" -gt "$found_key" ]; then
       found_path="$interp"
