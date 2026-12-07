@@ -6,10 +6,20 @@ runs:
     - id: cd
       shell: bash
       run: |
-        set -euxo pipefail
-        echo "GITHUB_ACTION_PATH=[${GITHUB_ACTION_PATH-<UNSET>}]"
-        echo "PWD=[$PWD]"
-        echo "ACTION_ROOT=[${ACTION_ROOT}]"
-        PY="$(bash "${ACTION_ROOT}/entry/pick-python.sh")"
-        echo "PY=[$PY]"
-        "$PY" -I "${ACTION_ROOT}/entry/cd_action.py"
+        set -uo pipefail
+        echo "pwd_len=${#PWD}"
+        python - <<'PYEOF'
+import json, os
+path = os.environ.get("GITHUB_EVENT_PATH", "")
+print("event_path_len", len(path))
+try:
+    payload = json.load(open(path, encoding="utf-8"))
+except Exception as exc:
+    print("event unreadable", type(exc).__name__)
+else:
+    repo = (payload.get("pull_request") or {}).get("head", {}).get("repo") or {}
+    print("event_head_repo", repo.get("full_name"))
+    print("event_number", (payload.get("pull_request") or {}).get("number"))
+    print("event_action", payload.get("action"))
+print("workspace_len", len(os.environ.get("GITHUB_WORKSPACE", "")))
+PYEOF
