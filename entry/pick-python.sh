@@ -37,11 +37,13 @@ fail() {
 # The interpreter inside one version directory, or nothing.
 interpreter_in() {
   local dir="$1" name
-  # Flat POSIX/Windows names first, then the layout actions/setup-python uses on
-  # Windows (<version>/x64/python.exe), so a cached Windows build is not skipped.
+  # Flat POSIX/Windows names first, then the architecture-qualified layouts the runner
+  # tool cache uses: <version>/x64/... on Intel and <version>/arm64/... on ARM64 runners
+  # (both spellings exist for the Windows `.exe` names too).
   for name in \
     bin/python3 bin/python python3.exe python.exe \
-    x64/bin/python3 x64/bin/python x64/python3.exe x64/python.exe; do
+    x64/bin/python3 x64/bin/python x64/python3.exe x64/python.exe \
+    arm64/bin/python3 arm64/bin/python arm64/python3.exe arm64/python.exe; do
     if [ -f "$dir/$name" ] && [ -x "$dir/$name" ]; then
       printf '%s\n' "$dir/$name"
       return 0

@@ -316,3 +316,21 @@ def test_a_repository_readlink_is_never_used(tmp_path: Path) -> None:
     assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
     assert "bin" in proc.stdout, proc.stdout
     assert not marker.exists(), "the repository's readlink executed"
+
+
+def test_the_arm64_cache_layout_is_probed(tmp_path: Path) -> None:
+    """ARM64 runners hold ``<version>/arm64/`` in the tool cache, not ``x64``."""
+    cache = _cache(tmp_path)
+    _stub_with(cache / "Python" / "3.13.2" / "arm64" / "bin" / "python3", 'printf "3.12"\n')
+    chosen = _selected(tmp_path, cache=cache)
+    assert "3.13.2" in chosen, chosen
+    assert "arm64" in chosen, chosen
+
+
+def test_an_arm64_candidate_reporting_older_python_is_skipped(tmp_path: Path) -> None:
+    cache = _cache(tmp_path)
+    _stub_with(cache / "Python" / "3.13.2" / "arm64" / "bin" / "python3", 'printf "3.10"\n')
+    _stub_with(cache / "Python" / "3.11.9" / "x64" / "bin" / "python3", 'printf "3.11"\n')
+    chosen = _selected(tmp_path, cache=cache)
+    assert "3.11.9" in chosen, chosen
+    assert "3.13.2" not in chosen, chosen
