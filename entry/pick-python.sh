@@ -17,7 +17,9 @@
 # file is created anywhere.
 # The only external commands it runs are `command -v` (a builtin), `command -p readlink`
 # (resolved from the system default PATH, never the repository's) and the candidate
-# interpreter itself; everything else is a shell builtin.
+# interpreter itself; everything else is a shell builtin. `BASH_ENV` is
+# workflow-environment level and is not read or set by this script or by action.yml, so
+# that is the outer limit of what the script can guarantee.
 # No network, no pip, no download. Bash 3.2-compatible (macOS): no associative arrays,
 # no mapfile, no ${var,,}; IFS is left untouched; nothing is eval'd.
 #
@@ -130,6 +132,14 @@ fi
 workspace_real=""
 if [ -n "${GITHUB_WORKSPACE:-}" ]; then
   workspace_real="$(resolve_path "$GITHUB_WORKSPACE" 2>/dev/null || true)"
+  # Normalise the shape before comparing: a trailing slash (or "/" itself) would turn the
+  # prefix patterns below into "…/ws//*" and let a repo-local candidate through.
+  workspace_real="${workspace_real%/}"
+  # An empty result, or the filesystem root, means "no useful workspace": keeping it would
+  # reject every candidate, including the system interpreter, so the check is dropped.
+  case "$workspace_real" in
+    "" | /) workspace_real="" ;;
+  esac
 fi
 
 if [ -z "$found_path" ]; then

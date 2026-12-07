@@ -334,3 +334,63 @@ def test_an_arm64_candidate_reporting_older_python_is_skipped(tmp_path: Path) ->
     chosen = _selected(tmp_path, cache=cache)
     assert "3.11.9" in chosen, chosen
     assert "3.13.2" not in chosen, chosen
+
+
+# --- the workspace check must not depend on the variable's shape ---------------------------
+
+
+def _repo_with_interpreter(tmp_path: Path, version: str = "3.12") -> tuple[Path, Path]:
+    """A checkout holding an executable ``python3`` that records being run."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    marker = tmp_path / "repo-python-ran"
+    _stub_with(repo / "python3", f'printf "{version}"\n' + f"touch {str(marker)!r}\n")
+    return repo, marker
+
+
+@pytest.mark.parametrize("shape", ["trailing-slash"])
+def test_a_trailing_slash_workspace_does_not_disable_the_rejection(
+    tmp_path: Path, shape: str
+) -> None:
+    repo, marker = _repo_with_interpreter(tmp_path)
+    env = _env(tmp_path, cache=None, path_dirs=[], workspace=repo)
+    env["GITHUB_WORKSPACE"] = repo.as_posix() + "/"
+    proc = _run(tmp_path, env, cwd=repo)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    assert proc.stderr == NO_PYTHON
+    assert not marker.exists(), "the repository's interpreter executed"
+
+
+def test_a_root_workspace_does_not_refuse_every_candidate(tmp_path: Path) -> None:
+    """``/`` as the workspace must not reject the system interpreter as well."""
+    repo, marker = _repo_with_interpreter(tmp_path)
+    bindir = tmp_path / "bin"
+    _stub_with(bindir / "python3", 'printf "3.11"\n')
+    env = _env(tmp_path, cache=None, path_dirs=[])
+    env["PATH"] = os.pathsep.join([bindir.as_posix(), repo.as_posix()])
+    env["GITHUB_WORKSPACE"] = "/"
+    proc = _run(tmp_path, env, cwd=repo)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert "bin" in proc.stdout, proc.stdout
+    assert str(repo) not in proc.stdout, proc.stdout
+    assert not marker.exists(), "the repository's interpreter executed"
+
+
+@pytest.mark.parametrize("workspace", ["", None])
+def test_an_empty_or_unset_workspace_still_selects_normally(
+    tmp_path: Path, workspace: str | None
+) -> None:
+    repo, _marker = _repo_with_interpreter(tmp_path)
+    bindir = tmp_path / "bin"
+    _stub_with(bindir / "python3", 'printf "3.11"\n')
+    env = _env(tmp_path, cache=None, path_dirs=[bindir])
+    if workspace is None:
+        env.pop("GITHUB_WORKSPACE", None)
+    else:
+        env["GITHUB_WORKSPACE"] = workspace
+    chosen = _selected(tmp_path, cache=None, path_dirs=[bindir])
+    env_chosen = _run(tmp_path, env)
+    assert env_chosen.returncode == 0, (env_chosen.returncode, env_chosen.stderr)
+    assert "bin" in env_chosen.stdout, env_chosen.stdout
+    assert chosen  # the plain case still selects
