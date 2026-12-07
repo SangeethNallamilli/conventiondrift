@@ -842,25 +842,46 @@ jobs:
         run: |
           set -euo pipefail
           count="$(python - <<'COUNT'
-          import json, os, urllib.request
+          import json, os, urllib.error, urllib.request
 
-          # conventiondrift.model.STICKY_COMMENT_MARKER (I-3): line 1 of every comment we write.
+          # conventiondrift.model.STICKY_COMMENT_MARKER (I-3): line 1 of every comment we
+          # write, and github.BOT_LOGIN / BOT_TYPE plus github.is_ours' issue_url rule: a
+          # comment only counts when OUR app wrote it. A contributor can post a
+          # marker-prefixed comment, and a human's marker comment must not satisfy this.
           marker = "<!-- conventiondrift:sticky v1 -->"
-          url = (
-              f"https://api.github.com/repos/{os.environ['REPO']}"
-              f"/issues/{os.environ['PR_NUMBER']}/comments?per_page=100"
-          )
-          request = urllib.request.Request(
-              url,
-              headers={
-                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
-                  "Accept": "application/vnd.github+json",
-                  "X-GitHub-Api-Version": "2022-11-28",
-              },
-          )
-          with urllib.request.urlopen(request, timeout=20) as response:
-              comments = json.load(response)
-          print(len([c for c in comments if str(c.get("body", "")).startswith(marker)]))
+          bot_login, bot_type = "github-actions[bot]", "Bot"
+          repo, number = os.environ["REPO"], os.environ["PR_NUMBER"]
+          headers = {
+              "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def ours(comment):
+              user = comment.get("user") or {}
+              issue_url = comment.get("issue_url") or ""
+              return (
+                  user.get("login") == bot_login
+                  and user.get("type") == bot_type
+                  and str(comment.get("body", "")).startswith(marker)
+                  and issue_url.casefold().endswith(f"/repos/{repo}/issues/{number}".casefold())
+              )
+
+          total = 0
+          page = 1
+          while True:
+              url = (
+                  f"https://api.github.com/repos/{repo}/issues/{number}/comments"
+                  f"?per_page=100&page={page}"
+              )
+              request = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  batch = json.load(response)
+              total += len([c for c in batch if ours(c)])
+              if len(batch) < 100:
+                  break
+              page += 1
+          print(total)
           COUNT
           )"
           echo "sticky comments before the write steps: ${count}"
@@ -950,13 +971,36 @@ jobs:
               raise SystemExit("results.sarif has no runs entry")
           print(f"ok: sarif-path={sarif_path} parses with {len(runs)} run(s)")
 
-          # Update, not duplicate: exactly one comment carries the marker, after two runs.
-          query = (
-              f"https://api.github.com/repos/{repo}/issues/{number}/comments?per_page=100"
-          )
-          with get(query) as response:
-              comments = json.load(response)
-          marked = [c for c in comments if str(c.get("body", "")).startswith(marker)]
+          # Update, not duplicate: exactly one comment carries the marker AND was written by
+          # our app, after two runs. Identity is part of the rule (github.is_ours): a
+          # contributor can post a marker-prefixed comment, and a human's marker comment must
+          # not satisfy the assertion without the Action having published. Both list queries
+          # paginate, so a comment beyond the first page is neither missed nor able to hide a
+          # duplicate.
+          bot_login, bot_type = "github-actions[bot]", "Bot"
+
+          def ours(comment):
+              user = comment.get("user") or {}
+              issue_url = comment.get("issue_url") or ""
+              return (
+                  user.get("login") == bot_login
+                  and user.get("type") == bot_type
+                  and str(comment.get("body", "")).startswith(marker)
+                  and issue_url.casefold().endswith(f"/repos/{repo}/issues/{number}".casefold())
+              )
+
+          marked = []
+          page = 1
+          while True:
+              with get(
+                  f"https://api.github.com/repos/{repo}/issues/{number}/comments"
+                  f"?per_page=100&page={page}"
+              ) as response:
+                  batch = json.load(response)
+              marked.extend([c for c in batch if ours(c)])
+              if len(batch) < 100:
+                  break
+              page += 1
           print(f"sticky comments before: {os.environ['BEFORE_COUNT']}, after: {len(marked)}")
           if len(marked) != 1:
               # Probe the two things the Action would have needed: the PR head it compares
