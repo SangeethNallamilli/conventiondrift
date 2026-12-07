@@ -1,0 +1,16 @@
+name: probe
+description: temporary diagnostic for the action-e2e job
+runs:
+  using: composite
+  steps:
+    - id: env
+      shell: bash
+      run: |
+        set -uo pipefail
+        echo "GITHUB_ACTION_PATH is [${GITHUB_ACTION_PATH:-<UNSET>}]"
+        echo "--- tool cache candidates ---"
+        echo "RUNNER_TOOL_CACHE=[${RUNNER_TOOL_CACHE:-<UNSET>}] AGENT_TOOLSDIRECTORY=[${AGENT_TOOLSDIRECTORY:-<UNSET>}]"
+        ls "${RUNNER_TOOL_CACHE:-/nonexistent}/Python" 2>&1 | head -5
+        echo "--- picker, traced ---"
+        bash -x "${GITHUB_ACTION_PATH:-.}/entry/pick-python.sh"
+        echo "picker_rc=$?"
