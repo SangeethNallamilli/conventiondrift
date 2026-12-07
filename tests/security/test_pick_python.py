@@ -443,3 +443,67 @@ def test_every_root_spelling_uses_a_tool_cache_candidate(tmp_path: Path, shape: 
     assert "3.12.4" in proc.stdout, proc.stdout
     assert str(repo) not in proc.stdout, proc.stdout
     assert not marker.exists(), f"the repository's interpreter executed for {shape!r}"
+
+
+# --- canonical on both sides: a symlinked prefix must not defeat the comparison -------------
+
+
+def _symlinked_workspace(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """``real/ws`` reachable as ``link/ws``: the workspace path traverses a symlink."""
+    real = tmp_path / "real"
+    repo = real / "ws"
+    repo.mkdir(parents=True)
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - Windows without symlinks
+        pytest.skip(f"symlinks unavailable here: {exc}")
+    marker = tmp_path / "repo-python-ran"
+    _stub_with(repo / "python3", 'printf "3.12"\n' + f"touch {str(marker)!r}\n")
+    return link / "ws", repo, marker
+
+
+@pytest.mark.parametrize("trailing", ["", "/"])
+def test_a_symlinked_prefix_workspace_still_rejects_a_repo_interpreter(
+    tmp_path: Path, trailing: str
+) -> None:
+    via_link, _real, marker = _symlinked_workspace(tmp_path)
+    env = _env(tmp_path, cache=None, path_dirs=[])
+    env["PATH"] = os.pathsep.join([via_link.as_posix()])
+    env["GITHUB_WORKSPACE"] = via_link.as_posix() + trailing
+    proc = _run(tmp_path, env, cwd=via_link)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    assert proc.stderr == NO_PYTHON
+    assert not marker.exists(), "the repository's interpreter executed"
+
+
+def test_a_symlinked_prefix_workspace_uses_the_cache(tmp_path: Path) -> None:
+    via_link, _real, marker = _symlinked_workspace(tmp_path)
+    cache = _cache(tmp_path)
+    _version_dir(cache, "3.12.4", "3.12")
+    env = _env(tmp_path, cache=cache, path_dirs=[])
+    env["PATH"] = os.pathsep.join([via_link.as_posix()])
+    env["GITHUB_WORKSPACE"] = via_link.as_posix()
+    proc = _run(tmp_path, env, cwd=via_link)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert "3.12.4" in proc.stdout, proc.stdout
+    assert not marker.exists(), "the repository's interpreter executed"
+
+
+def test_a_symlinked_interpreter_outside_the_workspace_is_accepted(tmp_path: Path) -> None:
+    """A legitimate symlinked interpreter (e.g. a venv link) must still be usable."""
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    real_bin = tmp_path / "real-media"
+    _stub_with(real_bin / "python3.11", 'printf "3.11"\n')
+    alias_dir = tmp_path / "aliases"
+    alias_dir.mkdir()
+    try:
+        (alias_dir / "python3").symlink_to(real_bin / "python3.11")
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - Windows without symlinks
+        pytest.skip(f"symlinks unavailable here: {exc}")
+    env = _env(tmp_path, cache=None, path_dirs=[alias_dir], workspace=workspace)
+    proc = _run(tmp_path, env, cwd=workspace)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert "real-media" in proc.stdout, proc.stdout
