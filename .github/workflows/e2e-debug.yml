@@ -4,6 +4,11 @@ on:
     branches: [tmp/e2e-debug]
 permissions:
   contents: read
+env:
+  PYTHONHASHSEED: "0"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  HYPOTHESIS_SEED: "20261112"
+  UV_VERSION: "0.13.7"
 jobs:
   replica:
     # T-030: run our own Action the way a user does - `uses: ./` through action.yml's
