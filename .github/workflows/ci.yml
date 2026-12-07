@@ -900,7 +900,7 @@ jobs:
             INPUT_FAIL_ON=none INPUT_COMMENT=true INPUT_SARIF=false \
             "$PY" -I - <<'PY' || true
           import os, sys
-          sys.path.insert(0, os.path.join(os.environ["GITHUB_ACTION_PATH"], "src"))
+          sys.path.insert(0, os.path.join(os.getcwd(), "src"))
           import conventiondrift.pipeline.runner as runner
           orig = runner.publish
           def traced(*a, **k):
