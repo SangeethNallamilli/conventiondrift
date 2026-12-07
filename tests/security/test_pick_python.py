@@ -56,12 +56,18 @@ def _version_dir(cache: Path, name: str, version: str) -> Path:
     return _stub(cache / "Python" / name / "bin" / "python3", version)
 
 
-def _env(tmp_path: Path, *, cache: Path | None, path_dirs: list[Path]) -> dict[str, str]:
+def _env(
+    tmp_path: Path,
+    *,
+    cache: Path | None,
+    path_dirs: list[Path],
+    workspace: Path | None = None,
+) -> dict[str, str]:
     """An explicit environment: no inherited PATH, no inherited tool cache."""
     empty = tmp_path / "empty-bin"
     empty.mkdir(exist_ok=True)
     dirs = [*path_dirs, empty]
-    return {
+    env = {
         "PATH": os.pathsep.join(directory.as_posix() for directory in dirs),
         # as_posix(): Git Bash reads a Windows path with forward slashes as-is.
         "RUNNER_TOOL_CACHE": cache.as_posix() if cache is not None else "",
@@ -70,6 +76,9 @@ def _env(tmp_path: Path, *, cache: Path | None, path_dirs: list[Path]) -> dict[s
         "GITHUB_PATH": str(tmp_path / "github_path"),
         "GITHUB_OUTPUT": str(tmp_path / "github_output"),
     }
+    if workspace is not None:
+        env["GITHUB_WORKSPACE"] = workspace.as_posix()
+    return env
 
 
 def _run(
@@ -248,3 +257,62 @@ def test_a_relative_path_hit_is_never_chosen(tmp_path: Path) -> None:
     assert proc.stdout == ""
     assert proc.stderr == NO_PYTHON
     assert not marker.exists(), "the repository-local stub was executed"
+
+
+# --- platform traps the plain stubs cannot see ---------------------------------------------
+
+
+def _stub_with(path: Path, body: str) -> Path:
+    """A stub whose shell body is given verbatim, for newline and marker cases."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize("trailer", ["\\r\\n", "\\r"])
+def test_a_windows_line_ending_still_parses(tmp_path: Path, trailer: str) -> None:
+    """A real Windows interpreter writes CRLF; the CR must not reject it."""
+    cache = _cache(tmp_path)
+    _stub_with(cache / "Python" / "3.12.4" / "bin" / "python3", f'printf "3.12{trailer}"\n')
+    chosen = _selected(tmp_path, cache=cache)
+    assert "3.12.4" in chosen, chosen
+
+
+def test_the_windows_x64_cache_layout_is_probed(tmp_path: Path) -> None:
+    """actions/setup-python puts Windows builds under <version>/x64/."""
+    cache = _cache(tmp_path)
+    _stub_with(cache / "Python" / "3.12.4" / "x64" / "python.exe", 'printf "3.12"\n')
+    chosen = _selected(tmp_path, cache=cache)
+    assert "3.12.4" in chosen, chosen
+    assert chosen.endswith("python.exe"), chosen
+
+
+def test_an_interpreter_inside_the_workspace_is_never_chosen(tmp_path: Path) -> None:
+    """The checkout under analysis is untrusted, even as an interpreter."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    marker = tmp_path / "repo-python-ran"
+    _stub_with(repo / "python3", f'printf "3.12"\n' + f"touch {str(marker)!r}\n")
+    env = _env(tmp_path, cache=None, path_dirs=[repo], workspace=repo)
+    proc = _run(tmp_path, env, cwd=repo)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    assert proc.stderr == NO_PYTHON
+    assert not marker.exists(), "the repository's own interpreter executed"
+
+
+def test_a_repository_readlink_is_never_used(tmp_path: Path) -> None:
+    """``readlink`` must come from the system PATH, never from the repository."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    marker = tmp_path / "repo-readlink-ran"
+    _stub_with(repo / "readlink", f"touch {str(marker)!r}\n")
+    bindir = tmp_path / "bin"
+    _stub_with(bindir / "python3", 'printf "3.11"\n')
+    env = _env(tmp_path, cache=None, path_dirs=[])
+    env["PATH"] = os.pathsep.join([".", bindir.as_posix()])
+    proc = _run(tmp_path, env, cwd=repo)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert "bin" in proc.stdout, proc.stdout
+    assert not marker.exists(), "the repository's readlink executed"

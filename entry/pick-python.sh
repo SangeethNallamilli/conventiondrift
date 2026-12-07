@@ -15,6 +15,9 @@
 #
 # Nothing is persisted at all: no runner environment or output file is touched, and no
 # file is created anywhere.
+# The only external commands it runs are `command -v` (a builtin), `command -p readlink`
+# (resolved from the system default PATH, never the repository's) and the candidate
+# interpreter itself; everything else is a shell builtin.
 # No network, no pip, no download. Bash 3.2-compatible (macOS): no associative arrays,
 # no mapfile, no ${var,,}; IFS is left untouched; nothing is eval'd.
 #
@@ -34,7 +37,11 @@ fail() {
 # The interpreter inside one version directory, or nothing.
 interpreter_in() {
   local dir="$1" name
-  for name in bin/python3 bin/python python3.exe python.exe; do
+  # Flat POSIX/Windows names first, then the layout actions/setup-python uses on
+  # Windows (<version>/x64/python.exe), so a cached Windows build is not skipped.
+  for name in \
+    bin/python3 bin/python python3.exe python.exe \
+    x64/bin/python3 x64/bin/python x64/python3.exe x64/python.exe; do
     if [ -f "$dir/$name" ] && [ -x "$dir/$name" ]; then
       printf '%s\n' "$dir/$name"
       return 0
@@ -47,7 +54,11 @@ interpreter_in() {
 # own answer, never from a directory name.
 interpreter_is_new_enough() {
   local cand="$1" reported major minor
-  reported="$("$cand" -I -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null)" || return 1
+  # No trailing newline in the probe, and a trailing CR is stripped anyway: a Windows
+  # interpreter writes CRLF, and a leftover CR would make the digits unparseable and
+  # reject every real Windows python.
+  reported="$("$cand" -I -c 'import sys; sys.stdout.write("%d.%d" % sys.version_info[:2])' 2>/dev/null)" || return 1
+  reported="${reported%$'\r'}"
   case "$reported" in
     [0-9]*.[0-9]*) ;;
     *) return 1 ;;
@@ -81,7 +92,10 @@ resolve_path() {
     *) target="$(pwd)/$target" ;;
   esac
   while [ -L "$target" ]; do
-    link="$(readlink "$target")"
+    # ``command -p`` resolves readlink from the default system PATH, never from the
+    # repository's own PATH entries; an unresolvable link skips the candidate.
+    link="$(command -p readlink "$target" 2>/dev/null)" || return 1
+    [ -n "$link" ] || return 1
     case "$link" in
       /*) target="$link" ;;
       *) target="${target%/*}/$link" ;;
@@ -111,6 +125,11 @@ if [ -n "$cache" ] && [ -d "$cache/Python" ]; then
   done
 fi
 
+workspace_real=""
+if [ -n "${GITHUB_WORKSPACE:-}" ]; then
+  workspace_real="$(resolve_path "$GITHUB_WORKSPACE" 2>/dev/null || true)"
+fi
+
 if [ -z "$found_path" ]; then
   for command_name in python3 python; do
     path_hit="$(command -v "$command_name" 2>/dev/null || true)"
@@ -121,7 +140,15 @@ if [ -z "$found_path" ]; then
       /*) ;;
       *) continue ;;
     esac
-    resolved="$(resolve_path "$path_hit")"
+    resolved="$(resolve_path "$path_hit")" || continue
+    # A PATH entry can point into the checkout under analysis; ``-I`` does not make an
+    # untrusted executable safe. Compare resolved paths so a symlinked workspace is
+    # refused as well, and fall through to the next candidate.
+    if [ -n "$workspace_real" ]; then
+      case "$resolved" in
+        "$workspace_real" | "$workspace_real"/*) continue ;;
+      esac
+    fi
     if interpreter_is_new_enough "$resolved"; then
       found_path="$resolved"
       break
