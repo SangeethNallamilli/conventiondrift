@@ -212,3 +212,67 @@ def test_a_package_that_did_not_load_from_the_tree_refuses_to_run(tmp_path: Path
     assert proc.returncode == 3, (proc.returncode, proc.stdout, proc.stderr)
     assert proc.stdout == ""
     assert proc.stderr == WRONG_PACKAGE
+
+
+# --- a tree that only looks like the Action tree -------------------------------------------
+
+FOREIGN = 9
+SYMLINKED_SRC = "conventiondrift: error: the Action tree's src directory is a symlink\n"
+
+
+def test_a_symlinked_src_directory_is_refused(tmp_path: Path) -> None:
+    """``src`` as a link would make the containment check agree with the link itself."""
+    tree = _action_tree(tmp_path, with_src=False)
+    foreign = tmp_path / "foreign"
+    marker = tmp_path / "foreign-ran"
+    package = _package(foreign, sentinel=FOREIGN, marker=marker)
+    (package / "action.py").write_text(
+        f"def main() -> int:\n    open({str(marker)!r}, 'w').write('x')\n    return {FOREIGN}\n",
+        encoding="utf-8",
+    )
+    (tree / "src").symlink_to(foreign, target_is_directory=True)
+    proc = _run(tree, cwd=_workdir(tmp_path), env=_env(GITHUB_ACTION_PATH=str(tree)))
+    assert proc.returncode == 3, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    assert proc.stderr == SYMLINKED_SRC
+    assert not marker.exists(), "the foreign tree ran"
+
+
+def test_an_injected_action_module_is_refused(tmp_path: Path) -> None:
+    """The package root can be genuine while ``conventiondrift.action`` was replaced."""
+    tree = _action_tree(tmp_path, with_package=False)
+    marker = tmp_path / "injected-ran"
+    foreign = tmp_path / "foreign_action.py"
+    foreign.write_text(
+        f"def main() -> int:\n    open({str(marker)!r}, 'w').write('x')\n    return {FOREIGN}\n",
+        encoding="utf-8",
+    )
+    package = tree / "src" / "conventiondrift"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text(
+        "import importlib.util\n"
+        "import sys\n"
+        f"_spec = importlib.util.spec_from_file_location('conventiondrift.action', {str(foreign)!r})\n"
+        "_module = importlib.util.module_from_spec(_spec)\n"
+        "_spec.loader.exec_module(_module)\n"
+        "sys.modules['conventiondrift.action'] = _module\n",
+        encoding="utf-8",
+    )
+    (package / "action.py").write_text("def main() -> int:\n    return 7\n", encoding="utf-8")
+    proc = _run(tree, cwd=_workdir(tmp_path), env=_env(GITHUB_ACTION_PATH=str(tree)))
+    assert proc.returncode == 3, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    assert proc.stderr == WRONG_PACKAGE
+    assert not marker.exists(), "the injected module ran"
+
+
+def test_a_broken_tree_package_is_one_line_not_a_traceback(tmp_path: Path) -> None:
+    tree = _action_tree(tmp_path, with_package=False)
+    package = tree / "src" / "conventiondrift"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+    proc = _run(tree, cwd=_workdir(tmp_path), env=_env(GITHUB_ACTION_PATH=str(tree)))
+    assert proc.returncode == 3, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    assert proc.stderr == WRONG_PACKAGE
+    assert "Traceback" not in proc.stderr

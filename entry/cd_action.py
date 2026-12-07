@@ -34,7 +34,15 @@ EXIT_UNTRUSTED: Final = 3
 
 NO_ACTION_PATH: Final = "conventiondrift: error: GITHUB_ACTION_PATH is not set"
 NO_SRC_DIR: Final = "conventiondrift: error: the Action tree has no src directory"
+SYMLINKED_SRC: Final = "conventiondrift: error: the Action tree's src directory is a symlink"
 WRONG_PACKAGE: Final = "conventiondrift: error: the package did not load from the Action tree"
+
+
+def _loaded_from(src: Path, module_file: object) -> bool:
+    """True when *module_file* is a path under *src* (the resolved module, not a name)."""
+    if not isinstance(module_file, str):
+        return False
+    return Path(module_file).resolve().is_relative_to(src)
 
 
 def _fail(message: str, status: int) -> int:
@@ -45,24 +53,40 @@ def _fail(message: str, status: int) -> int:
 def main() -> int:
     """Run the Action entry from ``GITHUB_ACTION_PATH``; return the process status."""
     action_path = os.environ.get("GITHUB_ACTION_PATH", "")
-    if not action_path or not Path(action_path).is_dir():
+    if not action_path:
         return _fail(NO_ACTION_PATH, EXIT_USAGE)
-    # ``resolve`` before use: a symlinked action path must not point the import elsewhere.
-    src = (Path(action_path) / "src").resolve()
-    if not src.is_dir():
+    # ``resolve`` first: a symlinked action path must not point the import elsewhere.
+    tree = Path(action_path).resolve()
+    if not tree.is_dir():
+        return _fail(NO_ACTION_PATH, EXIT_USAGE)
+    raw_src = tree / "src"
+    if not raw_src.is_dir():
         return _fail(NO_SRC_DIR, EXIT_USAGE)
+    # A symlinked ``src`` names another tree, so the containment check below would agree
+    # with the very link that smuggles it in: refuse the link itself (exit 3, untrusted).
+    if raw_src.is_symlink():
+        return _fail(SYMLINKED_SRC, EXIT_UNTRUSTED)
+    src = raw_src.resolve()
+    if src != raw_src:
+        return _fail(SYMLINKED_SRC, EXIT_UNTRUSTED)
     # The one path entry this launcher adds, and the only one: the Action's own source.
     sys.path.insert(0, str(src))
     try:
         import conventiondrift
-    except ImportError:
+    except Exception:  # noqa: BLE001 - any failure to load is "not from the tree"
         return _fail(WRONG_PACKAGE, EXIT_UNTRUSTED)
-    module_file = getattr(conventiondrift, "__file__", None)
-    if module_file is None or not Path(module_file).resolve().is_relative_to(src):
+    if not _loaded_from(src, getattr(conventiondrift, "__file__", None)):
         # Something else answered the import first; running it would run unknown code.
         return _fail(WRONG_PACKAGE, EXIT_UNTRUSTED)
-    from conventiondrift.action import main as action_main
-
+    try:
+        from conventiondrift.action import main as action_main
+    except Exception:  # noqa: BLE001 - a broken or injected module must not traceback
+        return _fail(WRONG_PACKAGE, EXIT_UNTRUSTED)
+    # The invoked module too, not just the package root: ``__init__`` could have replaced
+    # ``sys.modules["conventiondrift.action"]`` with a module from somewhere else.
+    action_module = sys.modules.get(action_main.__module__)
+    if not _loaded_from(src, getattr(action_module, "__file__", None)):
+        return _fail(WRONG_PACKAGE, EXIT_UNTRUSTED)
     return action_main()
 
 

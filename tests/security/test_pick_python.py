@@ -72,11 +72,13 @@ def _env(tmp_path: Path, *, cache: Path | None, path_dirs: list[Path]) -> dict[s
     }
 
 
-def _run(tmp_path: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def _run(
+    tmp_path: Path, env: dict[str, str], *, cwd: Path | None = None
+) -> subprocess.CompletedProcess[str]:
     """Run the picker; assert afterwards that it wrote none of the runner files."""
     proc = subprocess.run(  # noqa: S603 - argv list, no shell
         [BASH, str(SCRIPT)],
-        cwd=tmp_path,
+        cwd=tmp_path if cwd is None else cwd,
         env=env,
         capture_output=True,
         text=True,
@@ -221,3 +223,28 @@ def test_the_script_parses_and_avoids_the_forbidden_tools() -> None:
     )
     for forbidden in ("eval", "curl", "pip ", "wget", "GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT"):
         assert forbidden not in code, f"the picker must not use {forbidden!r}"
+
+
+def test_a_relative_path_hit_is_never_chosen(tmp_path: Path) -> None:
+    """``PATH="."`` makes ``command -v python3`` answer ``./python3``: a file in the repo."""
+    work = tmp_path / "repo"
+    work.mkdir()
+    marker = tmp_path / "repo-stub-ran"
+    stub = work / "python3"
+    stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "3.12"\ntouch {str(marker)!r}\n', encoding="utf-8")
+    stub.chmod(0o755)
+    empty = tmp_path / "empty-bin"
+    empty.mkdir()
+    env = {
+        "PATH": os.pathsep.join([".", empty.as_posix()]),
+        "RUNNER_TOOL_CACHE": "",
+        "HOME": str(tmp_path / "home"),
+        "GITHUB_ENV": str(tmp_path / "github_env"),
+        "GITHUB_PATH": str(tmp_path / "github_path"),
+        "GITHUB_OUTPUT": str(tmp_path / "github_output"),
+    }
+    proc = _run(tmp_path, env, cwd=work)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    assert proc.stderr == NO_PYTHON
+    assert not marker.exists(), "the repository-local stub was executed"

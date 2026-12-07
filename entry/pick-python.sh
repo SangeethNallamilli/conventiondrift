@@ -13,7 +13,8 @@
 #   matters (SEC-SR004): without it a repository's PYTHONPATH or cwd package could answer
 #   the check with a lie, and could then be the interpreter we hand the Action to.
 #
-# Nothing is written: not GITHUB_ENV, not GITHUB_PATH, not GITHUB_OUTPUT, no file at all.
+# Nothing is persisted at all: no runner environment or output file is touched, and no
+# file is created anywhere.
 # No network, no pip, no download. Bash 3.2-compatible (macOS): no associative arrays,
 # no mapfile, no ${var,,}; IFS is left untouched; nothing is eval'd.
 #
@@ -114,6 +115,12 @@ if [ -z "$found_path" ]; then
   for command_name in python3 python; do
     path_hit="$(command -v "$command_name" 2>/dev/null || true)"
     [ -n "$path_hit" ] || continue
+    # Only an absolute hit: "." or an empty PATH component yields "./python3", which would
+    # resolve inside the repository under analysis and hand it the version check.
+    case "$path_hit" in
+      /*) ;;
+      *) continue ;;
+    esac
     resolved="$(resolve_path "$path_hit")"
     if interpreter_is_new_enough "$resolved"; then
       found_path="$resolved"
