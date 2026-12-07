@@ -608,6 +608,131 @@ jobs:
         run: python3 scripts/ci/check_mutation.py
 
 
+  action-e2e:
+    # T-030: run our own Action the way a user does - `uses: ./` through action.yml's
+    # composite metadata - on a real runner. Nothing else covers this wiring: the
+    # interpreter picker, the isolated launcher, the four outputs, the step summary, and
+    # an exit status crossing a composite boundary into the calling job.
+    #
+    # Windows is required, not optional: the picker's CRLF handling and the `.exe`
+    # tool-cache layout only exist there. macOS is deliberately absent - that leg is
+    # capacity-bound and would prove nothing extra here.
+    #
+    # `comment: false` and `sarif: false` keep the run offline, and no GITHUB_TOKEN is
+    # provided at all, so a step that reached for GitHub would fail instead of quietly
+    # succeeding on a token it should not have.
+    name: action-e2e (${{ matrix.os }})
+    needs: [lockfile]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Build the fixture repository and the pull_request event
+        # The fixture lives under runner.temp, outside the checkout: the Action analyses
+        # it through GITHUB_WORKSPACE, so the repository under analysis is never the
+        # Action's own tree.
+        run: |
+          set -euo pipefail
+          python scripts/ci/make_action_fixture.py \
+            --repo "${RUNNER_TEMP}/e2e/repo" \
+            --event "${RUNNER_TEMP}/e2e/event.json"
+
+      - name: "Happy path through the composite action (uses: ./)"
+        id: happy
+        uses: ./
+        with:
+          fail-on: none
+          comment: false
+          sarif: false
+        env:
+          GITHUB_WORKSPACE: ${{ runner.temp }}/e2e/repo
+          GITHUB_EVENT_NAME: pull_request
+          GITHUB_EVENT_PATH: ${{ runner.temp }}/e2e/event.json
+          # Point these at paths the next step can read. A step's own GITHUB_OUTPUT and
+          # GITHUB_STEP_SUMMARY files are discarded when it ends, and this job asserts the
+          # literal GITHUB_OUTPUT block (its names, order and types), not a re-parse of it.
+          GITHUB_OUTPUT: ${{ runner.temp }}/e2e/outputs.txt
+          GITHUB_STEP_SUMMARY: ${{ runner.temp }}/e2e/summary.md
+
+      - name: Assert the happy-path outputs, summary and artifacts
+        env:
+          HAPPY_OUTCOME: ${{ steps.happy.outcome }}
+        run: |
+          set -euo pipefail
+          outputs="${RUNNER_TEMP}/e2e/outputs.txt"
+          summary="${RUNNER_TEMP}/e2e/summary.md"
+          fail() { echo "::error::$*"; exit 1; }
+
+          # The composite returned 0 to the calling job.
+          [ "${HAPPY_OUTCOME}" = "success" ] \
+            || fail "happy-path step outcome was '${HAPPY_OUTCOME}', expected success"
+
+          # Exactly the four documented outputs, in the documented order.
+          names="$(awk -F'<<' '/<<ghadelimiter_/{print $1}' "${outputs}")"
+          expected="$(printf 'stale-count\nnew-stale-count\nreport-path\nsarif-path')"
+          [ "${names}" = "${expected}" ] \
+            || fail "GITHUB_OUTPUT names were: ${names//$'\n'/, }"
+
+          value() {
+            awk -v want="$1" '
+              index($0, want "<<ghadelimiter_") == 1 { grab = 1; next }
+              grab && /^ghadelimiter_/ { grab = 0 }
+              grab { print }
+            ' "${outputs}"
+          }
+          stale="$(value stale-count)"
+          new_stale="$(value new-stale-count)"
+          report="$(value report-path)"
+          sarif="$(value sarif-path)"
+          [[ "${stale}" =~ ^[0-9]+$ ]] || fail "stale-count is not an integer: '${stale}'"
+          [[ "${new_stale}" =~ ^[0-9]+$ ]] \
+            || fail "new-stale-count is not an integer: '${new_stale}'"
+          [ -f "${report}" ] || fail "report-path does not exist: '${report}'"
+          [ -z "${sarif}" ] || fail "sarif-path must be empty with sarif: false, got '${sarif}'"
+          [ -s "${summary}" ] || fail "GITHUB_STEP_SUMMARY is empty"
+          [ ! -e "${RUNNER_TEMP}/conventiondrift/results.sarif" ] \
+            || fail "results.sarif exists under RUNNER_TEMP with sarif: false"
+          echo "ok: stale=${stale} new-stale=${new_stale} report=${report} sarif='' summary written"
+
+      - name: Exit status through the composite (a bogus fail-on must fail the step)
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          fail-on: bogus
+          comment: false
+          sarif: false
+        env:
+          GITHUB_WORKSPACE: ${{ runner.temp }}/e2e/repo
+          GITHUB_EVENT_NAME: pull_request
+          GITHUB_EVENT_PATH: ${{ runner.temp }}/e2e/event.json
+
+      - name: Assert the exit status reached the calling job
+        env:
+          BAD_OUTCOME: ${{ steps.bad.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "${BAD_OUTCOME}" != "failure" ]; then
+            echo "::error::outcome was '${BAD_OUTCOME}', expected failure"
+            exit 1
+          fi
+          echo "ok: outcome=${BAD_OUTCOME}"
+
+
   ci:
     name: ci
     if: always()
@@ -630,6 +755,9 @@ jobs:
       - test-macos
       - secret-scan
       - dependency-scan
+      # T-030: the e2e runs our own Action through `uses: ./`; a broken Action wiring
+      # fails this aggregate, so it cannot merge as a green PR with an unproven Action.
+      - action-e2e
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
