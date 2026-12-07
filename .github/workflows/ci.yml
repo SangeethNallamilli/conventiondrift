@@ -874,6 +874,12 @@ jobs:
           fail-on: none
           comment: true
           sarif: true
+          # A whole-repository run on this repo finds no instruction files, so the
+          # renderer has nothing to say and - correctly - writes no comment (measured:
+          # publish skipped with no note, summary "No instruction files found"). Naming
+          # the fixture gives the run one real finding to report, which is what makes the
+          # comment path observable at all.
+          paths: tests/e2e/gating/AGENTS.md
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -885,35 +891,9 @@ jobs:
           fail-on: none
           comment: true
           sarif: true
+          paths: tests/e2e/gating/AGENTS.md
         env:
           GITHUB_TOKEN: ${{ github.token }}
-
-      - name: trace publish (temporary)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && matrix.os == 'ubuntu-latest'
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          set -uo pipefail
-          PY="$(bash entry/pick-python.sh)"
-          GITHUB_STEP_SUMMARY=/tmp/diag.md GITHUB_OUTPUT=/tmp/diag.out \
-            INPUT_FAIL_ON=none INPUT_COMMENT=true INPUT_SARIF=false \
-            "$PY" -I - <<'PY' || true
-          import os, sys
-          sys.path.insert(0, os.path.join(os.getcwd(), "src"))
-          import conventiondrift.pipeline.runner as runner
-          orig = runner.publish
-          def traced(*a, **k):
-              result = orig(*a, **k)
-              print("PUBLISH outcome=", result.outcome, "note=", result.note, flush=True)
-              return result
-          runner.publish = traced
-          from conventiondrift import action
-          raise SystemExit(action.main())
-          PY
-          echo "trace rc=$?"
-          echo "--- summary ---"
-          cat /tmp/diag.md | head -25 || true
 
       - name: Assert the write path (one sticky comment, a real SARIF artifact)
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && matrix.os == 'ubuntu-latest'
