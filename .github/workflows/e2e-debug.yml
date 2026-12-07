@@ -19,7 +19,6 @@ jobs:
     # provided at all, so a step that reached for GitHub would fail instead of quietly
     # succeeding on a token it should not have.
     name: replica (${{ matrix.os }})
-    needs: [lockfile]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     permissions:
