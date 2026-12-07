@@ -26,7 +26,7 @@ class RenderContext:
     analyzed_sha: str
     head_kind: Literal["pr_head", "checkout"] | None
     """Set only in head-only mode; otherwise ``None``."""
-    read_only_reason: Literal["fork", "dependabot"] | None
+    read_only_reason: Literal["fork", "dependabot", "unreadable"] | None
     analyzer_python: str
     policy_source: Literal["base", "head"]
     window_anchor: WindowAnchor | None

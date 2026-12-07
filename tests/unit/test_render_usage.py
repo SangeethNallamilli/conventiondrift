@@ -7,7 +7,7 @@ import io
 import pytest
 
 from conventiondrift.core import UsageErrorOutcome
-from conventiondrift.render.usage import render_usage_error
+from conventiondrift.render.usage import render_action_usage_error, render_usage_error
 
 
 @pytest.mark.parametrize("command", ["check", "scan", "suggest-precedence"])
@@ -51,3 +51,43 @@ def test_an_outcome_that_already_carries_the_usage_line_is_written_verbatim() ->
         UsageErrorOutcome(message="usage: conventiondrift check\nconventiondrift: error: x"), out
     )
     assert out.getvalue() == "usage: conventiondrift check\nconventiondrift: error: x\n"
+
+
+# --- the Action entry: one error line, never a synopsis ------------------------------------
+
+
+def test_the_action_renderer_writes_one_line_and_no_synopsis() -> None:
+    out = io.StringIO()
+    render_action_usage_error(
+        UsageErrorOutcome(message="the head revision could not be resolved"), out
+    )
+    text = out.getvalue()
+    assert text == "conventiondrift: error: the head revision could not be resolved\n"
+    assert "usage:" not in text
+
+
+def test_the_action_renderer_does_not_re_prefix_a_usage_message() -> None:
+    """A message that already carries a usage line is written once, verbatim.
+
+    No production path sends one to the Action entry; the rule exists so this renderer can
+    never add a synopsis of its own and produce two usage lines.
+    """
+    out = io.StringIO()
+    message = "usage: conventiondrift check [-h] ..."
+    render_action_usage_error(UsageErrorOutcome(message=message), out)
+    text = out.getvalue()
+    assert text == f"conventiondrift: error: {message}\n"
+    assert text.count("usage:") == 1
+
+
+def test_the_action_renderer_honours_an_explicit_file_and_a_redirected_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    explicit = io.StringIO()
+    render_action_usage_error(UsageErrorOutcome(message="boom"), explicit)
+    assert explicit.getvalue() == "conventiondrift: error: boom\n"
+
+    redirected = io.StringIO()
+    monkeypatch.setattr("sys.stderr", redirected)
+    render_action_usage_error(UsageErrorOutcome(message="redirected"))
+    assert redirected.getvalue() == "conventiondrift: error: redirected\n"

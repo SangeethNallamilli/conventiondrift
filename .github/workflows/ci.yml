@@ -175,7 +175,7 @@ jobs:
       - name: ruff format --check
         run: ruff format --check .
       - name: ruff check
-        run: ruff check src scripts/ci
+        run: ruff check src scripts/ci entry
         # ruff excludes src/conventiondrift/_vendor/, so S506 (unsafe YAML loaders)
         # covers only our own code, not the vendored tree.
 
@@ -200,7 +200,7 @@ jobs:
       - name: mypy --strict src, tests/unit, tests/conventiondrift_testkit, and scripts/ci (D-TL-21, D-TL-94, CON-29)
         env:
           MYPYPATH: src
-        run: mypy --strict src tests/unit tests/conventiondrift_testkit scripts/ci
+        run: mypy --strict src entry tests/unit tests/conventiondrift_testkit scripts/ci
 
 
   test:
@@ -349,7 +349,14 @@ jobs:
     needs: [lockfile]
     runs-on: macos-latest
     # D-TL-58a (2026-11-20): raised from 10 to 25 min.
-    timeout-minutes: 25
+    # 2026-12-07: raised from 25 to 35 min. The leg legitimately runs 16-24 min under
+    # coverage tracing on a quiet runner (16m32 on a re-run, 23m55 on two earlier green
+    # runs), so a loaded runner crossed the 25-minute cap twice in one evening: PR #126
+    # run 47706255844 attempt 1 and PR #127 run 47719837935, both with no failing step and
+    # the annotation "The job has exceeded the maximum execution time of 25m0s". This is a
+    # wall-clock safety net only, exactly like the Ubuntu raise in CON-47/T-031: no test,
+    # budget, threshold, marker or deselection changes.
+    timeout-minutes: 35
     permissions:
       contents: read
     strategy:
@@ -608,6 +615,192 @@ jobs:
         run: python3 scripts/ci/check_mutation.py
 
 
+  action-e2e:
+    # T-030: run our own Action the way a user does - `uses: ./` through action.yml's
+    # composite metadata - on a real runner. Nothing else covers this wiring: the
+    # interpreter picker, the isolated launcher, the four outputs, the step summary, and
+    # an exit status crossing a composite boundary into the calling job.
+    #
+    # Windows is required, not optional: the picker's CRLF handling and the `.exe`
+    # tool-cache layout only exist there. macOS is deliberately absent - that leg is
+    # capacity-bound and would prove nothing extra here.
+    #
+    # `comment: false` and `sarif: false` keep the run offline, and no GITHUB_TOKEN is
+    # provided at all, so a step that reached for GitHub would fail instead of quietly
+    # succeeding on a token it should not have.
+    #
+    # The analysed repository is the checkout itself and the event is the real one: the
+    # runner owns GITHUB_WORKSPACE and GITHUB_EVENT_PATH and ignores step-level values for
+    # both (measured: run 47741936394 for the workspace, run 47754553827 for the event
+    # file, where a written payload never reached the Action). So this job asserts the
+    # Action on the run the runner actually gives it, including AC-N3.5: the analysed head
+    # is the event's pull request head, never github.sha (the merge ref).
+    name: action-e2e (${{ matrix.os }})
+    needs: [lockfile]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The analysed head is the event's branch tip, which is not the merge commit this
+          # checkout is detached at, so it has to resolve from the fetched history; the
+          # history window needs real history too.
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: "Happy path through the composite action (uses: ./)"
+        id: happy
+        uses: ./
+        with:
+          fail-on: none
+          comment: false
+          sarif: false
+
+      - name: Assert the happy-path outputs and the event's revisions
+        # The revision assertions are keyed on GITHUB_EVENT_NAME, because the context they
+        # come from exists on only some events: `github.event.pull_request.*` is empty on a
+        # push, and `github.event.before` is empty on a pull_request. This job is in `ci`'s
+        # needs, and the aggregate treats every need except `dco` as required, so it must be
+        # correct on pull_request, push (main and release/develop), schedule and
+        # workflow_dispatch, not just on the PR run that lands this file.
+        env:
+          HAPPY_OUTCOME: ${{ steps.happy.outcome }}
+          HAPPY_OUTPUTS: ${{ toJSON(steps.happy.outputs) }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          MERGE_SHA: ${{ github.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+
+          # The composite returned 0 to the calling job.
+          [ "${HAPPY_OUTCOME}" = "success" ] \
+            || fail "happy-path step outcome was '${HAPPY_OUTCOME}', expected success"
+
+          # Exactly the four documented outputs, and only those: the runner parses the
+          # action's own GITHUB_OUTPUT, so this is the real hand-off.
+          python - "${HAPPY_OUTPUTS}" <<'PY'
+          import json, re, sys
+
+          outputs = json.loads(sys.argv[1])
+          expected = ["stale-count", "new-stale-count", "report-path", "sarif-path"]
+          if sorted(outputs) != sorted(expected):
+              sys.exit(f"outputs were {sorted(outputs)}, expected {sorted(expected)}")
+          for name in ("stale-count", "new-stale-count"):
+              if not re.fullmatch(r"[0-9]+", outputs[name]):
+                  sys.exit(f"{name} is not an integer: {outputs[name]!r}")
+          import pathlib
+          if not pathlib.Path(outputs["report-path"]).is_file():
+              sys.exit(f"report-path does not exist: {outputs['report-path']!r}")
+          if outputs["sarif-path"]:
+              sys.exit(f"sarif-path must be empty with sarif: false, got {outputs['sarif-path']!r}")
+          print("ok: four outputs, integer counts, report written, sarif-path empty")
+          PY
+
+          # No SARIF artifact when sarif: false.
+          [ ! -e "${RUNNER_TEMP}/conventiondrift/results.sarif" ] \
+            || fail "results.sarif exists under RUNNER_TEMP with sarif: false"
+
+          python - "${HAPPY_OUTPUTS}" "${EVENT_NAME}" "${PR_HEAD}" "${PR_BASE}" "${MERGE_SHA}" "${PUSH_BEFORE}" <<'PY'
+          import json, re, subprocess, sys
+
+          outputs = json.loads(sys.argv[1])
+          event = sys.argv[2]
+          pr_head, pr_base, merge_sha, push_before = sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+          report = json.load(open(outputs["report-path"], encoding="utf-8"))
+          print(f"analysed head={report['head']} base={report['base']}")
+
+          def git(*args):
+              done = subprocess.run(["git", *args], capture_output=True, text=True)
+              return done.stdout.strip() if done.returncode == 0 else ""
+
+          def is_ancestor(ancestor, descendant):
+              return (
+                  subprocess.run(
+                      ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+                      capture_output=True,
+                  ).returncode
+                  == 0
+              )
+
+          if event == "pull_request":
+              print(f"event head={pr_head} base={pr_base} github.sha={merge_sha}")
+              # AC-N3.5: the analysed head is the event's pull request head, never
+              # github.sha (the merge ref). Required to differ, so a regression to the merge
+              # ref fails loudly instead of matching silently.
+              if report["head"] != pr_head:
+                  sys.exit(f"analysed head {report['head']} is not the event's head {pr_head}")
+              if report["head"] == merge_sha:
+                  sys.exit("analysed head is github.sha (the merge ref): AC-N3.5 regression")
+              print("ok: analysed head is the event's pull request head and differs from github.sha")
+              # The Action reports the event's base unchanged even when it is not an
+              # ancestor of the head (the base branch can advance after the event), so the
+              # event's base is accepted with no ancestry requirement - and the merge base
+              # is accepted too, with one.
+              merge_base = git("merge-base", pr_base, pr_head)
+              if report["base"] == pr_base:
+                  print(f"ok: analysed base is the event base {pr_base}")
+              elif report["base"] == merge_base and is_ancestor(report["base"], report["head"]):
+                  print(f"ok: analysed base is the merge base {merge_base}")
+              else:
+                  sys.exit(
+                      f"analysed base {report['base']} is neither the event base {pr_base} "
+                      f"nor the merge base {merge_base}"
+                  )
+          elif event == "push":
+              # main and release/develop both reject force pushes, so `before` is an
+              # ancestor of `after` by construction.
+              print(f"github.sha={merge_sha} before={push_before}")
+              if report["head"] != merge_sha:
+                  sys.exit(f"analysed head {report['head']} is not github.sha {merge_sha}")
+              print("ok: analysed head is github.sha")
+              if re.fullmatch(r"[0-9a-f]{40}", push_before or "") and set(push_before) != {"0"}:
+                  if report["base"] != push_before:
+                      sys.exit(f"analysed base {report['base']} is not before {push_before}")
+                  if not is_ancestor(report["base"], report["head"]):
+                      sys.exit(f"analysed base {report['base']} is not an ancestor of the head")
+                  print(f"ok: analysed base is before {push_before}, an ancestor of the head")
+              else:
+                  print("ok: no before commit (all zeros or absent); base not asserted")
+          else:
+              # schedule and workflow_dispatch carry neither pull_request.* nor before.
+              print(f"event {event}: revisions not asserted (no event revisions to compare)")
+          PY
+
+      - name: Exit status through the composite (a bogus fail-on must fail the step)
+        id: bad
+        continue-on-error: true
+        uses: ./
+        with:
+          fail-on: bogus
+          comment: false
+          sarif: false
+
+      - name: Assert the exit status reached the calling job
+        env:
+          BAD_OUTCOME: ${{ steps.bad.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "${BAD_OUTCOME}" != "failure" ]; then
+            echo "::error::outcome was '${BAD_OUTCOME}', expected failure"
+            exit 1
+          fi
+          echo "ok: outcome=${BAD_OUTCOME}"
+
+
   ci:
     name: ci
     if: always()
@@ -630,6 +823,9 @@ jobs:
       - test-macos
       - secret-scan
       - dependency-scan
+      # T-030: the e2e runs our own Action through `uses: ./` on a real runner (ubuntu and
+      # windows) and fails the aggregate on a broken Action wiring or an AC-N3.5 regression.
+      - action-e2e
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:

@@ -49,8 +49,12 @@ def publish(
     policy = assembled.result.policy
     # The Action inputs can turn the comment and the SARIF upload off (I-5, I-6). A run must
     # never create or update a comment the caller opted out of, and never upload a SARIF body.
-    posts_comment = assembled.result.mode == "compare" and policy.comment
-    uploads_sarif = assembled.result.mode == "compare" and policy.sarif
+    # AC-N3.6 / AC-E.6 / AC-E.24: a read-only run writes nothing to GitHub at all — no
+    # comment lookup, no comment and no SARIF upload — while the artifacts, the outputs,
+    # the summary and the annotations are still produced below.
+    read_only = assembled.context.read_only_reason is not None
+    posts_comment = assembled.result.mode == "compare" and policy.comment and not read_only
+    uploads_sarif = assembled.result.mode == "compare" and policy.sarif and not read_only
     # Annotations are the workflow warnings for findings, not part of the comment: they follow
     # the mode, so opting out of the comment does not silence them (AC-F5.2, AC-F5.3).
     posts_annotations = assembled.result.mode == "compare"

@@ -8,6 +8,9 @@ PR, without needing the nightly schedule or a repository token.
 F1  the sync PR's unsupported `pulls/{n}/auto-merge` PUT (an API call that never worked)
 F2  a GITHUB_TOKEN PR triggers no useful `pull_request` run of its own
 F3  the no-work guard deciding on content (tree SHA), not on ancestry counts
+F5  the sync guard deciding on content CONTAINMENT (does main hold a path change
+    release/develop lacks?), not on compare's commit counts, which never return to 0
+after a merge-commit promotion (PR #123, 2026-12-06)
 F4  a dispatched `ci` run is never protection-counted (check runs carry "pull_requests: []"),
     so the promotion PR's counted run is fired by the standing DevOps step (close/reopen or a
     real push) and the promotion lands through merge-commit auto-merge armed by the job
@@ -33,7 +36,9 @@ def _steps() -> list[str]:
     document = vendored_yaml.safe_load(TEXT)
     jobs = document["jobs"]
     assert list(jobs) == ["promote"]
-    return [step["run"] for step in jobs["promote"]["steps"]]
+    # The sync guard's checkout is an action step; the steps pinned below are the two shell
+    # steps that do the syncing and the promoting.
+    return [step["run"] for step in jobs["promote"]["steps"] if "run" in step]
 
 
 # --- shape ---------------------------------------------------------------------------------
@@ -110,6 +115,33 @@ def test_the_sync_step_also_retires_an_empty_pr_by_tree() -> None:
     sync = _steps()[0]
     assert 'if [ "$(tree_of main)" = "$(tree_of release/develop)" ]' in sync
     assert "nothing to sync" in sync
+
+
+def test_the_sync_guard_decides_on_content_containment_not_commit_counts() -> None:
+    """F5 (2026-12-06): `behind_by` never returns to 0 after a merge-commit promotion, so it
+    opened a sync PR every night whose content release/develop already had (PR #123). The
+    decision is now path-level containment, made by scripts/ci/check_sync_needed.py, and an
+    undecidable answer fails the job instead of silently skipping a real sync."""
+    sync = _steps()[0]
+    assert "python3 scripts/ci/check_sync_needed.py origin/main origin/release/develop" in sync
+    assert 'compare/main...release/develop" --jq .behind_by' not in sync
+    assert "failing closed" in sync
+    # Both early exits still retire a stale PR before exiting.
+    assert sync.count('retire_pr "$SB" release/develop') == 2
+
+
+def test_the_sync_guard_checks_out_both_refs_without_credentials() -> None:
+    """The containment helper needs both trees and their merge base locally, so the job
+    checks out main at full depth and keeps the token out of .git/config."""
+    document = vendored_yaml.safe_load(TEXT)
+    checkouts = [step for step in document["jobs"]["promote"]["steps"] if "uses" in step]
+    assert len(checkouts) == 1
+    assert checkouts[0]["uses"].startswith("actions/checkout@")
+    assert checkouts[0]["with"] == {
+        "ref": "main",
+        "fetch-depth": 0,
+        "persist-credentials": False,
+    }
 
 
 def test_the_promotion_title_cannot_match_the_sync_prefix() -> None:
