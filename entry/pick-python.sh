@@ -130,19 +130,23 @@ if [ -n "$cache" ] && [ -d "$cache/Python" ]; then
 fi
 
 workspace_real=""
+path_trusted=1
 if [ -n "${GITHUB_WORKSPACE:-}" ]; then
   workspace_real="$(resolve_path "$GITHUB_WORKSPACE" 2>/dev/null || true)"
-  # Normalise the shape before comparing: a trailing slash (or "/" itself) would turn the
-  # prefix patterns below into "…/ws//*" and let a repo-local candidate through.
+  # Normalise the shape before comparing: a trailing slash would turn the prefix patterns
+  # below into "…/ws//*" and let a repo-local candidate through.
   workspace_real="${workspace_real%/}"
-  # An empty result, or the filesystem root, means "no useful workspace": keeping it would
-  # reject every candidate, including the system interpreter, so the check is dropped.
-  case "$workspace_real" in
-    "" | /) workspace_real="" ;;
-  esac
+  if [ -z "$workspace_real" ]; then
+    # Two different statements, kept apart:
+    #  - an empty environment variable means "not set": no rejection, PATH is still used;
+    #  - "/" means "the repository is the filesystem root", so *every* PATH entry belongs to
+    #    it: there is no trustworthy PATH candidate at all, and only the tool cache (which
+    #    lives outside the workspace by construction) can answer.
+    path_trusted=0
+  fi
 fi
 
-if [ -z "$found_path" ]; then
+if [ -z "$found_path" ] && [ "$path_trusted" -eq 1 ]; then
   for command_name in python3 python; do
     path_hit="$(command -v "$command_name" 2>/dev/null || true)"
     [ -n "$path_hit" ] || continue

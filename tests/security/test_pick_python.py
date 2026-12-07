@@ -362,18 +362,31 @@ def test_a_trailing_slash_workspace_does_not_disable_the_rejection(
     assert not marker.exists(), "the repository's interpreter executed"
 
 
-def test_a_root_workspace_does_not_refuse_every_candidate(tmp_path: Path) -> None:
-    """``/`` as the workspace must not reject the system interpreter as well."""
+def test_a_root_workspace_uses_only_the_tool_cache(tmp_path: Path) -> None:
+    """``/`` means every PATH entry is repository-controlled: only the cache may answer."""
     repo, marker = _repo_with_interpreter(tmp_path)
-    bindir = tmp_path / "bin"
-    _stub_with(bindir / "python3", 'printf "3.11"\n')
-    env = _env(tmp_path, cache=None, path_dirs=[])
-    env["PATH"] = os.pathsep.join([bindir.as_posix(), repo.as_posix()])
+    cache = _cache(tmp_path)
+    _version_dir(cache, "3.11.9", "3.11")
+    env = _env(tmp_path, cache=cache, path_dirs=[])
+    env["PATH"] = os.pathsep.join([repo.as_posix()])
     env["GITHUB_WORKSPACE"] = "/"
     proc = _run(tmp_path, env, cwd=repo)
     assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
-    assert "bin" in proc.stdout, proc.stdout
+    assert "3.11.9" in proc.stdout, proc.stdout
     assert str(repo) not in proc.stdout, proc.stdout
+    assert not marker.exists(), "the repository's interpreter executed"
+
+
+def test_a_root_workspace_without_a_cache_candidate_fails(tmp_path: Path) -> None:
+    """``/`` and an empty cache: nothing is trustworthy, so the failure line it is."""
+    repo, marker = _repo_with_interpreter(tmp_path)
+    env = _env(tmp_path, cache=None, path_dirs=[])
+    env["PATH"] = os.pathsep.join([repo.as_posix()])
+    env["GITHUB_WORKSPACE"] = "/"
+    proc = _run(tmp_path, env, cwd=repo)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    assert proc.stderr == NO_PYTHON
     assert not marker.exists(), "the repository's interpreter executed"
 
 
