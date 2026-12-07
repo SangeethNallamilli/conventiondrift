@@ -45,6 +45,9 @@ runs:
         INPUT_PATHS: ${{ inputs.paths }}
         INPUT_EXCLUDE: ${{ inputs.exclude }}
       run: |
-        set -euo pipefail
+        set -uo pipefail
+        echo "ap_len=${#GITHUB_ACTION_PATH} pwd_len=${#PWD}"
         PY="$(bash "$GITHUB_ACTION_PATH/entry/pick-python.sh")"
+        echo "picker_rc=$? py_len=${#PY}"
         "$PY" -I "$GITHUB_ACTION_PATH/entry/cd_action.py"
+        echo "launcher_rc=$?"

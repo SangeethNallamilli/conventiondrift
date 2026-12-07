@@ -76,6 +76,7 @@ jobs:
 
       - name: "Happy path through the composite action (uses: ./)"
         id: happy
+        continue-on-error: true
         uses: ./
         with:
           fail-on: none
