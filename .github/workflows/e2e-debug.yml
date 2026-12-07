@@ -53,6 +53,15 @@ jobs:
             --repo "${RUNNER_TEMP}/e2e/repo" \
             --event "${RUNNER_TEMP}/e2e/event.json"
 
+      - name: probe fixture (temporary)
+        run: |
+          set -uo pipefail
+          head=$(python -c "import json,sys;print(json.load(open(sys.argv[1]))['pull_request']['head']['sha'])" "${RUNNER_TEMP}/e2e/event.json")
+          echo "event head len=${#head}"
+          git -C "${RUNNER_TEMP}/e2e/repo" rev-parse --verify "${head}^{commit}" >/dev/null 2>&1 && echo RESOLVED || echo UNRESOLVED
+          echo "worktree: $(git -C "${RUNNER_TEMP}/e2e/repo" rev-parse --short HEAD) commits=$(git -C "${RUNNER_TEMP}/e2e/repo" rev-list --count HEAD)"
+          git -C "${RUNNER_TEMP}/e2e/repo" status --short | head -3 || true
+
       - name: traced composite (same env)
         id: trace
         continue-on-error: true
