@@ -52,6 +52,17 @@ jobs:
             --repo "${RUNNER_TEMP}/e2e/repo" \
             --event "${RUNNER_TEMP}/e2e/event.json"
 
+      - name: traced composite (same env)
+        id: trace
+        uses: ./.github/actions/cd-trace
+        env:
+          ACTION_ROOT: ${{ github.workspace }}
+          GITHUB_WORKSPACE: ${{ runner.temp }}/e2e/repo
+          GITHUB_EVENT_NAME: pull_request
+          GITHUB_EVENT_PATH: ${{ runner.temp }}/e2e/event.json
+          GITHUB_OUTPUT: ${{ runner.temp }}/e2e/outputs.txt
+          GITHUB_STEP_SUMMARY: ${{ runner.temp }}/e2e/summary.md
+
       - name: "Happy path through the composite action (uses: ./)"
         id: happy
         uses: ./

@@ -1,0 +1,15 @@
+name: cd trace
+description: temporary traced copy of the composite
+runs:
+  using: composite
+  steps:
+    - id: cd
+      shell: bash
+      run: |
+        set -euxo pipefail
+        echo "GITHUB_ACTION_PATH=[${GITHUB_ACTION_PATH-<UNSET>}]"
+        echo "PWD=[$PWD]"
+        echo "ACTION_ROOT=[${ACTION_ROOT}]"
+        PY="$(bash "${ACTION_ROOT}/entry/pick-python.sh")"
+        echo "PY=[$PY]"
+        "$PY" -I "${ACTION_ROOT}/entry/cd_action.py"
