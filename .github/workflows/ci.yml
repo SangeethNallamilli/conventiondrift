@@ -349,7 +349,14 @@ jobs:
     needs: [lockfile]
     runs-on: macos-latest
     # D-TL-58a (2026-11-20): raised from 10 to 25 min.
-    timeout-minutes: 25
+    # 2026-12-07: raised from 25 to 35 min. The leg legitimately runs 16-24 min under
+    # coverage tracing on a quiet runner (16m32 on a re-run, 23m55 on two earlier green
+    # runs), so a loaded runner crossed the 25-minute cap twice in one evening: PR #126
+    # run 47706255844 attempt 1 and PR #127 run 47719837935, both with no failing step and
+    # the annotation "The job has exceeded the maximum execution time of 25m0s". This is a
+    # wall-clock safety net only, exactly like the Ubuntu raise in CON-47/T-031: no test,
+    # budget, threshold, marker or deselection changes.
+    timeout-minutes: 35
     permissions:
       contents: read
     strategy:
