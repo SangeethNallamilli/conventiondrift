@@ -54,6 +54,7 @@ jobs:
 
       - name: traced composite (same env)
         id: trace
+        continue-on-error: true
         uses: ./.github/actions/cd-trace
         env:
           ACTION_ROOT: ${{ github.workspace }}
@@ -62,6 +63,15 @@ jobs:
           GITHUB_EVENT_PATH: ${{ runner.temp }}/e2e/event.json
           GITHUB_OUTPUT: ${{ runner.temp }}/e2e/outputs.txt
           GITHUB_STEP_SUMMARY: ${{ runner.temp }}/e2e/summary.md
+
+      - name: after trace
+        if: always()
+        run: |
+          echo "trace outcome: ${{ steps.trace.outcome }}"
+          ls -la "${RUNNER_TEMP}/conventiondrift" 2>&1 || true
+          ls -la "${RUNNER_TEMP}/e2e" 2>&1 || true
+          wc -c "${RUNNER_TEMP}/e2e/outputs.txt" 2>&1 || true
+          head -3 "${RUNNER_TEMP}/e2e/outputs.txt" 2>&1 || true
 
       - name: "Happy path through the composite action (uses: ./)"
         id: happy
