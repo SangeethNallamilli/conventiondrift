@@ -651,10 +651,15 @@ jobs:
     # (POST /repos/{owner}/{repo}/issues/{number}/comments), so `pull-requests: write`
     # alone leaves the write 403. Measured on run 47883031153: both write steps exited 0
     # and produced the SARIF artifact, and zero comments were created.
+    #
+    # `pull-requests: write` is deliberately NOT granted: no write call targets a pull
+    # request. The only pulls access is GET /repos/{owner}/{repo}/pulls/{number} (the
+    # Action's head lookup and this job's diagnostic probe), which reads on a public
+    # repository with `contents: read`. A write scope nothing uses is a risk with no
+    # return.
     permissions:
       contents: read
       issues: write
-      pull-requests: write
       security-events: write
     strategy:
       fail-fast: false
@@ -841,13 +846,19 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          count="$(python - <<'COUNT'
-          import json, os, urllib.error, urllib.request
+          # The heredoc is NOT inside `$( )`: bash's parser treats a heredoc body inside a
+          # command substitution as code when lexing, so a stray apostrophe in a Python
+          # comment there changes its quote state and the step fails to parse.
+          script="$(mktemp)"
+          trap 'rm -f "$script"' EXIT
+          cat > "$script" <<'COUNT'
+          import json, os, urllib.error, urllib.parse, urllib.request
 
-          # conventiondrift.model.STICKY_COMMENT_MARKER (I-3): line 1 of every comment we
-          # write, and github.BOT_LOGIN / BOT_TYPE plus github.is_ours' issue_url rule: a
-          # comment only counts when OUR app wrote it. A contributor can post a
-          # marker-prefixed comment, and a human's marker comment must not satisfy this.
+          # conventiondrift.model.STICKY_COMMENT_MARKER (I-3), and the four conditions of
+          # github.is_ours / OURS_CONDITIONS mirrored one for one: an integer id >= 1,
+          # github.BOT_LOGIN + BOT_TYPE, line 1 EXACTLY the marker (github.is_marked), and
+          # issue_url naming this pull request. A contributor can post a marker-prefixed
+          # comment, and a human's marker comment must not satisfy this.
           marker = "<!-- conventiondrift:sticky v1 -->"
           bot_login, bot_type = "github-actions[bot]", "Bot"
           repo, number = os.environ["REPO"], os.environ["PR_NUMBER"]
@@ -858,13 +869,24 @@ jobs:
           }
 
           def ours(comment):
-              user = comment.get("user") or {}
-              issue_url = comment.get("issue_url") or ""
+              # Mirrors github.is_ours exactly; if that rule changes, change this with it.
+              user = comment.get("user")
+              body, issue_url = comment.get("body"), comment.get("issue_url")
+              if not isinstance(body, str) or not isinstance(issue_url, str):
+                  return False
+              first = body.split("\n", 1)[0]
+              if first.endswith("\r"):
+                  first = first[:-1]
               return (
-                  user.get("login") == bot_login
+                  type(comment.get("id")) is int
+                  and comment["id"] >= 1
+                  and isinstance(user, dict)
+                  and user.get("login") == bot_login
                   and user.get("type") == bot_type
-                  and str(comment.get("body", "")).startswith(marker)
-                  and issue_url.casefold().endswith(f"/repos/{repo}/issues/{number}".casefold())
+                  and first == marker
+                  and urllib.parse.urlsplit(issue_url).path.casefold().endswith(
+                      f"/repos/{repo}/issues/{number}".casefold()
+                  )
               )
 
           total = 0
@@ -883,7 +905,7 @@ jobs:
               page += 1
           print(total)
           COUNT
-          )"
+          count="$(python "$script")"
           echo "sticky comments before the write steps: ${count}"
           echo "count=${count}" >> "$GITHUB_OUTPUT"
 
@@ -895,10 +917,12 @@ jobs:
           fail-on: none
           comment: true
           sarif: true
-          # A whole-repository run on this repo finds no instruction files, so the
-          # renderer has nothing to say and - correctly - writes no comment (measured:
-          # publish skipped with no note, summary "No instruction files found"). Naming
-          # the fixture gives the run one real finding to report, which is what makes the
+          # A whole-repository run on this repo finds no instruction files (measured:
+          # publish skipped with no note, summary "No instruction files found"), so with
+          # nothing to report the first run writes no comment and later runs only update
+          # an existing one to the resolved text - the comment would not track these two
+          # runs. Naming the fixture gives each run one real finding to report, which makes
+          # both the create-on-first-run and the update-not-duplicate shape deterministic. the
           # comment path observable at all.
           paths: tests/e2e/gating/AGENTS.md
         env:
@@ -930,7 +954,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'ASSERT'
-          import json, os, pathlib, re, urllib.error, urllib.request
+          import json, os, pathlib, re, urllib.error, urllib.parse, urllib.request
 
           marker = "<!-- conventiondrift:sticky v1 -->"  # model.STICKY_COMMENT_MARKER
           repo, number = os.environ["REPO"], os.environ["PR_NUMBER"]
@@ -980,13 +1004,25 @@ jobs:
           bot_login, bot_type = "github-actions[bot]", "Bot"
 
           def ours(comment):
-              user = comment.get("user") or {}
-              issue_url = comment.get("issue_url") or ""
+              # Mirrors github.is_ours exactly (id, bot identity, is_marked, issue_url); if
+              # that rule changes, change this with it.
+              user = comment.get("user")
+              body, issue_url = comment.get("body"), comment.get("issue_url")
+              if not isinstance(body, str) or not isinstance(issue_url, str):
+                  return False
+              first = body.split("\n", 1)[0]
+              if first.endswith("\r"):
+                  first = first[:-1]
               return (
-                  user.get("login") == bot_login
+                  type(comment.get("id")) is int
+                  and comment["id"] >= 1
+                  and isinstance(user, dict)
+                  and user.get("login") == bot_login
                   and user.get("type") == bot_type
-                  and str(comment.get("body", "")).startswith(marker)
-                  and issue_url.casefold().endswith(f"/repos/{repo}/issues/{number}".casefold())
+                  and first == marker
+                  and urllib.parse.urlsplit(issue_url).path.casefold().endswith(
+                      f"/repos/{repo}/issues/{number}".casefold()
+                  )
               )
 
           marked = []
