@@ -132,18 +132,19 @@ fi
 workspace_real=""
 path_trusted=1
 if [ -n "${GITHUB_WORKSPACE:-}" ]; then
-  workspace_real="$(resolve_path "$GITHUB_WORKSPACE" 2>/dev/null || true)"
-  # Normalise the shape before comparing: a trailing slash would turn the prefix patterns
-  # below into "…/ws//*" and let a repo-local candidate through.
-  workspace_real="${workspace_real%/}"
-  if [ -z "$workspace_real" ]; then
-    # Two different statements, kept apart:
-    #  - an empty environment variable means "not set": no rejection, PATH is still used;
-    #  - "/" means "the repository is the filesystem root", so *every* PATH entry belongs to
-    #    it: there is no trustworthy PATH candidate at all, and only the tool cache (which
-    #    lives outside the workspace by construction) can answer.
-    path_trusted=0
-  fi
+  # The question "is this the filesystem root?" is asked of a canonical path, never of the
+  # variable's text: "//", "/.", "/./" and a trailing slash all name the root or the same
+  # directory, and a text comparison would match none of them. `cd` and `pwd -P` are shell
+  # builtins, the subshell keeps this script's cwd, and `pwd -P` resolves "." and symlinks.
+  canonical="$(cd -- "$GITHUB_WORKSPACE" 2>/dev/null && pwd -P)" || canonical=""
+  case "$canonical" in
+    "") ;;
+    # Only slashes: the filesystem root (some shells print "//" for it). The repository is
+    # then every directory there is, so no PATH entry is trustworthy and only the tool
+    # cache — outside the workspace by construction — can answer.
+    *[!/]*) workspace_real="${canonical%/}" ;;
+    *) path_trusted=0 ;;
+  esac
 fi
 
 if [ -z "$found_path" ] && [ "$path_trusted" -eq 1 ]; then

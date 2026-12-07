@@ -407,3 +407,39 @@ def test_an_empty_or_unset_workspace_still_selects_normally(
     assert env_chosen.returncode == 0, (env_chosen.returncode, env_chosen.stderr)
     assert "bin" in env_chosen.stdout, env_chosen.stdout
     assert chosen  # the plain case still selects
+
+
+# --- the workspace question is asked of a canonical path, not of the text ------------------
+
+_ROOT_SHAPES = ["//", "/.", "//.", "/./", "//.//"]
+
+
+@pytest.mark.parametrize("shape", _ROOT_SHAPES)
+def test_every_root_spelling_means_no_trustworthy_path_candidate(
+    tmp_path: Path, shape: str
+) -> None:
+    """``//``, ``/.`` and friends are the filesystem root written differently."""
+    repo, marker = _repo_with_interpreter(tmp_path)
+    env = _env(tmp_path, cache=None, path_dirs=[])
+    env["PATH"] = os.pathsep.join([repo.as_posix()])
+    env["GITHUB_WORKSPACE"] = shape
+    proc = _run(tmp_path, env, cwd=repo)
+    assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stdout == ""
+    assert proc.stderr == NO_PYTHON
+    assert not marker.exists(), f"the repository's interpreter executed for {shape!r}"
+
+
+@pytest.mark.parametrize("shape", _ROOT_SHAPES)
+def test_every_root_spelling_uses_a_tool_cache_candidate(tmp_path: Path, shape: str) -> None:
+    repo, marker = _repo_with_interpreter(tmp_path)
+    cache = _cache(tmp_path)
+    _version_dir(cache, "3.12.4", "3.12")
+    env = _env(tmp_path, cache=cache, path_dirs=[])
+    env["PATH"] = os.pathsep.join([repo.as_posix()])
+    env["GITHUB_WORKSPACE"] = shape
+    proc = _run(tmp_path, env, cwd=repo)
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    assert "3.12.4" in proc.stdout, proc.stdout
+    assert str(repo) not in proc.stdout, proc.stdout
+    assert not marker.exists(), f"the repository's interpreter executed for {shape!r}"
