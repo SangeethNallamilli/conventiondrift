@@ -175,7 +175,7 @@ jobs:
       - name: ruff format --check
         run: ruff format --check .
       - name: ruff check
-        run: ruff check src scripts/ci
+        run: ruff check src scripts/ci entry
         # ruff excludes src/conventiondrift/_vendor/, so S506 (unsafe YAML loaders)
         # covers only our own code, not the vendored tree.
 
@@ -200,7 +200,7 @@ jobs:
       - name: mypy --strict src, tests/unit, tests/conventiondrift_testkit, and scripts/ci (D-TL-21, D-TL-94, CON-29)
         env:
           MYPYPATH: src
-        run: mypy --strict src tests/unit tests/conventiondrift_testkit scripts/ci
+        run: mypy --strict src entry tests/unit tests/conventiondrift_testkit scripts/ci
 
 
   test:
