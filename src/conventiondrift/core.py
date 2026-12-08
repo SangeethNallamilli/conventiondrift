@@ -84,13 +84,21 @@ RunOutcome = UsageErrorOutcome | RefusedTriggerOutcome | AnalysisOutcome
 """``RefusedTriggerOutcome`` is only ever built when ``entry == "action"`` (I-2, I-4)."""
 
 
-def exit_code(outcome: RunOutcome) -> int:
-    """Map a run outcome to its I-4 exit status (0/1/2/3/4; 3 beats 1)."""
+def exit_code(outcome: RunOutcome, *, allow_internal_errors: bool = False) -> int:
+    """Map a run outcome to its I-4 exit status (0/1/2/3/4; 3 beats 1).
+
+    An internal error exits 3 whatever ``fail-on`` says: ``fail-on`` turns off
+    gating on findings, never on whether the run worked (CON-78 ruling). A
+    best-effort run can restore the old exit 0 with
+    ``--allow-internal-errors`` (CLI only; the Action has no opt-out).
+    """
     if isinstance(outcome, UsageErrorOutcome):
         return EXIT_USAGE
     if isinstance(outcome, RefusedTriggerOutcome):
         return EXIT_REFUSED_TRIGGER
     if outcome.fail_on == "none":
+        if outcome.internal_error and not allow_internal_errors:
+            return EXIT_INTERNAL_ERROR
         return EXIT_OK
     if outcome.internal_error:
         # Head-only runs too (SC-2.50, D-PM-30): an internal error under a gating mode is 3.
@@ -240,9 +248,9 @@ def run(
                 context.base_fail_on,
                 config_known_present=context.config_known_present,
             ),
-            # Head-only isn't known yet when the error is caught. It doesn't matter: exit_code()
-            # returns 0 for "none" and 3 for an internal error under a gating mode before it
-            # looks at head_only (SC-2.50), so either value gives the same exit code.
+            # Head-only isn't known yet when the error is caught. It doesn't matter:
+            # exit_code() answers for the internal error before it looks at head_only
+            # (SC-2.50), so either value gives the same exit code.
             head_only=False,
             new_stale_met=False,
             any_stale_met=False,
@@ -263,4 +271,5 @@ def run(
             render_usage_error(outcome)
         else:
             render_action_usage_error(outcome)
-    return exit_code(outcome)
+    allow = bool(parsed_cli is not None and parsed_cli.allow_internal_errors)
+    return exit_code(outcome, allow_internal_errors=allow)

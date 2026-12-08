@@ -280,6 +280,57 @@ def test_run_maps_the_pipeline_outcome(
     assert pipeline.context.internal_errors == ()
 
 
+def test_run_internal_error_under_none_exits_3(monkeypatch: pytest.MonkeyPatch) -> None:
+    """CON-78: fail-on none no longer turns an internal error into exit 0."""
+    pipeline = _Recorder(
+        AnalysisOutcome(
+            fail_on="none",
+            head_only=False,
+            new_stale_met=False,
+            any_stale_met=False,
+            internal_error=True,
+        )
+    )
+    monkeypatch.setattr(core, "_pipeline", pipeline)
+    assert run(["check"], {}, entry="action") == 3
+
+
+def test_run_allow_internal_errors_keeps_exit_0_under_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CON-78: the --allow-internal-errors opt-out restores today's exit 0."""
+    pipeline = _Recorder(
+        AnalysisOutcome(
+            fail_on="none",
+            head_only=False,
+            new_stale_met=False,
+            any_stale_met=False,
+            internal_error=True,
+        )
+    )
+    monkeypatch.setattr(core, "_pipeline", pipeline)
+    parsed = ParsedArgs(command="check", allow_internal_errors=True)
+    assert run(["check"], {}, entry="cli", parsed_cli=parsed) == 0
+
+
+def test_run_without_the_flag_exits_3_under_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A CLI run without --allow-internal-errors gets the new default too."""
+    pipeline = _Recorder(
+        AnalysisOutcome(
+            fail_on="none",
+            head_only=False,
+            new_stale_met=False,
+            any_stale_met=False,
+            internal_error=True,
+        )
+    )
+    monkeypatch.setattr(core, "_pipeline", pipeline)
+    parsed = ParsedArgs(command="check")
+    assert run(["check"], {}, entry="cli", parsed_cli=parsed) == 3
+
+
 @pytest.mark.parametrize("entry", ["action", "cli"])
 def test_run_passes_entry_through_and_never_reads_it_from_env(
     monkeypatch: pytest.MonkeyPatch, entry: Literal["action", "cli"]
@@ -311,9 +362,10 @@ def test_run_requires_entry() -> None:
 @pytest.mark.parametrize(
     ("context", "expected"),
     [
-        ({}, 0),
+        # CON-78: a raising pipeline is an internal error, so even fail-on none exits 3.
+        ({}, 3),
         ({"explicit_fail_on": "new-stale"}, 3),
-        ({"explicit_fail_on": "none", "base_fail_on": "any-stale"}, 0),
+        ({"explicit_fail_on": "none", "base_fail_on": "any-stale"}, 3),
         ({"base_fail_on": "any-stale"}, 3),
         ({"explicit_fail_on": "invalid", "base_fail_on": "new-stale"}, 3),
         ({"explicit_fail_on": "invalid"}, 3),  # SR F1
@@ -338,11 +390,12 @@ def test_run_reports_non_component_exceptions_as_core(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.parametrize("exc", [SystemExit(0), SystemExit(), SystemExit(1), GeneratorExit()])
-@pytest.mark.parametrize(("fail_on", "expected"), [("none", 0), ("new-stale", 3), ("any-stale", 3)])
+@pytest.mark.parametrize(("fail_on", "expected"), [("none", 3), ("new-stale", 3), ("any-stale", 3)])
 def test_component_system_exit_and_generator_exit_become_internal_errors(
     monkeypatch: pytest.MonkeyPatch, exc: BaseException, fail_on: str, expected: int
 ) -> None:
-    # A component's SystemExit(0) must never pass the gate (I-14).
+    # A component's SystemExit(0) must never pass the gate (I-14); CON-78 makes
+    # that true under every fail-on, none included.
     pipeline = _Recorder(exc, explicit_fail_on=fail_on)
     monkeypatch.setattr(core, "_pipeline", pipeline)
     assert run([], {}, entry="action") == expected
@@ -440,7 +493,7 @@ Bóom = type("Bóom", (BaseException,), {})
     ],
     ids=["CancelledError", "Boom", "non-ascii-name"],
 )
-@pytest.mark.parametrize(("fail_on", "expected"), [("none", 0), ("new-stale", 3), ("any-stale", 3)])
+@pytest.mark.parametrize(("fail_on", "expected"), [("none", 3), ("new-stale", 3), ("any-stale", 3)])
 def test_run_turns_any_base_exception_into_an_internal_error(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -506,11 +559,13 @@ def test_run_context_defaults() -> None:
 @pytest.mark.parametrize(
     ("context", "expected"),
     [
+        # CON-78: every crash case now exits 3, whatever the fail-on knowledge says;
+        # the knowledge still decides the fail-on reported in the summary.
         ({"config_known_present": True}, 3),
-        ({"config_known_present": False}, 0),
-        ({}, 0),
-        ({"config_known_present": True, "explicit_fail_on": "none"}, 0),
-        ({"config_known_present": True, "base_fail_on": "none"}, 0),
+        ({"config_known_present": False}, 3),
+        ({}, 3),
+        ({"config_known_present": True, "explicit_fail_on": "none"}, 3),
+        ({"config_known_present": True, "base_fail_on": "none"}, 3),
         ({"config_known_present": True, "base_fail_on": "any-stale"}, 3),
     ],
 )
