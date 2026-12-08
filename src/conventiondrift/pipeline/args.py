@@ -61,6 +61,11 @@ class ParsedArgs:
     config: str | None = None
     history_days: int | None = None
     stats_out: str | None = None
+    allow_internal_errors: bool = False
+    """``--allow-internal-errors``: a best-effort run keeps exit 0 when an
+    internal error was recorded and ``fail-on`` is ``none`` (CON-78 ruling).
+    The Action entry has no flag, so its runs always exit 3 on an internal
+    error."""
 
 
 class CliUsageError(Exception):
@@ -114,7 +119,7 @@ def build_parser() -> ArgumentParser:
     * Subcommand ``check`` with flags: ``--repo``, ``--base``, ``--head``,
       ``--fail-on``, ``--format``, ``--output``, ``--comment-out``,
       ``--summary-out``, ``--previous-comment``, ``--exclude``, ``--config``,
-      ``--history-days``, ``--stats-out``.
+      ``--history-days``, ``--stats-out``, ``--allow-internal-errors``.
     """
     parser = _ArgumentParser(
         prog="conventiondrift",
@@ -158,6 +163,11 @@ def build_parser() -> ArgumentParser:
         help="history window in days",
     )
     check.add_argument("--stats-out", default=None, help="write statistics to file")
+    check.add_argument(
+        "--allow-internal-errors",
+        action="store_true",
+        help="a best-effort run: an internal error does not fail it when fail-on is none",
+    )
 
     # Scan subcommand: shares the same flag set as check (no --base/--head required).
     scan = subparsers.add_parser(
@@ -187,6 +197,11 @@ def build_parser() -> ArgumentParser:
     scan.add_argument("--config", default=None, help="config file path")
     scan.add_argument("--history-days", type=int, default=None, help="history window in days")
     scan.add_argument("--stats-out", default=None, help="write statistics to file")
+    scan.add_argument(
+        "--allow-internal-errors",
+        action="store_true",
+        help="a best-effort run: an internal error does not fail it when fail-on is none",
+    )
 
     # suggest-precedence takes no repository and reads no pipeline input (AC-F8.1): it
     # only prints a fixed suggestion, so it must parse from any cwd, git repo or not.
@@ -273,6 +288,7 @@ def parse_args(argv: list[str]) -> ParsedArgs:
         config=getattr(ns, "config", None),
         history_days=getattr(ns, "history_days", None),
         stats_out=getattr(ns, "stats_out", None),
+        allow_internal_errors=bool(getattr(ns, "allow_internal_errors", False)),
     )
 
 
