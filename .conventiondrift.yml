@@ -1,0 +1,7 @@
+# The repository's own policy. The only entry is the Gating fixture exclusion: the fixture
+# directory exists so `action-e2e` can prove a real finding fails the calling job, and it
+# must never make a normal whole-repository run report drift. A run that names the file
+# explicitly (`INPUT_PATHS`) is not subject to `exclude`, so the fixture still counts there.
+version: 1
+exclude:
+  - tests/e2e/gating/AGENTS.md
