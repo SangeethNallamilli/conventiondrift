@@ -646,19 +646,20 @@ jobs:
     # write), the checkout is our own repository, and the offline steps run with
     # comment:false/sarif:false so they make no request at all.
     #
-    # The comment needs BOTH scopes:
-    # - CREATING a comment on a pull request (POST /issues/{number}/comments) needs
-    #   `pull-requests: write`. MEASURED: with `issues: write` alone a fresh PR got
-    #   `403 Resource not accessible by integration` (run 47940452525, PR #137: before 0,
-    #   after 0, probe create 403) while both write steps still exited 0, because the
-    #   client swallows a 403 into `skipped`. #134 stayed green only because its comment
-    #   already existed and every later run merely updated it (before 1, after 1), so
-    #   without this scope every new pull request would go red.
-    # - UPDATING one (PATCH /issues/comments/{id}) is documented as `issues: write`. That
-    #   half is NOT independently measured: every run so far carried both scopes, so the
-    #   update path was never exercised without `pull-requests: write`. Granting both is
-    #   correct either way; the split is stated as measured-or-assumed so nobody later
-    #   reads the update path as evidence for it.
+    # The comment needs BOTH scopes, and each half was measured separately:
+    # - CREATING one on a pull request (POST /issues/{number}/comments) needs
+    #   `pull-requests: write`. With `issues: write` alone a fresh pull request got
+    #   `403 Resource not accessible by integration` (run 47940452525: before 0, after 0,
+    #   probe create 403) while both write steps still exited 0, because the client
+    #   swallows a 403 into `skipped` - only the following assertion caught it. #134 was
+    #   green for a different reason: its comment already existed, so it only updated.
+    # - UPDATING one (PATCH /issues/comments/{id}) needs only `issues: write`. Measured on
+    #   #134's final head (`2db96470`), which carried contents/issues/security-events and
+    #   no `pull-requests: write`: the sticky comment's `updated_at` moved inside that
+    #   job's window (21:56:17Z -> 22:26:12Z, job 22:26:00-22:26:16), and the publish
+    #   PATCH is the only writer.
+    # Both are granted because a fresh pull request needs the create and every later run
+    # needs the update.
     permissions:
       contents: read
       issues: write
