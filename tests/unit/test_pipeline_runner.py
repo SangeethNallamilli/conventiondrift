@@ -435,14 +435,14 @@ def test_a_failed_checker_is_reported_and_gates_under_a_gating_mode() -> None:
     assert [e.component for e in renderer.result.internal_errors] == ["checker:http-client"]
 
 
-def test_a_failed_checker_does_not_fail_an_ungated_run_but_is_still_reported() -> None:
+def test_a_failed_checker_fails_an_ungated_run_and_is_still_reported() -> None:
     code, renderer = _with_history(
         TwoRevGit(),
         fail_on="none",
         history=HistoryDouble(),
         checkers={"http-client": BrokenChecker()},
     )
-    assert code == 0  # fail-on none always exits 0, with the Internal error section
+    assert code == 3  # CON-78: an internal error exits 3 even under fail-on none
     assert renderer.result is not None
     assert renderer.result.internal_errors
 

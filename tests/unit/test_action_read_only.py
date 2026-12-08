@@ -109,6 +109,9 @@ def test_a_draft_pr_on_a_same_repo_still_comments(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
     fake = FakeGitHub(head_sha=rev(repo, "HEAD"))  # the comment's head-SHA guard (I-3)
     fake.expect_write("POST", "/comments")
+    # SARIF is on by default, so its upload is declared too; an undeclared write
+    # would be an internal error, which now fails the run (CON-78).
+    fake.expect_write("POST", "/code-scanning/sarifs")
     env = _writable(runner_env(tmp_path, repo, payload=event(repo, draft=True)))
     components = fake.components(env=env, stdout=io.BytesIO())
     assert action.main(env=env, components=components) == 0
@@ -122,6 +125,7 @@ def test_renovate_on_a_same_repo_pr_still_comments(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
     fake = FakeGitHub(head_sha=rev(repo, "HEAD"))
     fake.expect_write("POST", "/comments")
+    fake.expect_write("POST", "/code-scanning/sarifs")  # SARIF is on by default (CON-78)
     env = _writable(runner_env(tmp_path, repo, payload=event(repo, actor="renovate[bot]")))
     components = fake.components(env=env, stdout=io.BytesIO())
     assert action.main(env=env, components=components) == 0
@@ -133,6 +137,7 @@ def test_an_ordinary_pr_still_comments(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
     fake = FakeGitHub(head_sha=rev(repo, "HEAD"))
     fake.expect_write("POST", "/comments")
+    fake.expect_write("POST", "/code-scanning/sarifs")  # SARIF is on by default (CON-78)
     env = _writable(runner_env(tmp_path, repo))
     components = fake.components(env=env, stdout=io.BytesIO())
     assert action.main(env=env, components=components) == 0
