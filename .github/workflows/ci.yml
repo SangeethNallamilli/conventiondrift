@@ -646,20 +646,24 @@ jobs:
     # write), the checkout is our own repository, and the offline steps run with
     # comment:false/sarif:false so they make no request at all.
     #
-    # `issues: write` is the permission that actually creates and updates the comment: a
-    # pull request comment is an issue comment in the REST API
-    # (POST /repos/{owner}/{repo}/issues/{number}/comments), so `pull-requests: write`
-    # alone leaves the write 403. Measured on run 47883031153: both write steps exited 0
-    # and produced the SARIF artifact, and zero comments were created.
-    #
-    # `pull-requests: write` is deliberately NOT granted: no write call targets a pull
-    # request. The only pulls access is GET /repos/{owner}/{repo}/pulls/{number} (the
-    # Action's head lookup and this job's diagnostic probe), which reads on a public
-    # repository with `contents: read`. A write scope nothing uses is a risk with no
-    # return.
+    # The comment needs BOTH scopes, and each half was measured separately:
+    # - CREATING one on a pull request (POST /issues/{number}/comments) needs
+    #   `pull-requests: write`. With `issues: write` alone a fresh pull request got
+    #   `403 Resource not accessible by integration` (run 47940452525: before 0, after 0,
+    #   probe create 403) while both write steps still exited 0, because the client
+    #   swallows a 403 into `skipped` - only the following assertion caught it. #134 was
+    #   green for a different reason: its comment already existed, so it only updated.
+    # - UPDATING one (PATCH /issues/comments/{id}) needs only `issues: write`. Measured on
+    #   #134's final head (`2db96470`), which carried contents/issues/security-events and
+    #   no `pull-requests: write`: the sticky comment's `updated_at` moved inside that
+    #   job's window (21:56:17Z -> 22:26:12Z, job 22:26:00-22:26:16), and the publish
+    #   PATCH is the only writer.
+    # Both are granted because a fresh pull request needs the create and every later run
+    # needs the update.
     permissions:
       contents: read
       issues: write
+      pull-requests: write
       security-events: write
     strategy:
       fail-fast: false
@@ -820,6 +824,53 @@ jobs:
           fi
           echo "ok: outcome=${BAD_OUTCOME}"
 
+      # --- CON-52 gating slice: a real finding must fail the build ---------------------
+      # `paths:` names the gating fixture, so this run's only instruction file is the
+      # fixture's rule, and the fixture's own `sites.py` contradicts it: exactly one stale
+      # rule, so `fail-on: any-stale` must exit 1 through the composite. Naming one file
+      # means every other instruction file counts as removed - harmless here, this
+      # repository has no other one - so nothing below asserts whole-repo equality.
+      #
+      # The step is EXPECTED to fail: continue-on-error keeps the job alive and the
+      # assertion reads its outcome. No token, comment:false, sarif:false: this is a pure
+      # exit-code proof, and the writing paths are covered separately.
+      - name: Gating path (a real finding must fail the step)
+        id: gate
+        continue-on-error: true
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./
+        with:
+          fail-on: any-stale
+          paths: tests/e2e/gating/AGENTS.md
+          comment: false
+          sarif: false
+
+      - name: Assert the gating failure and its counts
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+          GATE_OUTPUTS: ${{ toJSON(steps.gate.outputs) }}
+        run: |
+          set -euo pipefail
+          # The outcome first, then the counts: a usage error also exits non-zero (exit 2),
+          # so the counts are what prove this was gating and not a rejected input.
+          if [ "${GATE_OUTCOME}" != "failure" ]; then
+            echo "::error::outcome was '${GATE_OUTCOME}', expected failure"
+            exit 1
+          fi
+          python - "${GATE_OUTPUTS}" <<'PY'
+          import json, re, sys
+
+          outputs = json.loads(sys.argv[1])
+          for name in ("stale-count", "new-stale-count"):
+              value = outputs.get(name)
+              if not re.fullmatch(r"[0-9]+", value or ""):
+                  sys.exit(f"{name} is not an integer: {value!r}")
+              if int(value) != 1:
+                  sys.exit(f"{name} == {value}, expected 1")
+          print("ok: outcome=failure, stale-count=1, new-stale-count=1")
+          PY
+
       # --- CON-52 slice: the two paths that touch GitHub -------------------------------
       # Everything above runs with comment:false, sarif:false and no token, so the sticky
       # comment and the SARIF upload - the highest-consequence code paths - never execute.
@@ -870,24 +921,30 @@ jobs:
 
           def ours(comment):
               # Mirrors github.is_ours exactly; if that rule changes, change this with it.
-              user = comment.get("user")
-              body, issue_url = comment.get("body"), comment.get("issue_url")
-              if not isinstance(body, str) or not isinstance(issue_url, str):
-                  return False
-              first = body.split("\n", 1)[0]
-              if first.endswith("\r"):
-                  first = first[:-1]
-              return (
-                  type(comment.get("id")) is int
-                  and comment["id"] >= 1
-                  and isinstance(user, dict)
-                  and user.get("login") == bot_login
-                  and user.get("type") == bot_type
-                  and first == marker
-                  and urllib.parse.urlsplit(issue_url).path.casefold().endswith(
-                      f"/repos/{repo}/issues/{number}".casefold()
+              # Literal about its inputs, like the product: a non-dict comment and a malformed
+              # issue_url return False instead of raising.
+              try:
+                  user = comment.get("user")
+                  body, issue_url = comment.get("body"), comment.get("issue_url")
+                  if not isinstance(body, str) or not isinstance(issue_url, str):
+                      return False
+                  first = body.split("\n", 1)[0]
+                  if first.endswith("\r"):
+                      first = first[:-1]
+                  path = urllib.parse.urlsplit(issue_url).path
+                  return (
+                      type(comment.get("id")) is int
+                      and comment["id"] >= 1
+                      and isinstance(user, dict)
+                      and user.get("login") == bot_login
+                      and user.get("type") == bot_type
+                      and first == marker
+                      and path.casefold().endswith(
+                          f"/repos/{repo}/issues/{number}".casefold()
+                      )
                   )
-              )
+              except (AttributeError, ValueError, TypeError):
+                  return False
 
           total = 0
           page = 1
@@ -922,8 +979,8 @@ jobs:
           # nothing to report the first run writes no comment and later runs only update
           # an existing one to the resolved text - the comment would not track these two
           # runs. Naming the fixture gives each run one real finding to report, which makes
-          # both the create-on-first-run and the update-not-duplicate shape deterministic. the
-          # comment path observable at all.
+          # both the create-on-first-run and the update-not-duplicate shape deterministic, and
+          # makes the comment path observable at all.
           paths: tests/e2e/gating/AGENTS.md
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -1004,26 +1061,32 @@ jobs:
           bot_login, bot_type = "github-actions[bot]", "Bot"
 
           def ours(comment):
-              # Mirrors github.is_ours exactly (id, bot identity, is_marked, issue_url); if
-              # that rule changes, change this with it.
-              user = comment.get("user")
-              body, issue_url = comment.get("body"), comment.get("issue_url")
-              if not isinstance(body, str) or not isinstance(issue_url, str):
-                  return False
-              first = body.split("\n", 1)[0]
-              if first.endswith("\r"):
-                  first = first[:-1]
-              return (
-                  type(comment.get("id")) is int
-                  and comment["id"] >= 1
-                  and isinstance(user, dict)
-                  and user.get("login") == bot_login
-                  and user.get("type") == bot_type
-                  and first == marker
-                  and urllib.parse.urlsplit(issue_url).path.casefold().endswith(
-                      f"/repos/{repo}/issues/{number}".casefold()
+              # Mirrors github.is_ours exactly (id, bot identity, is_marked, issue_url);
+              # if that rule changes, change this with it.
+              # Literal about its inputs, like the product: a non-dict comment and a malformed
+              # issue_url return False instead of raising.
+              try:
+                  user = comment.get("user")
+                  body, issue_url = comment.get("body"), comment.get("issue_url")
+                  if not isinstance(body, str) or not isinstance(issue_url, str):
+                      return False
+                  first = body.split("\n", 1)[0]
+                  if first.endswith("\r"):
+                      first = first[:-1]
+                  path = urllib.parse.urlsplit(issue_url).path
+                  return (
+                      type(comment.get("id")) is int
+                      and comment["id"] >= 1
+                      and isinstance(user, dict)
+                      and user.get("login") == bot_login
+                      and user.get("type") == bot_type
+                      and first == marker
+                      and path.casefold().endswith(
+                          f"/repos/{repo}/issues/{number}".casefold()
+                      )
                   )
-              )
+              except (AttributeError, ValueError, TypeError):
+                  return False
 
           marked = []
           page = 1
