@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from conventiondrift.checkers.pool import Analysis
 from conventiondrift.components import Components, GitReaderProtocol
@@ -26,6 +26,13 @@ from conventiondrift.pipeline.builders import window_for
 from conventiondrift.pipeline.publish import publish
 from conventiondrift.pipeline.resolve import resolve_mode
 from conventiondrift.pipeline.sides import read_base, read_head
+from conventiondrift.pipeline.stats import (
+    CountingGit,
+    RunStats,
+    add_stage,
+    mark,
+    stage_or_null,
+)
 from conventiondrift.pipeline.verdicts import compare_sides, side_results
 from conventiondrift.policy import DEFAULT_CONFIG_PATH, Inputs, PolicySide
 from conventiondrift.policy.validate import checked_config_path
@@ -75,6 +82,9 @@ def pipeline_run(
         repo_root = Path(env.get("GITHUB_WORKSPACE") or ".")
     owned = components.git_reader is None
     git = _git_reader(components, repo_root)
+    stats = RunStats() if parsed_cli is not None and parsed_cli.stats_out else None
+    if stats is not None:
+        git = cast("GitReaderProtocol", CountingGit(git, stats.counters))
     try:
         base_rev, head_rev = _revisions(argv, env, parsed_cli=parsed_cli, entry=entry)
         command = parsed_cli.command if parsed_cli is not None else None
@@ -110,7 +120,9 @@ def pipeline_run(
                 context=context,
                 repo_root=str(repo_root),
                 _parsed_cli=parsed_cli,
+                stats=stats,
             ).scan(head_sha=facts.head_sha, _return_result=_return_result)
+            _finish_stats(stats, parsed_cli, result)
             if _return_result and isinstance(result, tuple):
                 return result
             return result
@@ -121,6 +133,7 @@ def pipeline_run(
             context=context,
             repo_root=str(repo_root),
             _parsed_cli=parsed_cli,
+            stats=stats,
         )
         if resolved.mode == "head-only":
             result = run.head_only(
@@ -129,6 +142,7 @@ def pipeline_run(
                 analyzed_pr_head=resolved.analyzed_pr_head,
                 _return_result=_return_result,
             )
+            _finish_stats(stats, parsed_cli, result)
             if _return_result and isinstance(result, tuple):
                 return result
             return result
@@ -141,6 +155,7 @@ def pipeline_run(
             head_sha=facts.head_sha,
             _return_result=_return_result,
         )
+        _finish_stats(stats, parsed_cli, result)
         if _return_result and isinstance(result, tuple):
             return result
         return result
@@ -194,10 +209,23 @@ class _Run:
     context: RunContext
     repo_root: str
     _parsed_cli: ParsedArgs | None = None
+    stats: RunStats | None = None
 
     def _command(self) -> str | None:
         """The subcommand this run was invoked with (``None`` for an Action run)."""
         return self._parsed_cli.command if self._parsed_cli is not None else None
+
+    def _count_analysis(self, *analyses: object) -> None:
+        """Add one side's C7 counters to I-12 (the stage timings come from ``read_head``)."""
+        stats = self.stats
+        if stats is None:
+            return
+        parsed = [int(getattr(a, "files_parsed", 0)) for a in analyses]
+        nodes = [int(getattr(a, "ast_nodes", 0)) for a in analyses]
+        workers = [int(getattr(a, "workers", 0)) for a in analyses]
+        stats.counters.files_parsed = sum(parsed)
+        stats.counters.ast_nodes = sum(nodes)
+        stats.counters.workers = max(workers, default=0)
 
     def _config_path(self, *, from_worktree: bool = False) -> tuple[str | None, list[str]]:
         """Resolve the ``--config`` path once and collect any notes.
@@ -234,6 +262,8 @@ class _Run:
 
         checkers = dict(self.components.checkers or registry())
         extractor = self.components.extractor or RuleExtractor()
+        if self.stats is not None:
+            self.stats.startup()
         config_name, config_notes = self._config_path()
         base = read_base(
             git=self.git,
@@ -241,6 +271,7 @@ class _Run:
             checkers=checkers,
             repo_root=self.repo_root,
             config_name=config_name,
+            stats=self.stats,
         )
         self.context.base_fail_on = base.config.fail_on if base.config is not None else None
         self.context.config_known_present = base.phase.base_config_known
@@ -254,17 +285,24 @@ class _Run:
             extractor=extractor,
             base=base,
             repo_root=self.repo_root,
+            stats=self.stats,
         )
+        self._count_analysis(base.analysis, head.analysis)
         if head.base_extraction is None:  # compare mode always extracts the base rules
             raise AssertionError("compare mode must carry the base extraction")
         self._record_checker_failures(base.analysis, head.analysis)
         window_end = self.git.commit_date(head_sha)
+        history_started = mark(self.stats)
         history = self._history(
             window_end,
             head.policy,
             {"base": _site_lines(base.analysis), "head": _site_lines(head.analysis)},
             tips={"base": base_sha, "head": head_sha},
         )
+        add_stage(self.stats, "history", history_started)
+        changes = self.git.changed_files(base_sha, head_sha)
+        if self.stats is not None:
+            self.stats.counters.changed_files = len(changes)
         rows = compare_sides(
             side_results(
                 head.base_extraction.rules,
@@ -280,10 +318,11 @@ class _Run:
                 checkers,
                 recent_lines=_recent_lines(history, "head"),
             ),
-            self.git.changed_files(base_sha, head_sha),
+            changes,
             base_conflicts=head.base_extraction.conflict_lookup,
             head_conflicts=head.extraction.conflict_lookup,
         )
+        report_started = mark(self.stats)
         assembled = assemble(
             mode="compare",
             head_sha=head_sha,
@@ -304,6 +343,7 @@ class _Run:
             errors=self.context.internal_errors,
         )
         publish_result = self._publish(assembled, head_sha=head_sha)
+        add_stage(self.stats, "report", report_started)
         if isinstance(publish_result, UsageErrorOutcome):
             return publish_result
         outcome = AnalysisOutcome(
@@ -335,6 +375,8 @@ class _Run:
             )
         checkers = dict(self.components.checkers or registry())
         extractor = self.components.extractor or RuleExtractor()
+        if self.stats is not None:
+            self.stats.startup()
         config_name, config_notes = self._config_path()
         head = read_head(
             git=self.git,
@@ -346,15 +388,19 @@ class _Run:
             extractor=extractor,
             base=None,
             repo_root=self.repo_root,
+            stats=self.stats,
         )
         self._record_checker_failures(head.analysis)
+        self._count_analysis(head.analysis)
         window_end = self.git.commit_date(head_sha)
+        history_started = mark(self.stats)
         history = self._history(
             window_end,
             head.policy,
             {"head": _site_lines(head.analysis)},
             tips={"head": head_sha},
         )
+        add_stage(self.stats, "history", history_started)
         rows = compare_sides(
             None,
             side_results(
@@ -367,6 +413,7 @@ class _Run:
             (),
             head_conflicts=head.extraction.conflict_lookup,
         )
+        report_started = mark(self.stats)
         assembled = assemble(
             mode="head-only",
             head_sha=head_sha,
@@ -387,6 +434,7 @@ class _Run:
             errors=self.context.internal_errors,
         )
         publish_result = self._publish(assembled, head_sha=head_sha)
+        add_stage(self.stats, "report", report_started)
         if isinstance(publish_result, UsageErrorOutcome):
             return publish_result
         outcome = AnalysisOutcome(
@@ -421,6 +469,8 @@ class _Run:
         inputs = _inputs(self.env, self._parsed_cli)
         checkers = dict(self.components.checkers or registry())
         extractor = self.components.extractor or RuleExtractor()
+        if self.stats is not None:
+            self.stats.startup()
         phase = base_phase_done(config_known=False)
         config_name, scan_config_notes = self._config_path(from_worktree=True)
         config_path = Path(self.repo_root) / config_name if config_name else None
@@ -433,15 +483,16 @@ class _Run:
         # user excludes, `paths`, the size limit and this tree's own config excludes.
         excludes, paths, max_bytes = scope_for(inputs, config, DEFAULT_EXCLUDES, None, None)
         git = self.git if head_sha is not None else None
-        found = discover_worktree(
-            phase,
-            self.repo_root,
-            git,
-            head_sha,
-            excludes=excludes,
-            paths=paths,
-            max_file_bytes=max_bytes,
-        )
+        with stage_or_null(self.stats, "discover"):
+            found = discover_worktree(
+                phase,
+                self.repo_root,
+                git,
+                head_sha,
+                excludes=excludes,
+                paths=paths,
+                max_file_bytes=max_bytes,
+            )
         policy = build_policy("scan", inputs, head=_policy_side(config, found))
         if (
             policy.excludes != excludes
@@ -449,29 +500,58 @@ class _Run:
             or policy.max_file_bytes != max_bytes
         ):
             # The effective policy composes more than the provisional scope: re-walk once.
-            found = discover_worktree(
-                phase,
-                self.repo_root,
-                git,
-                head_sha,
-                excludes=policy.excludes,
-                paths=policy.paths or paths,
-                max_file_bytes=policy.max_file_bytes,
-            )
+            # Both walks are "discover" and add up, as ``read_head`` does for its two.
+            with stage_or_null(self.stats, "discover"):
+                found = discover_worktree(
+                    phase,
+                    self.repo_root,
+                    git,
+                    head_sha,
+                    excludes=policy.excludes,
+                    paths=policy.paths or paths,
+                    max_file_bytes=policy.max_file_bytes,
+                )
             policy = build_policy("scan", inputs, head=_policy_side(config, found))
         enabled = enabled_checkers(checkers, policy)
         extraction = extractor.extract(found.discovery.instruction_files, policy, enabled)
-        analysis = analyze(
-            found.discovery.py_files,
-            checkers=enabled,
-            is_script=is_script(policy),
-            entry_points=found.discovery.entry_points,
-            manifests=found.discovery.manifest_files,
-            repo_root=self.repo_root,
-        )
+        with stage_or_null(self.stats, "head-analyze"):
+            analysis = analyze(
+                found.discovery.py_files,
+                checkers=enabled,
+                is_script=is_script(policy),
+                entry_points=found.discovery.entry_points,
+                manifests=found.discovery.manifest_files,
+                repo_root=self.repo_root,
+            )
         self._record_checker_failures(analysis)
+        self._count_analysis(analysis)
+        if self.stats is not None:
+            # C4's four walk counters, then C8's three bounds below; nothing is compared in
+            # scan mode, so there are no changed files.
+            self.stats.counters.changed_files = 0
+            self.stats.counters.scan_walk_entries = int(found.stats["scan_walk_entries"])
+            self.stats.counters.scan_walk_skipped = int(found.stats["scan_walk_skipped"])
+            self.stats.counters.gitignore_patterns_loaded = int(
+                found.stats["gitignore_patterns_loaded"]
+            )
+            self.stats.counters.gitignore_patterns_skipped = int(
+                found.stats["gitignore_patterns_skipped"]
+            )
         window_end = self.git.commit_date(head_sha) if head_sha is not None else None
+        history_started = mark(self.stats)
         history = self._scan_history(window_end, policy, found, analysis, phase)
+        add_stage(self.stats, "history", history_started)
+        if self.stats is not None:
+            # C8's three bounds: real, and 0 when C8 itself failed (no history to bound).
+            bounds: Mapping[str, int] = history.stats if history is not None else {}
+            self.stats.counters.scan_all_recent_line_limit = int(
+                bounds.get("scan_all_recent_line_limit") or 0
+            )
+            self.stats.counters.scan_all_recent_diff_budget = int(
+                bounds.get("scan_all_recent_diff_budget") or 0
+            )
+            self.stats.counters.scan_diff_work = int(bounds.get("scan_diff_work") or 0)
+        report_started = mark(self.stats)
         assembled = assemble(
             mode="scan",
             head_sha=head_sha or "",
@@ -502,6 +582,7 @@ class _Run:
             errors=self.context.internal_errors,
         )
         publish_result = self._publish(assembled, head_sha=head_sha or "")
+        add_stage(self.stats, "report", report_started)
         if isinstance(publish_result, UsageErrorOutcome):
             return publish_result
         outcome = AnalysisOutcome(
@@ -608,6 +689,29 @@ class _Run:
             previous_comment_file=prev_comment_file,
         )
         return None
+
+
+def _finish_stats(
+    stats: RunStats | None,
+    parsed_cli: ParsedArgs | None,
+    outcome: RunOutcome | tuple[RunOutcome, Assembled],
+) -> None:
+    """Write ``--stats-out`` for a finished run, through the pipeline's own error path.
+
+    I-4 (IC-I4.5) makes "a usage error writes no file" a contract, ``--stats-out`` included,
+    so a ``UsageErrorOutcome`` from the run body writes nothing. An unwritable path is a
+    component failure (``ComponentError("stats")``): ``core.run`` reports it like any other
+    and the run never ends in a traceback.
+    """
+    if stats is None or parsed_cli is None or not parsed_cli.stats_out:
+        return
+    finished = outcome[0] if isinstance(outcome, tuple) else outcome
+    if isinstance(finished, UsageErrorOutcome):
+        return
+    try:
+        stats.write(parsed_cli.stats_out)
+    except OSError as exc:
+        raise ComponentError("stats", "the --stats-out file could not be written") from exc
 
 
 def _read_only_reason(
