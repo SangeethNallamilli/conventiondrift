@@ -24,6 +24,10 @@ Where each counter is taken (one line, so a reader can check the definition):
   as entirely recent (over ``SCAN_LINE_LIMIT`` lines, over ``SCAN_DIFF_BUDGET`` diff work,
   or the diff work it did spend); ``0`` when C8 failed and returned no history.
 
+In compare mode ``files_parsed`` and ``ast_nodes`` count only what the incremental head parse
+actually touched, so they are not comparable with a head-only run of the same tree (which
+parses every file); this is a property of the parse, not of the counter.
+
 Outside scan mode every ``scan_*`` and ``gitignore_*`` counter is 0, as I-12 requires.
 
 Stages are measured where the work happens: ``startup`` from the recorder's creation to

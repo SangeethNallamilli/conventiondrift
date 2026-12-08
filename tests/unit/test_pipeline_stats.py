@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from action_support import make_repo_with, py_source, rev
+from action_support import git, make_repo_with, py_source, rev
 
 from conventiondrift.core import RefusedTriggerOutcome
 from conventiondrift.errors import ComponentError
@@ -271,6 +271,112 @@ def test_compare_mode_writes_zero_for_every_scan_counter(tmp_path: Path) -> None
     counts = cast("dict[str, int]", json.loads(stats.read_text(encoding="utf-8"))["counts"])
     non_zero = {key: counts[key] for key in SCAN_COUNT_KEYS if counts[key] != 0}
     assert non_zero == {}, f"I-12: outside scan mode these stay 0: {non_zero}"
+
+
+def _wide_tree(tmp_path: Path, files: int = 300) -> Path:
+    """A committed tree with enough Python for the analysis to take measurable time."""
+    repo = make_repo_with(
+        tmp_path,
+        instruction="- Use requests for HTTP calls.\n",
+        code=py_source("requests"),
+        base_code="import requests\n",
+    )
+    pkg = repo / "src" / "pkg"
+    pkg.mkdir(exist_ok=True)
+    for i in range(files):
+        body = "".join(
+            f'def f{i}_{j}(x):\n    return requests.get("http://x")\n\n' for j in range(6)
+        )
+        (pkg / f"m{i}.py").write_text("import requests\n\n\n" + body, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "wide")
+    return repo
+
+
+def _stages(stats: Path) -> dict[str, float]:
+    document = json.loads(stats.read_text(encoding="utf-8"))
+    stages = cast("list[dict[str, object]]", document["stages"])
+    return {str(stage["name"]): float(cast("float", stage["seconds"])) for stage in stages}
+
+
+def test_a_scan_run_times_its_analysis(tmp_path: Path) -> None:
+    """Scan mode's ``head-analyze`` is the pool run, and it must not be a hard-coded 0.0."""
+    repo = _wide_tree(tmp_path)
+    stats = tmp_path / "stats.json"
+    assert _run_cli(tmp_path, repo, args=["scan"], stats=stats) == 0
+    stages = _stages(stats)
+    assert stages["head-analyze"] > 0.0, stages
+    assert stages["discover"] > 0.0, stages
+
+
+def test_a_scan_rewalk_is_inside_the_discover_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both walks are ``discover``: a re-walk that is timed once would halve the stage.
+
+    The re-walk guard compares the provisional scope with the composed policy; no config
+    value can make those differ today (validation normalises ``max-file-bytes``), so the
+    first policy is widened here to reach the branch with both walks real.
+    """
+    import dataclasses
+    import time
+
+    import conventiondrift.discover.scan as discover_scan
+    import conventiondrift.policy as policy_module
+
+    repo = make_repo_with(
+        tmp_path,
+        instruction="- Use requests for HTTP calls.\n",
+        code=py_source("requests"),
+        base_code="import requests\n",
+    )
+    real_discover = discover_scan.discover_worktree
+    walks: list[int] = []
+
+    def slow_discover(*args: object, **kwargs: object) -> object:
+        walks.append(1)
+        time.sleep(0.1)  # long enough to dwarf the two git subprocess calls
+        return real_discover(*args, **kwargs)  # type: ignore[arg-type]
+
+    real_build = policy_module.build_policy
+    calls: list[int] = []
+
+    def widen_first_scope(*args: object, **kwargs: object) -> object:
+        policy = real_build(*args, **kwargs)  # type: ignore[arg-type]
+        calls.append(1)
+        if len(calls) == 1:
+            return dataclasses.replace(policy, excludes=(*policy.excludes, "forced-rewalk"))
+        return policy
+
+    monkeypatch.setattr(discover_scan, "discover_worktree", slow_discover)
+    monkeypatch.setattr(policy_module, "build_policy", widen_first_scope)
+    stats = tmp_path / "stats.json"
+    assert _run_cli(tmp_path, repo, args=["scan"], stats=stats) == 0
+    assert len(walks) == 2, f"the guard must re-walk once: {len(walks)} walk(s)"
+    stages = _stages(stats)
+    assert stages["discover"] >= 0.15, stages  # two walks of 0.1 s each, one walk is ~0.1
+
+
+def test_a_head_only_run_writes_a_complete_document(tmp_path: Path) -> None:
+    """Head-only (a depth-1 clone has no merge base) still writes every key I-12 requires."""
+    repo = make_repo_with(
+        tmp_path,
+        instruction="- Use requests for HTTP calls.\n",
+        code=py_source("urllib"),
+        base_code=py_source("requests"),
+    )
+    clone = tmp_path / "shallow"
+    git(tmp_path, "clone", "-q", "--depth", "1", f"file://{repo}", str(clone))
+    stats = tmp_path / "stats.json"
+    assert _run_cli(tmp_path, clone, args=["check"], stats=stats) == 0
+    counts = cast("dict[str, int]", json.loads(stats.read_text(encoding="utf-8"))["counts"])
+    _assert_i12(json.loads(stats.read_text(encoding="utf-8")), scan=False)
+    assert counts["files_parsed"] > 0
+    assert counts["git_calls"] > 0
+    assert counts["changed_files"] == 0  # nothing is compared in head-only mode
+    stages = _stages(stats)
+    assert stages["startup"] > 0.0  # head-only records startup like the other modes
+    assert stages["base-analyze"] == 0.0  # no base side ran
 
 
 def test_a_scan_run_reports_c8_line_limit_bound(

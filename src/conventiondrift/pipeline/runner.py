@@ -500,26 +500,29 @@ class _Run:
             or policy.max_file_bytes != max_bytes
         ):
             # The effective policy composes more than the provisional scope: re-walk once.
-            found = discover_worktree(
-                phase,
-                self.repo_root,
-                git,
-                head_sha,
-                excludes=policy.excludes,
-                paths=policy.paths or paths,
-                max_file_bytes=policy.max_file_bytes,
-            )
+            # Both walks are "discover" and add up, as ``read_head`` does for its two.
+            with stage_or_null(self.stats, "discover"):
+                found = discover_worktree(
+                    phase,
+                    self.repo_root,
+                    git,
+                    head_sha,
+                    excludes=policy.excludes,
+                    paths=policy.paths or paths,
+                    max_file_bytes=policy.max_file_bytes,
+                )
             policy = build_policy("scan", inputs, head=_policy_side(config, found))
         enabled = enabled_checkers(checkers, policy)
         extraction = extractor.extract(found.discovery.instruction_files, policy, enabled)
-        analysis = analyze(
-            found.discovery.py_files,
-            checkers=enabled,
-            is_script=is_script(policy),
-            entry_points=found.discovery.entry_points,
-            manifests=found.discovery.manifest_files,
-            repo_root=self.repo_root,
-        )
+        with stage_or_null(self.stats, "head-analyze"):
+            analysis = analyze(
+                found.discovery.py_files,
+                checkers=enabled,
+                is_script=is_script(policy),
+                entry_points=found.discovery.entry_points,
+                manifests=found.discovery.manifest_files,
+                repo_root=self.repo_root,
+            )
         self._record_checker_failures(analysis)
         self._count_analysis(analysis)
         if self.stats is not None:
