@@ -14,6 +14,7 @@ from typing import cast
 import pytest
 from action_support import make_repo_with, py_source, rev
 
+from conventiondrift.core import RefusedTriggerOutcome
 from conventiondrift.errors import ComponentError
 from conventiondrift.pipeline.runner import _finish_stats
 from conventiondrift.pipeline.stats import (
@@ -28,6 +29,11 @@ from conventiondrift.pipeline.stats import (
     mark,
     stage_or_null,
 )
+
+
+def _finished() -> RefusedTriggerOutcome:
+    """A run outcome that is not a usage error: the only distinction ``_finish_stats`` makes."""
+    return RefusedTriggerOutcome()
 
 
 def _seconds(document: dict[str, object], index: int) -> float:
@@ -140,7 +146,7 @@ def test_finish_stats_maps_an_unwritable_path_to_the_pipeline_error(tmp_path: Pa
     stats = RunStats()
     parsed = ParsedArgs(repo=str(tmp_path), command="check", stats_out=str(tmp_path / "no" / "s"))
     with pytest.raises(ComponentError) as caught:
-        _finish_stats(stats, parsed)
+        _finish_stats(stats, parsed, _finished())
     assert caught.value.component == "stats"
     assert "could not be written" in caught.value.message
 
@@ -148,8 +154,21 @@ def test_finish_stats_maps_an_unwritable_path_to_the_pipeline_error(tmp_path: Pa
 def test_finish_stats_is_a_no_op_without_the_flag(tmp_path: Path) -> None:
     from conventiondrift.pipeline.args import ParsedArgs
 
-    _finish_stats(None, None)
-    _finish_stats(RunStats(), ParsedArgs(repo=str(tmp_path), command="check"))
+    finished = _finished()
+    _finish_stats(None, None, finished)
+    _finish_stats(RunStats(), ParsedArgs(repo=str(tmp_path), command="check"), finished)
+    _finish_stats(RunStats(), None, finished)
+
+
+def test_finish_stats_writes_nothing_for_a_usage_error(tmp_path: Path) -> None:
+    from conventiondrift.core import UsageErrorOutcome
+    from conventiondrift.pipeline.args import ParsedArgs
+
+    stats_file = tmp_path / "never.json"
+    parsed = ParsedArgs(repo=str(tmp_path), command="check", stats_out=str(stats_file))
+    outcome = UsageErrorOutcome(message="the --previous-comment path does not exist")
+    _finish_stats(RunStats(), parsed, outcome)
+    assert not stats_file.exists(), "I-4: a usage error writes no file"
 
 
 def test_counting_git_counts_calls_and_passes_values_through() -> None:
@@ -237,7 +256,58 @@ def test_a_scan_run_writes_a_schema_valid_file(tmp_path: Path) -> None:
     _assert_i12(document, scan=True)
     counts = cast("dict[str, int]", document["counts"])
     assert counts["changed_files"] == 0  # nothing is compared in scan mode
-    assert counts["scan_all_recent_line_limit"] == 0
-    assert counts["scan_all_recent_diff_budget"] == 0
-    assert counts["scan_diff_work"] == 0
     assert counts["scan_walk_entries"] > 0  # C4's real counters are wired
+
+
+def test_compare_mode_writes_zero_for_every_scan_counter(tmp_path: Path) -> None:
+    repo = make_repo_with(
+        tmp_path,
+        instruction="- Use requests for HTTP calls.\n",
+        code=py_source("urllib"),
+        base_code=py_source("requests"),
+    )
+    stats = tmp_path / "stats.json"
+    assert _run_cli(tmp_path, repo, args=["check", "compare"], stats=stats) == 0
+    counts = cast("dict[str, int]", json.loads(stats.read_text(encoding="utf-8"))["counts"])
+    non_zero = {key: counts[key] for key in SCAN_COUNT_KEYS if counts[key] != 0}
+    assert non_zero == {}, f"I-12: outside scan mode these stay 0: {non_zero}"
+
+
+def test_a_scan_run_reports_c8_line_limit_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A changed tracked .py over ``SCAN_LINE_LIMIT`` puts C8's bound in the file.
+
+    C8 counts the files it had to treat as entirely recent instead of diffing them; the
+    written I-12 file must carry that number, not a zero.
+    """
+    from conventiondrift.pipeline.runner import _Run
+
+    site = '    urllib.request.urlopen("http://e")\n'
+    filler = "".join(f"    a{i} = {i}\n" for i in range(5198))
+    big = "import urllib.request\n\n\ndef f(x):\n" + site + filler
+    assert len(big.splitlines()) > 5000
+    repo = make_repo_with(
+        tmp_path,
+        instruction="- Use requests for HTTP calls.\n",
+        code=big,
+        base_code=py_source("requests"),
+    )
+    # Committed at head and modified in the working tree: C8 diffs it against HEAD.
+    (repo / "src" / "app.py").write_text(big + "    b = 1\n", encoding="utf-8")
+
+    seen: dict[str, dict[str, int]] = {}
+    original = _Run._scan_history
+
+    def spy(self: _Run, *args: object, **kwargs: object) -> object:
+        result = original(self, *args, **kwargs)  # type: ignore[arg-type]
+        seen["stats"] = {} if result is None else dict(result.stats)
+        return result
+
+    monkeypatch.setattr(_Run, "_scan_history", spy)
+    stats = tmp_path / "stats.json"
+    assert _run_cli(tmp_path, repo, args=["scan"], stats=stats) == 0
+    counts = cast("dict[str, int]", json.loads(stats.read_text(encoding="utf-8"))["counts"])
+    assert seen["stats"]["scan_all_recent_line_limit"] == 1, seen["stats"]
+    for key in ("scan_all_recent_line_limit", "scan_all_recent_diff_budget", "scan_diff_work"):
+        assert counts[key] == seen["stats"][key], key

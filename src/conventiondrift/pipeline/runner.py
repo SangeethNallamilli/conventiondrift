@@ -122,7 +122,7 @@ def pipeline_run(
                 _parsed_cli=parsed_cli,
                 stats=stats,
             ).scan(head_sha=facts.head_sha, _return_result=_return_result)
-            _finish_stats(stats, parsed_cli)
+            _finish_stats(stats, parsed_cli, result)
             if _return_result and isinstance(result, tuple):
                 return result
             return result
@@ -142,7 +142,7 @@ def pipeline_run(
                 analyzed_pr_head=resolved.analyzed_pr_head,
                 _return_result=_return_result,
             )
-            _finish_stats(stats, parsed_cli)
+            _finish_stats(stats, parsed_cli, result)
             if _return_result and isinstance(result, tuple):
                 return result
             return result
@@ -155,7 +155,7 @@ def pipeline_run(
             head_sha=facts.head_sha,
             _return_result=_return_result,
         )
-        _finish_stats(stats, parsed_cli)
+        _finish_stats(stats, parsed_cli, result)
         if _return_result and isinstance(result, tuple):
             return result
         return result
@@ -523,8 +523,8 @@ class _Run:
         self._record_checker_failures(analysis)
         self._count_analysis(analysis)
         if self.stats is not None:
-            # C4's four scan counters are real; the three history-bound ones are written as 0
-            # (see ``pipeline/stats.py``), and nothing is compared, so no changed files.
+            # C4's four walk counters, then C8's three bounds below; nothing is compared in
+            # scan mode, so there are no changed files.
             self.stats.counters.changed_files = 0
             self.stats.counters.scan_walk_entries = int(found.stats["scan_walk_entries"])
             self.stats.counters.scan_walk_skipped = int(found.stats["scan_walk_skipped"])
@@ -538,6 +538,16 @@ class _Run:
         history_started = mark(self.stats)
         history = self._scan_history(window_end, policy, found, analysis, phase)
         add_stage(self.stats, "history", history_started)
+        if self.stats is not None:
+            # C8's three bounds: real, and 0 when C8 itself failed (no history to bound).
+            bounds: Mapping[str, int] = history.stats if history is not None else {}
+            self.stats.counters.scan_all_recent_line_limit = int(
+                bounds.get("scan_all_recent_line_limit") or 0
+            )
+            self.stats.counters.scan_all_recent_diff_budget = int(
+                bounds.get("scan_all_recent_diff_budget") or 0
+            )
+            self.stats.counters.scan_diff_work = int(bounds.get("scan_diff_work") or 0)
         report_started = mark(self.stats)
         assembled = assemble(
             mode="scan",
@@ -678,13 +688,22 @@ class _Run:
         return None
 
 
-def _finish_stats(stats: RunStats | None, parsed_cli: ParsedArgs | None) -> None:
+def _finish_stats(
+    stats: RunStats | None,
+    parsed_cli: ParsedArgs | None,
+    outcome: RunOutcome | tuple[RunOutcome, Assembled],
+) -> None:
     """Write ``--stats-out`` for a finished run, through the pipeline's own error path.
 
-    An unwritable path is a component failure (``ComponentError("stats")``), so ``core.run``
-    reports it like any other and the run never ends in a traceback.
+    I-4 (IC-I4.5) makes "a usage error writes no file" a contract, ``--stats-out`` included,
+    so a ``UsageErrorOutcome`` from the run body writes nothing. An unwritable path is a
+    component failure (``ComponentError("stats")``): ``core.run`` reports it like any other
+    and the run never ends in a traceback.
     """
     if stats is None or parsed_cli is None or not parsed_cli.stats_out:
+        return
+    finished = outcome[0] if isinstance(outcome, tuple) else outcome
+    if isinstance(finished, UsageErrorOutcome):
         return
     try:
         stats.write(parsed_cli.stats_out)

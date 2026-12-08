@@ -20,8 +20,9 @@ Where each counter is taken (one line, so a reader can check the definition):
 * ``scan_walk_entries``, ``scan_walk_skipped``, ``gitignore_patterns_loaded``,
   ``gitignore_patterns_skipped`` — C4's ``ScanDiscovery.stats`` (scan mode only).
 * ``scan_all_recent_line_limit``, ``scan_all_recent_diff_budget``, ``scan_diff_work`` —
-  **written as 0**: nothing measures them yet (they describe C8's scan-mode history
-  bounds), and a fabricated number would be worse than a documented zero.
+  C8's ``HistoryResult.stats``, the history walk's own count of the files it had to treat
+  as entirely recent (over ``SCAN_LINE_LIMIT`` lines, over ``SCAN_DIFF_BUDGET`` diff work,
+  or the diff work it did spend); ``0`` when C8 failed and returned no history.
 
 Outside scan mode every ``scan_*`` and ``gitignore_*`` counter is 0, as I-12 requires.
 
