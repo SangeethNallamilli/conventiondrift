@@ -6,7 +6,7 @@ These thresholds can be raised but never lowered. Changing one needs a new DECIS
 
 ## Merge gate (every change)
 1. Coverage: at least 90% of lines and 85% of branches overall.
-2. Mutation score: at least 80% overall. **Report-only since D-TL-29(d)** (owner instruction 2026-11-12; the weekly schedule runs it, owner decision 2026-11-13): it is not in the required `ci` aggregate, so a score below this line does not block a merge today. The numeric target is unchanged, and making it blocking again is the owner's call only.
+2. Mutation score: at least 80% overall. **Report-only since D-TL-29(d)** (owner instruction 2026-11-12, recorded in CON-16; the weekly schedule runs it, owner decision 2026-11-13, as cited in `ci.yml`): it is not in the required `ci` aggregate, so a score below this line does not block a merge today. The numeric target is unchanged, and making it blocking again is the owner's call only.
 3. Critical modules: at least 95% branch coverage and a 90% mutation score. These are rule extraction, checker mapping, the verdict engine, the before/after comparison, and escaping. The 95% branch half is enforced by `scripts/ci/check_coverage.py`; the 90% mutation half carries the same D-TL-29(d) report-only status as item 2.
 4. Zero flaky tests. No retries in CI.
 5. The fast CI stage finishes in under 5 minutes.
