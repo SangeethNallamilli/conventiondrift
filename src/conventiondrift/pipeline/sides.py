@@ -17,6 +17,7 @@ from conventiondrift.core import BasePhaseDone
 from conventiondrift.defaults import DEFAULT_EXCLUDES
 from conventiondrift.discover import Discovery, TreeReader, discover_tree
 from conventiondrift.model import Extraction, Policy
+from conventiondrift.pipeline.stats import RunStats, stage_or_null
 from conventiondrift.policy import DEFAULT_CONFIG_PATH, Inputs, Mode, PolicySide, build_policy
 from conventiondrift.policy.config import SideConfig
 from conventiondrift.policy.validate import parse_side_config
@@ -81,6 +82,7 @@ def read_head(
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
     paths: Sequence[str] | None = None,
     max_file_bytes: int | None = None,
+    stats: RunStats | None = None,
 ) -> HeadSide:
     """Read the head side, build the policy exactly once, then extract and analyse.
 
@@ -102,9 +104,10 @@ def read_head(
     scope_excludes, scope_paths, scope_max = scope_for(
         inputs, config, excludes, paths, max_file_bytes
     )
-    discovery = discover_tree(
-        phase, git, sha, excludes=scope_excludes, paths=scope_paths, max_file_bytes=scope_max
-    )
+    with stage_or_null(stats, "discover"):
+        discovery = discover_tree(
+            phase, git, sha, excludes=scope_excludes, paths=scope_paths, max_file_bytes=scope_max
+        )
     head_material = PolicySide(
         config=config, instruction_files={f.path: f.data for f in discovery.instruction_files}
     )
@@ -128,14 +131,15 @@ def read_head(
         # The effective policy composes more than the provisional scope (a marker or a validated
         # value can add to it). Re-walk once with the policy's own values; the policy depends on
         # the instruction files, so rebuild it on the new discovery and stop there.
-        discovery = discover_tree(
-            phase,
-            git,
-            sha,
-            excludes=policy.excludes,
-            paths=policy.paths or scope_paths,
-            max_file_bytes=policy.max_file_bytes,
-        )
+        with stage_or_null(stats, "discover"):
+            discovery = discover_tree(
+                phase,
+                git,
+                sha,
+                excludes=policy.excludes,
+                paths=policy.paths or scope_paths,
+                max_file_bytes=policy.max_file_bytes,
+            )
         head_material = PolicySide(
             config=config,
             instruction_files={f.path: f.data for f in discovery.instruction_files},
@@ -208,24 +212,26 @@ def read_head(
                             ast_nodes=base.analysis.ast_nodes,
                             workers=base.analysis.workers,
                         )
-                    head_changed = analyze(
-                        [f for f in discovery.py_files if f.path in reanalyze],
-                        checkers=enabled,
-                        is_script=is_script(policy),
-                        entry_points=discovery.entry_points,
-                        manifests=discovery.manifest_files,
-                        repo_root=repo_root,
-                    )
+                    with stage_or_null(stats, "head-analyze"):
+                        head_changed = analyze(
+                            [f for f in discovery.py_files if f.path in reanalyze],
+                            checkers=enabled,
+                            is_script=is_script(policy),
+                            entry_points=discovery.entry_points,
+                            manifests=discovery.manifest_files,
+                            repo_root=repo_root,
+                        )
                     analysis = incremental_base(base_for_merge, head_changed, drop_from_base)
     if analysis is None:
-        analysis = analyze(
-            discovery.py_files,
-            checkers=enabled,
-            is_script=is_script(policy),
-            entry_points=discovery.entry_points,
-            manifests=discovery.manifest_files,
-            repo_root=repo_root,
-        )
+        with stage_or_null(stats, "head-analyze"):
+            analysis = analyze(
+                discovery.py_files,
+                checkers=enabled,
+                is_script=is_script(policy),
+                entry_points=discovery.entry_points,
+                manifests=discovery.manifest_files,
+                repo_root=repo_root,
+            )
     return HeadSide(
         policy=policy,
         discovery=discovery,
@@ -259,6 +265,7 @@ def read_base(
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
     paths: Sequence[str] | None = None,
     max_file_bytes: int | None = None,
+    stats: RunStats | None = None,
 ) -> BaseSide:
     """Read the base side: config blob, discovery, and C7's analysis.
 
@@ -275,17 +282,19 @@ def read_base(
     scope_excludes, scope_paths, scope_max = scope_for(
         Inputs(), config, excludes, paths, max_file_bytes
     )
-    discovery = discover_tree(
-        phase, git, sha, excludes=scope_excludes, paths=scope_paths, max_file_bytes=scope_max
-    )
-    analysis = analyze(
-        discovery.py_files,
-        checkers=enabled_from_config(checkers, config),
-        is_script=is_script_from_config(config),
-        entry_points=discovery.entry_points,
-        manifests=discovery.manifest_files,
-        repo_root=repo_root,
-    )
+    with stage_or_null(stats, "discover"):
+        discovery = discover_tree(
+            phase, git, sha, excludes=scope_excludes, paths=scope_paths, max_file_bytes=scope_max
+        )
+    with stage_or_null(stats, "base-analyze"):
+        analysis = analyze(
+            discovery.py_files,
+            checkers=enabled_from_config(checkers, config),
+            is_script=is_script_from_config(config),
+            entry_points=discovery.entry_points,
+            manifests=discovery.manifest_files,
+            repo_root=repo_root,
+        )
     return BaseSide(phase=phase, sha=sha, config=config, discovery=discovery, analysis=analysis)
 
 
