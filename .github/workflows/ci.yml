@@ -332,8 +332,11 @@ jobs:
           # deselected by default once PR #12's marker is on the tree.
           # Windows legs include tests/security (D-TL-19 / SR-013 PATH-hijack)
           # when those tests exist; pytest discovers them from tests/.
-          # -m replaces addopts' "not network", so restate it.
-          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs --hypothesis-seed="${HYPOTHESIS_SEED}"
+          # -m replaces addopts' "not network", so restate it. The unraisable
+          # warning is an error (CON-78): a lost trace function (a thread whose
+          # bootstrap could not install the coverage tracer) must fail visibly
+          # instead of degrading a run silently.
+          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}"
           python -m coverage combine
           python -m coverage json -o coverage.json
           python -m coverage report --show-missing
@@ -436,8 +439,9 @@ jobs:
         run: |
           python -c "import pathlib, sysconfig; pathlib.Path(sysconfig.get_path('purelib')).joinpath('coverage_startup.pth').write_text('import coverage; coverage.process_startup()\\n')"
           export COVERAGE_PROCESS_START="${PWD}/pyproject.toml"
-          # -m replaces addopts' "not network", so restate it.
-          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs --hypothesis-seed="${HYPOTHESIS_SEED}"
+          # -m replaces addopts' "not network", so restate it. The unraisable
+          # warning is an error (CON-78), as in the test job's coverage step.
+          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}"
           python -m coverage combine
           python -m coverage json -o coverage.json
           python -m coverage report --show-missing
