@@ -639,8 +639,32 @@ jobs:
     needs: [lockfile]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
+    # The two writing steps below need to create a PR comment and upload a SARIF report.
+    # GitHub cannot scope permissions per step, so the whole job carries them on every
+    # event it runs on. That is bounded: the two writing steps are pull_request-only AND
+    # same-repository-only (a fork PR gets a read-only token and the Action refuses to
+    # write), the checkout is our own repository, and the offline steps run with
+    # comment:false/sarif:false so they make no request at all.
+    #
+    # The comment needs BOTH scopes, and each half was measured separately:
+    # - CREATING one on a pull request (POST /issues/{number}/comments) needs
+    #   `pull-requests: write`. With `issues: write` alone a fresh pull request got
+    #   `403 Resource not accessible by integration` (run 47940452525: before 0, after 0,
+    #   probe create 403) while both write steps still exited 0, because the client
+    #   swallows a 403 into `skipped` - only the following assertion caught it. #134 was
+    #   green for a different reason: its comment already existed, so it only updated.
+    # - UPDATING one (PATCH /issues/comments/{id}) needs only `issues: write`. Measured on
+    #   #134's final head (`2db96470`), which carried contents/issues/security-events and
+    #   no `pull-requests: write`: the sticky comment's `updated_at` moved inside that
+    #   job's window (21:56:17Z -> 22:26:12Z, job 22:26:00-22:26:16), and the publish
+    #   PATCH is the only writer.
+    # Both are granted because a fresh pull request needs the create and every later run
+    # needs the update.
     permissions:
       contents: read
+      issues: write
+      pull-requests: write
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -799,6 +823,336 @@ jobs:
             exit 1
           fi
           echo "ok: outcome=${BAD_OUTCOME}"
+
+      # --- CON-52 gating slice: a real finding must fail the build ---------------------
+      # `paths:` names the gating fixture, so this run's only instruction file is the
+      # fixture's rule, and the fixture's own `sites.py` contradicts it: exactly one stale
+      # rule, so `fail-on: any-stale` must exit 1 through the composite. Naming one file
+      # means every other instruction file counts as removed - harmless here, this
+      # repository has no other one - so nothing below asserts whole-repo equality.
+      #
+      # The step is EXPECTED to fail: continue-on-error keeps the job alive and the
+      # assertion reads its outcome. No token, comment:false, sarif:false: this is a pure
+      # exit-code proof, and the writing paths are covered separately.
+      - name: Gating path (a real finding must fail the step)
+        id: gate
+        continue-on-error: true
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: ./
+        with:
+          fail-on: any-stale
+          paths: tests/e2e/gating/AGENTS.md
+          comment: false
+          sarif: false
+
+      - name: Assert the gating failure and its counts
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GATE_OUTCOME: ${{ steps.gate.outcome }}
+          GATE_OUTPUTS: ${{ toJSON(steps.gate.outputs) }}
+        run: |
+          set -euo pipefail
+          # The outcome first, then the counts: a usage error also exits non-zero (exit 2),
+          # so the counts are what prove this was gating and not a rejected input.
+          if [ "${GATE_OUTCOME}" != "failure" ]; then
+            echo "::error::outcome was '${GATE_OUTCOME}', expected failure"
+            exit 1
+          fi
+          python - "${GATE_OUTPUTS}" <<'PY'
+          import json, re, sys
+
+          outputs = json.loads(sys.argv[1])
+          for name in ("stale-count", "new-stale-count"):
+              value = outputs.get(name)
+              if not re.fullmatch(r"[0-9]+", value or ""):
+                  sys.exit(f"{name} is not an integer: {value!r}")
+              if int(value) != 1:
+                  sys.exit(f"{name} == {value}, expected 1")
+          print("ok: outcome=failure, stale-count=1, new-stale-count=1")
+          PY
+
+      # --- CON-52 slice: the two paths that touch GitHub -------------------------------
+      # Everything above runs with comment:false, sarif:false and no token, so the sticky
+      # comment and the SARIF upload - the highest-consequence code paths - never execute.
+      # These steps prove them on a real pull request, and run the action twice so the
+      # update-not-duplicate contract is exercised: exactly one comment may carry the
+      # sticky marker after both runs.
+      #
+      # The next slice is a gating failure (`fail-on: any-stale`, exit 1). It is not here
+      # yet: making it deterministic without leaving a permanent fake finding in our own
+      # repository is still being resolved.
+      #
+      # pull_request-only, same-repository-only, and on ONE leg: a fork PR gets a read-only
+      # token and the Action deliberately refuses to write, so asserting a comment there
+      # would be wrong; and two matrix legs posting to the same pull request at the same
+      # time race the create-vs-update contract this slice exists to prove (each leg would
+      # see the other's comment appear between its own list and create). Ubuntu writes;
+      # Windows keeps proving the offline path.
+      - name: Count the sticky comments before the write steps
+        id: before
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && matrix.os == 'ubuntu-latest'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          # The heredoc is NOT inside `$( )`: bash's parser treats a heredoc body inside a
+          # command substitution as code when lexing, so a stray apostrophe in a Python
+          # comment there changes its quote state and the step fails to parse.
+          script="$(mktemp)"
+          trap 'rm -f "$script"' EXIT
+          cat > "$script" <<'COUNT'
+          import json, os, urllib.error, urllib.parse, urllib.request
+
+          # conventiondrift.model.STICKY_COMMENT_MARKER (I-3), and the four conditions of
+          # github.is_ours / OURS_CONDITIONS mirrored one for one: an integer id >= 1,
+          # github.BOT_LOGIN + BOT_TYPE, line 1 EXACTLY the marker (github.is_marked), and
+          # issue_url naming this pull request. A contributor can post a marker-prefixed
+          # comment, and a human's marker comment must not satisfy this.
+          marker = "<!-- conventiondrift:sticky v1 -->"
+          bot_login, bot_type = "github-actions[bot]", "Bot"
+          repo, number = os.environ["REPO"], os.environ["PR_NUMBER"]
+          headers = {
+              "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def ours(comment):
+              # Mirrors github.is_ours exactly; if that rule changes, change this with it.
+              # Literal about its inputs, like the product: a non-dict comment and a malformed
+              # issue_url return False instead of raising.
+              try:
+                  user = comment.get("user")
+                  body, issue_url = comment.get("body"), comment.get("issue_url")
+                  if not isinstance(body, str) or not isinstance(issue_url, str):
+                      return False
+                  first = body.split("\n", 1)[0]
+                  if first.endswith("\r"):
+                      first = first[:-1]
+                  path = urllib.parse.urlsplit(issue_url).path
+                  return (
+                      type(comment.get("id")) is int
+                      and comment["id"] >= 1
+                      and isinstance(user, dict)
+                      and user.get("login") == bot_login
+                      and user.get("type") == bot_type
+                      and first == marker
+                      and path.casefold().endswith(
+                          f"/repos/{repo}/issues/{number}".casefold()
+                      )
+                  )
+              except (AttributeError, ValueError, TypeError):
+                  return False
+
+          total = 0
+          page = 1
+          while True:
+              url = (
+                  f"https://api.github.com/repos/{repo}/issues/{number}/comments"
+                  f"?per_page=100&page={page}"
+              )
+              request = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  batch = json.load(response)
+              total += len([c for c in batch if ours(c)])
+              if len(batch) < 100:
+                  break
+              page += 1
+          print(total)
+          COUNT
+          count="$(python "$script")"
+          echo "sticky comments before the write steps: ${count}"
+          echo "count=${count}" >> "$GITHUB_OUTPUT"
+
+      - name: "Write path 1 of 2 (comment: true, sarif: true) through the composite"
+        id: write1
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && matrix.os == 'ubuntu-latest'
+        uses: ./
+        with:
+          fail-on: none
+          comment: true
+          sarif: true
+          # A whole-repository run on this repo finds no instruction files (measured:
+          # publish skipped with no note, summary "No instruction files found"), so with
+          # nothing to report the first run writes no comment and later runs only update
+          # an existing one to the resolved text - the comment would not track these two
+          # runs. Naming the fixture gives each run one real finding to report, which makes
+          # both the create-on-first-run and the update-not-duplicate shape deterministic, and
+          # makes the comment path observable at all.
+          paths: tests/e2e/gating/AGENTS.md
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Write path 2 of 2 (the same inputs, to prove update-not-duplicate)
+        id: write2
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && matrix.os == 'ubuntu-latest'
+        uses: ./
+        with:
+          fail-on: none
+          comment: true
+          sarif: true
+          paths: tests/e2e/gating/AGENTS.md
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Assert the write path (one sticky comment, a real SARIF artifact)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && matrix.os == 'ubuntu-latest'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REF: ${{ github.ref }}
+          BEFORE_COUNT: ${{ steps.before.outputs.count }}
+          WRITE1_OUTCOME: ${{ steps.write1.outcome }}
+          WRITE2_OUTCOME: ${{ steps.write2.outcome }}
+          WRITE_OUTPUTS: ${{ toJSON(steps.write2.outputs) }}
+        run: |
+          set -euo pipefail
+          python - <<'ASSERT'
+          import json, os, pathlib, re, urllib.error, urllib.parse, urllib.request
+
+          marker = "<!-- conventiondrift:sticky v1 -->"  # model.STICKY_COMMENT_MARKER
+          repo, number = os.environ["REPO"], os.environ["PR_NUMBER"]
+          token = os.environ["GITHUB_TOKEN"]
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def get(url):
+              return urllib.request.urlopen(
+                  urllib.request.Request(url, headers=headers), timeout=20
+              )
+
+          # Both runs succeeded (with a token, comment:true and sarif:true).
+          for name, outcome in (
+              ("write1", os.environ["WRITE1_OUTCOME"]),
+              ("write2", os.environ["WRITE2_OUTCOME"]),
+          ):
+              if outcome != "success":
+                  raise SystemExit(f"{name} outcome was {outcome!r}, expected success")
+
+          outputs = json.loads(os.environ["WRITE_OUTPUTS"])
+          for name in ("stale-count", "new-stale-count"):
+              if not re.fullmatch(r"[0-9]+", outputs[name]):
+                  raise SystemExit(f"{name} is not an integer: {outputs[name]!r}")
+
+          # With sarif:true the Action must produce a SARIF file; code scanning's own
+          # acceptance is NOT asserted (it may be disabled for the repository), only the
+          # artifact the Action is contractually required to write.
+          sarif_path = pathlib.Path(outputs["sarif-path"])
+          if not outputs["sarif-path"] or not sarif_path.is_file():
+              raise SystemExit(f"sarif-path is not a file: {outputs['sarif-path']!r}")
+          document = json.loads(sarif_path.read_text(encoding="utf-8"))
+          runs = document.get("runs")
+          if not isinstance(runs, list) or len(runs) < 1:
+              raise SystemExit("results.sarif has no runs entry")
+          print(f"ok: sarif-path={sarif_path} parses with {len(runs)} run(s)")
+
+          # Update, not duplicate: exactly one comment carries the marker AND was written by
+          # our app, after two runs. Identity is part of the rule (github.is_ours): a
+          # contributor can post a marker-prefixed comment, and a human's marker comment must
+          # not satisfy the assertion without the Action having published. Both list queries
+          # paginate, so a comment beyond the first page is neither missed nor able to hide a
+          # duplicate.
+          bot_login, bot_type = "github-actions[bot]", "Bot"
+
+          def ours(comment):
+              # Mirrors github.is_ours exactly (id, bot identity, is_marked, issue_url);
+              # if that rule changes, change this with it.
+              # Literal about its inputs, like the product: a non-dict comment and a malformed
+              # issue_url return False instead of raising.
+              try:
+                  user = comment.get("user")
+                  body, issue_url = comment.get("body"), comment.get("issue_url")
+                  if not isinstance(body, str) or not isinstance(issue_url, str):
+                      return False
+                  first = body.split("\n", 1)[0]
+                  if first.endswith("\r"):
+                      first = first[:-1]
+                  path = urllib.parse.urlsplit(issue_url).path
+                  return (
+                      type(comment.get("id")) is int
+                      and comment["id"] >= 1
+                      and isinstance(user, dict)
+                      and user.get("login") == bot_login
+                      and user.get("type") == bot_type
+                      and first == marker
+                      and path.casefold().endswith(
+                          f"/repos/{repo}/issues/{number}".casefold()
+                      )
+                  )
+              except (AttributeError, ValueError, TypeError):
+                  return False
+
+          marked = []
+          page = 1
+          while True:
+              with get(
+                  f"https://api.github.com/repos/{repo}/issues/{number}/comments"
+                  f"?per_page=100&page={page}"
+              ) as response:
+                  batch = json.load(response)
+              marked.extend([c for c in batch if ours(c)])
+              if len(batch) < 100:
+                  break
+              page += 1
+          print(f"sticky comments before: {os.environ['BEFORE_COUNT']}, after: {len(marked)}")
+          if len(marked) != 1:
+              # Probe the two things the Action would have needed: the PR head it compares
+              # against, and whether this token can create an issue comment at all. The probe
+              # comment carries no marker and is deleted immediately.
+              try:
+                  with get(f"https://api.github.com/repos/{repo}/pulls/{number}") as response:
+                      head = json.load(response).get("head", {}).get("sha")
+                  print(f"api: PR head is {head}")
+              except urllib.error.HTTPError as error:
+                  print(f"api: GET /pulls/{number} -> HTTP {error.code}")
+              try:
+                  create = urllib.request.Request(
+                      f"https://api.github.com/repos/{repo}/issues/{number}/comments",
+                      data=json.dumps({"body": "conventiondrift e2e probe; deleted immediately"}).encode(),
+                      headers={**headers, "Content-Type": "application/json"},
+                      method="POST",
+                  )
+                  with urllib.request.urlopen(create, timeout=20) as response:
+                      created = json.load(response)
+                  print(f"api: probe comment created (HTTP {response.status})")
+                  delete = urllib.request.Request(
+                      f"https://api.github.com/repos/{repo}/issues/comments/{created['id']}",
+                      headers=headers,
+                      method="DELETE",
+                  )
+                  with urllib.request.urlopen(delete, timeout=20) as response:
+                      print(f"api: probe comment deleted (HTTP {response.status})")
+              except urllib.error.HTTPError as error:
+                  print(f"api: probe comment -> HTTP {error.code}: {error.read()[:200]!r}")
+              # The Action's own note about the comment (skipped for a read-only token or a
+              # moved head) goes into its step summary, which the runner keeps on disk under
+              # $RUNNER_TEMP/_runner_file_commands/. Surface it instead of failing blind.
+              commands = pathlib.Path(os.environ.get("RUNNER_TEMP", "")) / "_runner_file_commands"
+              if commands.is_dir():
+                  for summary in sorted(commands.glob("step_summary_*")):
+                      for line in summary.read_text(encoding="utf-8", errors="replace").splitlines():
+                          if "comment" in line.lower() or "sarif" in line.lower():
+                              print(f"step summary: {line}")
+              raise SystemExit(f"{len(marked)} sticky comments on #{number}, expected exactly 1")
+          print(f"ok: exactly one sticky comment on #{number} after two write runs")
+
+          # Recorded, not asserted: what GitHub itself says about the SARIF upload.
+          try:
+              with get(
+                  f"https://api.github.com/repos/{repo}/code-scanning/analyses"
+                  f"?per_page=1&ref={os.environ['REF']}"
+              ) as response:
+                  analyses = json.load(response)
+              print(f"code scanning: HTTP {response.status}, {len(analyses)} analysis(es) for the ref")
+          except urllib.error.HTTPError as error:
+              print(f"code scanning: HTTP {error.code} for the ref (recorded, not asserted)")
+          ASSERT
 
 
   ci:

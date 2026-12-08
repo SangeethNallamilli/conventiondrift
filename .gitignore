@@ -15,3 +15,5 @@ htmlcov/
 .ruff_cache/
 mutants/
 .DS_Store
+.venv-tmp2/
+.local/
