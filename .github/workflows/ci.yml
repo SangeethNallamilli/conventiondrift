@@ -878,9 +878,8 @@ jobs:
       # update-not-duplicate contract is exercised: exactly one comment may carry the
       # sticky marker after both runs.
       #
-      # The next slice is a gating failure (`fail-on: any-stale`, exit 1). It is not here
-      # yet: making it deterministic without leaving a permanent fake finding in our own
-      # repository is still being resolved.
+      # The gating failure runs below with `fail-on: any-stale` on the named fixture, and
+      # both this write path and that gating step are pull_request-only.
       #
       # pull_request-only, same-repository-only, and on ONE leg: a fork PR gets a read-only
       # token and the Action deliberately refuses to write, so asserting a comment there
@@ -1155,6 +1154,36 @@ jobs:
           ASSERT
 
 
+  fast-stage-budget:
+    name: fast-stage-budget
+    # CON-16: the fast stage is the first signal a PR gets.
+    # GATES.md merge gate 5: the fast CI stage finishes in under 5 minutes.
+    # The budget covers both readings of that gate: every fast job's own wall-clock
+    # (started_at..completed_at, so queue time is excluded) and the stage span
+    # (max completed_at - min started_at) - the jobs run in parallel, so the stage
+    # finishing means the last one finishing. Slow lanes (test, test-macos,
+    # git-minimum) are deliberately outside this budget.
+    if: always() && !cancelled()
+    needs: [pin-lint, lockfile, lint, types, build, vendor-network, secret-scan, dependency-scan, dco, action-e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read this run's job timings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+      - name: Enforce the 5-minute fast stage
+        run: |
+          python3 scripts/ci/check_fast_stage_budget.py --jobs-json "$RUNNER_TEMP/jobs.json" --budget-seconds 300
+
+
   ci:
     name: ci
     if: always()
@@ -1180,6 +1209,8 @@ jobs:
       # T-030: the e2e runs our own Action through `uses: ./` on a real runner (ubuntu and
       # windows) and fails the aggregate on a broken Action wiring or an AC-N3.5 regression.
       - action-e2e
+      # CON-16: the fast stage must stay under 5 minutes per job; no allowance here.
+      - fast-stage-budget
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
