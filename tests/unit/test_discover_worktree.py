@@ -1090,18 +1090,23 @@ def test_second_discovery_matches_the_first_on_every_platform(warm_run_tree: Pat
     run one off Linux without losing the cross-run check.
 
     Those tests run on 20,000-file trees, where a second discovery is expensive; this
-    small tree keeps the same two pattern files and compares the second run with the
-    first: paths, dedupe and notes. It is well under a second on Windows and macOS.
+    small tree keeps the same two pattern files and a tracked file, and compares the
+    second run with the first on the whole ``Discovery`` (instruction files, Python
+    files, manifests, entry points, skipped entries, notes), plus dedupe and the
+    ``stats`` and ``scan_tracked`` mappings. It is well under a second on Windows and
+    macOS.
     """
+    head = tracked(warm_run_tree, "src/app.py")
     first_started = time.perf_counter()
-    first = run(warm_run_tree)
+    first = run(warm_run_tree, head)
     first_seconds = time.perf_counter() - first_started
     second_started = time.perf_counter()
-    second = run(warm_run_tree)
+    second = run(warm_run_tree, head)
     second_seconds = time.perf_counter() - second_started
 
     first_paths = py_paths(first)
     second_paths = py_paths(second)
+    assert second.discovery == first.discovery  # instruction files, manifests, entry points
     assert second_paths == first_paths
     assert len(second_paths) == len(set(second_paths))  # no path is listed twice
     assert second.discovery.skipped == first.discovery.skipped
@@ -1109,6 +1114,7 @@ def test_second_discovery_matches_the_first_on_every_platform(warm_run_tree: Pat
     assert second.discovery.notes == first.discovery.notes
     assert second.stats == first.stats
     assert second.scan_tracked == first.scan_tracked
+    assert set(second.scan_tracked) == {"src/app.py"}  # the tracked scan is not empty
     assert second_seconds <= max(first_seconds * _WARM_RUN_FACTOR, _WARM_RUN_FLOOR_SECONDS), (
         f"first {first_seconds:.4f} s, second {second_seconds:.4f} s"
     )
