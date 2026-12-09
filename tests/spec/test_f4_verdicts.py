@@ -18,7 +18,8 @@ from typing import Any
 import pytest
 
 from conventiondrift import action
-from conventiondrift.errors import ComponentError
+from conventiondrift.checkers import registry
+from conventiondrift_testkit import FaultyComponent, replace_checker
 from conventiondrift_testkit.fake_gh import FakeGitHub
 from fixtures import builders as fx
 from unit import action_support
@@ -213,11 +214,14 @@ def test_ac_f4_14_summary_anchor_iso8601(tmp_path: Path) -> None:
 # --- AC-E.7 ----------------------------------------------------------------------------------
 
 
-class _RaisingHistory:
-    """A C8 stand-in whose one call raises, to prove an internal error still fails (SC-2.50)."""
-
-    def recent(self, *_args: object, **_kwargs: object) -> object:
-        raise ComponentError("history", "injected failure")
+def _broken_checkers(components: Any) -> Any:
+    """Replace one checker with a faulty one, so head-only still has an internal error."""
+    broken = replace_checker(
+        registry(),
+        "http-client",
+        lambda checker: FaultyComponent(checker, fail_on="ast_handlers"),
+    )
+    return dataclasses.replace(components, checkers=broken)
 
 
 def test_ac_e_7_shallow_clone_all_modes(tmp_path: Path) -> None:
@@ -239,16 +243,12 @@ def test_ac_e_7_shallow_clone_all_modes(tmp_path: Path) -> None:
     for fail_on in ("new-stale", "any-stale"):
         fixture = fx.f4_11_shallow_clone(tmp_path / f"error-{fail_on}", "pr_head_in_clone")
         assert fixture.checkout is not None and fixture.event_path is not None
-
-        def hook(components: Any) -> Any:
-            return dataclasses.replace(components, history=_RaisingHistory())
-
         code, summary, _report, fake, _stdout, _artifacts = _run(
             tmp_path / f"error-{fail_on}" / "run",
             fixture.checkout.path,
             inputs={"fail-on": fail_on, "sarif": "false"},
             payload=json.loads(fixture.event_path.read_text(encoding="utf-8")),
-            hook=hook,
+            hook=_broken_checkers,
         )
         assert code == 3, (fail_on, summary)
         assert fake.writes() == [], fail_on

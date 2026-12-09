@@ -301,12 +301,16 @@ class RaisingHistory(HistoryDouble):
 
 
 def _head_only(
-    git: TwoRevGit, *, fail_on: str, history: HistoryDouble | None = None
+    git: TwoRevGit,
+    *,
+    fail_on: str,
+    history: HistoryDouble | None = None,
+    checkers: Mapping[str, object] | None = None,
 ) -> tuple[int, Client, Sinks, Renderer]:
     client, sinks, renderer = Client(), Sinks(), Renderer()
     components = Components(
         git_reader=lambda _root: git,
-        checkers=registry(),
+        checkers=checkers or registry(),  # type: ignore[arg-type]
         extractor=RuleExtractor(),
         history=history or HistoryDouble(),
         renderer=renderer,
@@ -366,11 +370,11 @@ def test_no_merge_base_is_head_only() -> None:
     assert sinks.captured.stale_count == 1
 
 
-def test_a_history_failure_under_a_gating_mode_still_exits_three() -> None:
+def test_a_component_failure_under_a_gating_mode_still_exits_three() -> None:
     code, _client, sinks, _renderer = _head_only(
-        ShallowGit(), fail_on="any-stale", history=RaisingHistory()
+        ShallowGit(), fail_on="any-stale", checkers={"http-client": BrokenChecker()}
     )
-    assert code == 3  # internal error beats a head-only exit 0 (SC-2.50)
+    assert code == 3  # SC-2.50: an internal error beats a head-only exit 0
     assert sinks.captured is not None
 
 
