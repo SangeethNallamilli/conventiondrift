@@ -695,16 +695,24 @@ _OPEN_CLASS = _Class(open=True)
 
 
 class _Edges(NamedTuple):
-    """What one sequence of pattern items exposes at its two ends."""
+    """What one sequence of pattern items exposes at its two ends.
+
+    ``nullable`` says the sequence can match nothing at all, which is how an optional
+    separator is recognised: it does not end a run of unbounded repeats, it lets the
+    next repeat touch the previous one. ``first``/``last`` are the classes of the
+    repeats at each end, unioned when a nullable item leaves a choice of boundary.
+    """
 
     starts_unbounded: bool
     ends_unbounded: bool
     has_unbounded: bool
     first: _Class
     last: _Class
+    nullable: bool
+    atomic: bool
 
 
-_EMPTY_EDGES = _Edges(False, False, False, _EMPTY_CLASS, _EMPTY_CLASS)
+_EMPTY_EDGES = _Edges(False, False, False, _EMPTY_CLASS, _EMPTY_CLASS, True, False)
 
 
 def _merge_class(left: _Class, right: _Class) -> _Class:
@@ -811,40 +819,60 @@ def _first_class(items: Any) -> _Class:
     return _EMPTY_CLASS
 
 
-def _can_match_empty(items: Any) -> bool:
-    return all(_node_can_match_empty(op, av) for op, av in items)
+def _join(left: _Edges, right: _Edges) -> _Edges:
+    """Join two adjacent sequences, refusing the adjacency that goes quadratic.
 
-
-def _node_can_match_empty(op: Any, av: Any) -> bool:
-    if op in _REPEATS:
-        low, _high, body = av
-        return low == 0 or _can_match_empty(body)
-    if op == _re_constants.SUBPATTERN:
-        return _can_match_empty(av[-1])
-    if op == _re_constants.ATOMIC_GROUP:
-        return _can_match_empty(av)
-    if op == _re_constants.BRANCH:
-        return any(_can_match_empty(branch) for branch in av[1])
-    if op in _ZERO_WIDTH or op == _re_constants.GROUPREF:
-        return True
-    if op in _LEAF_OPS:
-        return False
-    raise _UnknownShape(f"unrecognised op {op!r}: cannot prove linearity")
+    A nullable separator does not break adjacency: if it can match nothing, the two
+    repeats around it can split one run between them, which is exactly the
+    ``(a*)b?(a*)b`` family. So a nullable item keeps the previous unbounded end, and
+    the boundary class becomes the union of both possibilities.
+    """
+    if (
+        left.ends_unbounded
+        and right.starts_unbounded
+        and not left.atomic
+        and _class_overlaps(left.last, right.first)
+    ):
+        raise _NotLinear("adjacent unbounded repeats")
+    if right.ends_unbounded and right.nullable and left.ends_unbounded:
+        last = _merge_class(left.last, right.last)
+        atomic = left.atomic and right.atomic
+    elif right.ends_unbounded:
+        last, atomic = right.last, right.atomic
+    else:
+        last, atomic = left.last, left.atomic
+    if left.starts_unbounded and left.nullable and right.starts_unbounded:
+        first = _merge_class(left.first, right.first)
+    elif left.starts_unbounded:
+        first = left.first
+    else:
+        first = right.first
+    return _Edges(
+        left.starts_unbounded or (left.nullable and right.starts_unbounded),
+        right.ends_unbounded or (right.nullable and left.ends_unbounded),
+        left.has_unbounded or right.has_unbounded,
+        first,
+        last,
+        left.nullable and right.nullable,
+        atomic,
+    )
 
 
 def _item_edges(op: Any, av: Any, *, in_repeat: bool, unbounded_groups: set[int]) -> _Edges | None:
     """Edges of one item, or ``None`` for a zero-width item (transparent to adjacency)."""
     if op in _REPEATS:
-        _low, high, body = av
+        low, high, body = av
         if in_repeat:
             raise _NotLinear("nested repeat")
-        if _can_match_empty(body):
-            raise _NotLinear("repeat can match empty")
         inner = _check_linear(body, in_repeat=True, unbounded_groups=unbounded_groups)
+        if inner.nullable:
+            raise _NotLinear("repeat can match empty")
         if high == _re_constants.MAXREPEAT:
             chars = _first_class(body)
-            return _Edges(True, True, True, chars, chars)
-        return _Edges(False, False, inner.has_unbounded, _EMPTY_CLASS, _EMPTY_CLASS)
+            return _Edges(True, True, True, chars, chars, low == 0, False)
+        return _Edges(
+            False, False, inner.has_unbounded, _EMPTY_CLASS, _EMPTY_CLASS, low == 0, False
+        )
     if op == _re_constants.SUBPATTERN:
         group, _add, _del, body = av
         inner = _check_linear(body, in_repeat=in_repeat, unbounded_groups=unbounded_groups)
@@ -854,7 +882,9 @@ def _item_edges(op: Any, av: Any, *, in_repeat: bool, unbounded_groups: set[int]
     if op == _re_constants.ATOMIC_GROUP:
         # An atomic group stops backtracking out of itself, but a super-linear shape
         # inside it still runs while the group is being matched, so walk it normally.
-        return _check_linear(av, in_repeat=in_repeat, unbounded_groups=unbounded_groups)
+        return _check_linear(av, in_repeat=in_repeat, unbounded_groups=unbounded_groups)._replace(
+            atomic=True
+        )
     if op == _re_constants.BRANCH:
         if in_repeat:
             raise _NotLinear("alternation inside a repeat")
@@ -870,6 +900,8 @@ def _item_edges(op: Any, av: Any, *, in_repeat: bool, unbounded_groups: set[int]
                     merged.has_unbounded or edges.has_unbounded,
                     _merge_class(merged.first, edges.first),
                     _merge_class(merged.last, edges.last),
+                    merged.nullable or edges.nullable,
+                    merged.atomic and edges.atomic,
                 )
         return _EMPTY_EDGES if merged is None else merged
     if op == _re_constants.GROUPREF:
@@ -877,14 +909,14 @@ def _item_edges(op: Any, av: Any, *, in_repeat: bool, unbounded_groups: set[int]
             raise _NotLinear("backreference inside a repeat")
         if av in unbounded_groups:
             raise _NotLinear("backreference to an unbounded repeat")
-        return _Edges(False, False, False, _EMPTY_CLASS, _EMPTY_CLASS)
+        return _Edges(False, False, False, _EMPTY_CLASS, _EMPTY_CLASS, True, False)
     if op in (_re_constants.ASSERT, _re_constants.ASSERT_NOT):
         _check_linear(av[1], in_repeat=in_repeat, unbounded_groups=unbounded_groups)
         return None
     if op == _re_constants.AT:
         return None
     if op in _LEAF_OPS:
-        return _Edges(False, False, False, _EMPTY_CLASS, _EMPTY_CLASS)
+        return _Edges(False, False, False, _EMPTY_CLASS, _EMPTY_CLASS, False, False)
     raise _UnknownShape(f"unrecognised op {op!r}: cannot prove linearity")
 
 
@@ -892,32 +924,19 @@ def _check_linear(items: Any, *, in_repeat: bool, unbounded_groups: set[int]) ->
     """Reject the shapes whose backtracking is super-linear on a failing match.
 
     Conservative on purpose: an alternation anywhere inside a repeat is rejected,
-    because proving its branches disjoint is not worth the risk in this module, and
-    two adjacent unbounded repeats are rejected whenever their characters could
-    overlap (or cannot be named), because that is the shape that splits one input run
-    between them quadratically. Possessive repeats are walked like ordinary ones.
+    because proving its branches disjoint is not worth the risk in this module; two
+    adjacent unbounded repeats are rejected whenever their characters could overlap
+    or cannot be named; and a nullable item between them does not separate them,
+    because it can match nothing and let them share one run. Possessive and atomic
+    repeats are walked normally, except that an atomic repeat on the left cannot
+    backtrack into its neighbour, so ``(?>a+)a+`` is accepted.
     """
     result: _Edges | None = None
     for op, av in items:
         item = _item_edges(op, av, in_repeat=in_repeat, unbounded_groups=unbounded_groups)
         if item is None:
             continue  # zero width: it cannot separate two repeats
-        if result is None:
-            result = item
-            continue
-        if (
-            result.ends_unbounded
-            and item.starts_unbounded
-            and _class_overlaps(result.last, item.first)
-        ):
-            raise _NotLinear("adjacent unbounded repeats")
-        result = _Edges(
-            result.starts_unbounded,
-            item.ends_unbounded,
-            result.has_unbounded or item.has_unbounded,
-            result.first,
-            item.last,
-        )
+        result = item if result is None else _join(result, item)
     return _EMPTY_EDGES if result is None else result
 
 
@@ -958,8 +977,9 @@ def _analyzer_problem() -> str | None:
 
 
 # A representative bad shape per rule above, so the checker itself cannot go vacuous.
-# The last three are the shapes a first version let through: adjacency reset by a
-# group, a backreference to an unbounded capture, and an atomic group not walked.
+# Each group is a family a verifier found and a walk version let through: adjacency
+# reset by a group, a backreference to an unbounded capture, an atomic group not
+# walked, and an empty-matching separator that hid adjacency.
 _CATASTROPHIC = (
     r"(a+)+$",  # nested unbounded repeats
     r"(\w+\s?)*$",  # nested repeats with an optional tail
@@ -972,6 +992,22 @@ _CATASTROPHIC = (
     r"(a+)a+$",  # adjacent unbounded repeats across a group
     r"(a+)\1$",  # backreference to an unbounded capture
     r"(?>(a+)+b)",  # nested repeats inside an atomic group
+    r"(a*)b?(a*)b",  # adjacency across an empty-matching separator
+    r"a*b?a*b",
+    r"a+(?:x)?a+$",
+    r"(\s*,?\s*x)",
+)
+
+# Shapes that must stay accepted, so the walk cannot pass by rejecting everything.
+# The last one is the atomic case: the preceding repeat cannot backtrack into its
+# neighbour, so the pair is linear and over-rejecting it would be wrong.
+_BENIGN = (
+    r"a*b*",
+    r"\s*\w*",
+    r"a+b+c*",
+    r"(a+)(b+)",
+    r"\A(\w+)\s+(\w+)",
+    r"(?>a+)a+",
 )
 
 
@@ -1008,6 +1044,8 @@ def test_registered_regex_is_linear_on_adversarial_input(pattern: re.Pattern[str
     assert violation is None, (pattern.pattern, violation)
     for hostile in _CATASTROPHIC:
         assert _linearity_violation(re.compile(hostile)) is not None, hostile
+    for benign in _BENIGN:
+        assert _linearity_violation(re.compile(benign)) is None, benign
 
 
 def test_analyzer_problem_reports_a_moved_ast(monkeypatch: pytest.MonkeyPatch) -> None:
