@@ -1084,6 +1084,7 @@ def warm_run_tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
+@pytest.mark.timing
 def test_second_discovery_matches_the_first_on_every_platform(warm_run_tree: Path) -> None:
     """CON-88: two discoveries in one process agree, so the hostile-pattern tests can
     run one off Linux without losing the cross-run check.
