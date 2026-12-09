@@ -402,13 +402,15 @@ class DirFdCache:
     Each handle is opened exactly as :func:`_open_dir_fd` opens it: ``lstat`` then
     ``O_NOFOLLOW`` on every component, relative to its parent's handle. A handle is
     **revalidated on every use**, never served stale: the folder path is ``lstat``-ed
-    without following its last component, its ``(st_dev, st_ino)`` must equal
-    ``fstat`` of the cached handle, and ``realpath`` of the path must be the path
-    itself (no symlinked component). A folder that was moved outside the root,
-    replaced by a link, or replaced by a new folder therefore fails validation and is
-    reopened through the normal checked path, or refused, exactly as without the
-    cache. The final component of every read is still ``lstat``-ed and opened with
-    ``O_NOFOLLOW``, as before.
+    without following its last component, a non-directory or reparse point is
+    rejected, and ``(st_dev, st_ino)`` must equal ``fstat`` of the cached handle. On a
+    mismatch the handle is closed and the folder reopened through the normal checked
+    path, or refused. :func:`_read` checks containment on the full path with
+    ``realpath`` before consulting the cache, so a link ancestor that leaves the root
+    is refused there. A folder that was moved outside the root, replaced by a link, or
+    replaced by a new folder therefore fails validation and is reopened through the
+    normal checked path, or refused, exactly as without the cache. The final component
+    of every read is still ``lstat``-ed and opened with ``O_NOFOLLOW``, as before.
 
     Entries are keyed by the resolved root and the folder, so one cache can never
     serve a folder of another root. ``max_entries`` bounds the open handles so a tree
