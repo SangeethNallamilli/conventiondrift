@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -849,6 +849,43 @@ def test_scan_uses_the_script_paths_and_the_input_scope(tmp_path: Path) -> None:
         for site in result.head.sites
     ]
     assert logging_sites == [] or all(s.site.file != "scripts/tool.py" for s in logging_sites)
+
+
+def test_a_mid_stream_serializer_error_exits_3_and_leaves_no_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CON-87 review B2: a serializer failure fails the run, never a silent empty report."""
+    from conventiondrift.sinks import ActionSinks
+
+    (tmp_path / "AGENTS.md").write_bytes(b"# Rules\n\nUse logging for output.\n")
+    (tmp_path / ".conventiondrift.yml").write_bytes(CONFIG)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_bytes(b'print("counted")\n')
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    components = Components(
+        git_reader=lambda _root: TwoRevGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        github_client=lambda _url, _token: Client(),
+        sinks=ActionSinks({"RUNNER_TEMP": str(runner_temp)}, Client()),
+    )
+
+    def explode(_result: Result, write: Callable[[bytes], None]) -> None:
+        write(b'{"schema":')
+        raise ValueError("nan is not JSON")
+
+    monkeypatch.setattr("conventiondrift.pipeline.publish.write_report_json", explode)
+    env = {
+        "GITHUB_WORKSPACE": str(tmp_path),
+        "RUNNER_TEMP": str(runner_temp),
+        "INPUT_FAIL_ON": "none",
+    }
+    assert run(["scan"], env, entry="cli", components=components) == 3
+    directory = runner_temp / "conventiondrift"
+    assert not (directory / "report.json").exists()
+    assert list(directory.iterdir()) == []  # the temporary chunk file was removed too
 
 
 # --- which sink a run publishes through (I-9, AC-F5.2) ----------------------------------------
