@@ -434,19 +434,24 @@ class DirFdCache:
         os.close(self._fds.pop(key))
 
     def _still_valid(self, root_real: str, parts: Sequence[str], fd: int) -> bool:
-        """True only if the folder is still the same directory at the same in-root path."""
+        """True only if the folder is still the same directory at the path checked.
+
+        A link *above* the folder that still resolves to the same inode passes here:
+        the cached handle names the checked directory, and ``_read``'s containment
+        check (``realpath`` of the full path against the root) runs first, so a link
+        that leads outside the root is refused before the cache is consulted. The
+        only difference from the uncached path is the skip reason for a link ancestor
+        that stays inside the root; it is served instead of reported as a symlink.
+        """
         expected = os.path.join(root_real, *parts)
         try:
             st = os.lstat(expected)
             if not stat.S_ISDIR(st.st_mode) or _is_reparse_point(st):
                 return False
             cached = os.fstat(fd)
-            if (st.st_dev, st.st_ino) != (cached.st_dev, cached.st_ino):
-                return False
-            real = os.path.realpath(expected)
         except OSError:  # moved away, or a path too long for one lstat (deep tree)
             return False
-        return os.path.normcase(real) == os.path.normcase(expected)
+        return (st.st_dev, st.st_ino) == (cached.st_dev, cached.st_ino)
 
     def folder_fd(self, root_real: str, parts: Sequence[str]) -> int:
         """An open, revalidated no-follow handle for the folder ``parts`` below ``root_real``."""

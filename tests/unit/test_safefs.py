@@ -1463,8 +1463,10 @@ def test_cached_folder_replaced_by_a_plain_directory_reads_the_replacement(
 
 
 @pytest.mark.skipif(not d._USE_DIR_FD, reason="needs openat")
-def test_cached_folder_behind_a_symlinked_ancestor_is_refused(tmp_path: Path) -> None:
-    """The realpath check rejects a link above the folder even when the inode matches."""
+def test_cached_folder_moved_outside_via_a_symlinked_ancestor_is_refused(
+    tmp_path: Path, outside: Path
+) -> None:
+    """Containment refuses a link ancestor before a same-inode cache hit is used."""
     (tmp_path / "a" / "pkg").mkdir(parents=True)
     (tmp_path / "a" / "pkg" / "x.py").write_bytes(b"x = 1\n")
     with DirFdCache() as cache:
@@ -1472,10 +1474,10 @@ def test_cached_folder_behind_a_symlinked_ancestor_is_refused(tmp_path: Path) ->
             read_unless_hard_excluded(tmp_path, "a/pkg/x.py", "python", origin="tree", cache=cache)
             == b"x = 1\n"
         )
-        # Same folder inode, but now reached through a link ancestor: only the
-        # realpath check can reject it, and the reopen refuses the link component.
-        os.rename(tmp_path / "a", tmp_path / "a-real")
-        (tmp_path / "a").symlink_to(tmp_path / "a-real", target_is_directory=True)
+        # The ancestor moves outside and is linked back, so the folder inode still
+        # matches the cached handle. Only the containment check can refuse it.
+        os.rename(tmp_path / "a", outside / "a")
+        (tmp_path / "a").symlink_to(outside / "a", target_is_directory=True)
         assert (
             _reason(
                 read_unless_hard_excluded,
