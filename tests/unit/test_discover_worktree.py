@@ -967,9 +967,21 @@ _HOSTILE_LINES = 2_000
 
 
 _REFERENCE_RUNNER = sys.platform == "linux"
-# D-TL-76 asserts wall clock only on the Linux reference runner, so only there is a
-# discovery run repeated; elsewhere the second run measured nothing that is read.
+# D-TL-76 asserts wall clock only on the Linux reference runner, so only there do the
+# three hostile-pattern tests below run discovery twice. Off Linux they run it once:
+# their assertions read a single result, and warm-run equivalence between two
+# discoveries in one process is checked on every platform by
+# test_second_discovery_matches_the_first_on_every_platform, which is cheap enough to
+# keep the two runs off the 20,000-file trees (CON-88, PE step 5).
 _DISCOVERY_RUNS = 2 if _REFERENCE_RUNNER else 1
+# Stated per platform, independently of _DISCOVERY_RUNS, so a wrong constant cannot
+# silence the count assertion in those three tests.
+_EXPECTED_DISCOVERY_RUNS = {"linux": 2}
+
+
+def _expected_discovery_runs() -> int:
+    """Discoveries the hostile-pattern tests must make: 2 on Linux, 1 elsewhere."""
+    return _EXPECTED_DISCOVERY_RUNS.get(sys.platform, 1)
 
 
 def _assert_at_most_doubles(hostile: float, baseline: float) -> None:
@@ -1042,6 +1054,65 @@ def _best_of_2(root: Path) -> tuple[float, ScanDiscovery]:
     return best, result
 
 
+# A second discovery can only be slower than the first by this factor, with a floor that
+# absorbs tiny-tree timing noise (and coverage instrumentation) on a loaded runner.
+_WARM_RUN_FACTOR = 5.0
+_WARM_RUN_FLOOR_SECONDS = 0.25
+
+
+@pytest.fixture
+def warm_run_tree(tmp_path: Path) -> Path:
+    """A small tree with both pattern files, cheap enough to discover twice anywhere."""
+    write(
+        tmp_path,
+        {
+            "AGENTS.md": AGENTS,
+            "src/app.py": "x = 1\n",
+            "src/lib/helper.py": "y = 2\n",
+            "tests/test_app.py": "z = 3\n",
+            "docs/guide.py": "w = 4\n",
+            "generated/kept.py": "k = 5\n",
+            "generated/dropped.py": "d = 6\n",
+            "build/dropped.py": "b = 7\n",
+        },
+    )
+    (tmp_path / ".git" / "info").mkdir(parents=True)
+    # The same two pattern files every run. The negation re-includes one path under an
+    # ignored folder, so a stale or duplicated rule set would show in the result.
+    (tmp_path / ".gitignore").write_text("generated/*.py\n!generated/kept.py\n")
+    (tmp_path / ".git" / "info" / "exclude").write_text("build/\n")
+    return tmp_path
+
+
+def test_second_discovery_matches_the_first_on_every_platform(warm_run_tree: Path) -> None:
+    """CON-88: two discoveries in one process agree, so the hostile-pattern tests can
+    run one off Linux without losing the cross-run check.
+
+    Those tests run on 20,000-file trees, where a second discovery is expensive; this
+    small tree keeps the same two pattern files and compares the second run with the
+    first: paths, dedupe and notes. It is well under a second on Windows and macOS.
+    """
+    first_started = time.perf_counter()
+    first = run(warm_run_tree)
+    first_seconds = time.perf_counter() - first_started
+    second_started = time.perf_counter()
+    second = run(warm_run_tree)
+    second_seconds = time.perf_counter() - second_started
+
+    first_paths = py_paths(first)
+    second_paths = py_paths(second)
+    assert second_paths == first_paths
+    assert len(second_paths) == len(set(second_paths))  # no path is listed twice
+    assert second.discovery.skipped == first.discovery.skipped
+    assert len({s.path for s in second.discovery.skipped}) == len(second.discovery.skipped)
+    assert second.discovery.notes == first.discovery.notes
+    assert second.stats == first.stats
+    assert second.scan_tracked == first.scan_tracked
+    assert second_seconds <= max(first_seconds * _WARM_RUN_FACTOR, _WARM_RUN_FLOOR_SECONDS), (
+        f"first {first_seconds:.4f} s, second {second_seconds:.4f} s"
+    )
+
+
 @pytest.fixture(scope="module")
 def near_cap_baseline(near_cap_tree: Path) -> float:
     """Best of 2 discoveries of the tree with both pattern files present but empty,
@@ -1094,7 +1165,9 @@ def test_hostile_patterns_add_little_to_discovering_a_repo_near_the_caps(
     _set_patterns(near_cap_tree, patterns)
     made = _record_rules(monkeypatch)
     best, result = _best_of_2(near_cap_tree)
-    assert len(made) == _DISCOVERY_RUNS
+    # Warm-run equivalence is covered on every platform by
+    # test_second_discovery_matches_the_first_on_every_platform (CON-88).
+    assert len(made) == _expected_discovery_runs()
     for rules in made:
         _assert_work_within_budget(rules, max(p.count("/") + 1 for p in py_paths(result)), runs_out)
     _assert_at_most_doubles(best, near_cap_baseline)
@@ -1135,7 +1208,9 @@ def test_hostile_patterns_add_little_on_very_long_paths(
     _set_patterns(root, ["[x]/[y]*\n"] * _HOSTILE_LINES)
     made = _record_rules(monkeypatch)
     best, result = _best_of_2(root)
-    assert len(made) == _DISCOVERY_RUNS
+    # Warm-run equivalence is covered on every platform by
+    # test_second_discovery_matches_the_first_on_every_platform (CON-88).
+    assert len(made) == _expected_discovery_runs()
     for rules in made:
         _assert_work_within_budget(rules, max(p.count("/") + 1 for p in py_paths(result)), True)
     _assert_at_most_doubles(best, baseline)
@@ -1186,7 +1261,9 @@ def test_hostile_patterns_add_little_on_the_longest_file_names(
     _set_patterns(root, [f"*[q]{i}\n" for i in range(_LONG_NAME_LINES)])
     made = _record_rules(monkeypatch)
     best, result = _best_of_2(root)
-    assert len(made) == _DISCOVERY_RUNS
+    # Warm-run equivalence is covered on every platform by
+    # test_second_discovery_matches_the_first_on_every_platform (CON-88).
+    assert len(made) == _expected_discovery_runs()
     for rules in made:
         _assert_work_within_budget(rules, max(p.count("/") + 1 for p in py_paths(result)), False)
     _assert_at_most_doubles(best, baseline)
