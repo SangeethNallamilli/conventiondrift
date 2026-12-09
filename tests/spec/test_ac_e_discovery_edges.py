@@ -167,12 +167,21 @@ def test_ac_e_5_monorepo_scope_isolates_untouched_folder(tmp_path: Path) -> None
     files: dict[str, str | bytes] = {
         "services/a/CLAUDE.md": "- Use httpx for HTTP calls.\n",
         "services/a/client.py": "import httpx\n" + "httpx.get('http://x')\n" * 6,
+        # A test file in the other folder: if the services/b rule lost its scope, this
+        # would add contradicting sites and fail the per-folder assertion.
+        "services/a/test_a.py": (
+            "import unittest\n\n\nclass A(unittest.TestCase):\n"
+            "    def test_x(self) -> None:\n        pass\n"
+        ),
         "services/b/CLAUDE.md": "- Use pytest, not unittest.\n",
         "services/b/test_app.py": (
             "import unittest\n\n\nclass T(unittest.TestCase):\n"
             "    def test_x(self) -> None:\n        pass\n"
         )
         * 6,
+        # An HTTP site in the other folder: if the services/a rule lost its scope, this
+        # would add a site and fail the per-folder assertion.
+        "services/b/client.py": "import requests\nrequests.get('http://x')\n",
         "README.md": "docs\n",
     }
     repo = _repo(tmp_path, "e_5", files)
