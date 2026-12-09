@@ -189,6 +189,63 @@ def test_ac_f4_11_analyzed_sha_named(tmp_path: Path, variant: str) -> None:
         assert rule["head"]["recent"] is None
 
 
+def test_ac_f4_11_nonshallow_head_only_uses_overall_only(tmp_path: Path) -> None:
+    """SPEC AC-F4.11: a non-shallow head-only run withholds recent adherence too.
+
+    The same head side is Migrating with history (recent 6/6) and Contested head-only
+    (overall 6/16), so the verdict is proven to use overall adherence alone. The reason
+    must name the real cause ("missing object"), never the shallow one.
+    """
+    fixture = fx.f4_11_nonshallow_missing_object(tmp_path)
+    assert fixture.pr is not None
+    normal_payload = fixture.pr.event_payload(repo_full_name="octo/demo")
+
+    normal_code, _normal_summary, normal_report, _fake, _stdout, _artifacts = _run(
+        tmp_path / "normal",
+        fixture.repo.path,
+        payload=normal_payload,
+    )
+    assert normal_code == 0
+    assert normal_report["mode"] == "compare"
+    assert normal_report["window"]["available"] is True
+    assert normal_report["window"]["unavailable_reason"] is None
+    normal_rule = _rules(normal_report)[fixture.facts["rule_id"]]
+    assert normal_rule["head"]["verdict"] == fixture.facts["normal_verdict"]
+    assert (
+        normal_rule["head"]["overall"]["following"],
+        normal_rule["head"]["overall"]["relevant"],
+    ) == fixture.facts["overall"]
+    assert (
+        normal_rule["head"]["recent"]["following"],
+        normal_rule["head"]["recent"]["relevant"],
+    ) == fixture.facts["recent"]
+
+    head_only_payload = json.loads(json.dumps(normal_payload))
+    head_only_payload["pull_request"]["base"]["sha"] = fixture.facts["missing_base_sha"]
+    code, summary, report, fake, stdout, _artifacts = _run(
+        tmp_path / "head-only",
+        fixture.repo.path,
+        payload=head_only_payload,
+    )
+
+    assert code == 0, summary
+    assert fake.writes() == []
+    assert _warnings(stdout) == []
+    assert report["mode"] == "head-only"
+    assert report["window"]["available"] is False
+    assert report["window"]["unavailable_reason"] == "no history"
+    assert "A required git object is missing." in summary
+    assert "This is a shallow clone." not in summary
+    rule = _rules(report)[fixture.facts["rule_id"]]
+    assert rule["head"]["verdict"] == fixture.facts["head_only_verdict"]
+    assert (rule["head"]["overall"]["following"], rule["head"]["overall"]["relevant"]) == (
+        fixture.facts["overall"]
+    )
+    assert rule["head"]["recent"] is None
+    assert rule["head"]["recent_unavailable_reason"] == "no history"
+    assert all(item["head"]["recent"] is None for item in report["rules"])
+
+
 # --- AC-F4.14 --------------------------------------------------------------------------------
 
 

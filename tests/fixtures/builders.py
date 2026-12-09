@@ -664,6 +664,54 @@ def f4_11_shallow_clone(
     )
 
 
+def f4_11_nonshallow_missing_object(root: Path, *, number: int = 8) -> Fixture:
+    """AC-F4.11 / CON-92: a full (non-shallow) clone whose event base object is absent.
+
+    The head has six logger sites added T-30d and ten old print sites dated T-200d, so
+    overall adherence is 6/16 (37.5%) and the recent window holds 6/6. With history the
+    head verdict is Migrating (recent >= 70%); head-only withholds recent, so the verdict
+    is Contested from overall adherence alone. That difference pins the user-visible
+    behaviour for a non-shallow reason ("missing object"), not only for a shallow clone.
+    """
+    repo = GitRepo.init(root / "f4_11_nonshallow")
+    repo.commit_files(
+        "old print sites (T-200d)",
+        {"AGENTS.md": f"- {LOGGING_RULE}\n", "src/old.py": _py(_print_lines("old", 10))},
+        date=days_before(T, 200),
+    )
+    repo.start_pr_branch("feature", "main")
+    repo.commit_files(
+        "recent logger sites (T-30d)",
+        {"src/recent.py": _py(_logger_lines("recent", 6))},
+        date=days_before(T, 30),
+    )
+    repo.commit_files("PR head (T, docs only)", {"docs/pr.md": "PR docs\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature")
+    return Fixture(
+        "f4_11_nonshallow_missing_object",
+        repo,
+        pr,
+        facts={
+            "rule_id": "AGENTS.md:1",
+            "overall": (6, 16),
+            "recent": (6, 6),
+            "normal_verdict": "Migrating",
+            "head_only_verdict": "Contested",
+            "window_end": T.isoformat(),
+            "window_days": 90,
+            # A 40-hex revision that is not in the repository: the event's base object is gone.
+            "missing_base_sha": "deadbeef" * 5,
+        },
+        choices={
+            "rule": "the ten print calls contradict the logging rule; the six logger calls "
+            "follow it",
+            "dates": "old T-200d, recent T-30d, PR head T (docs only), base advance T-2d",
+            "missing_base": "the run is not shallow; only the event's base revision is absent",
+        },
+    )
+
+
 # ---------------------------------------------------------------------------- AC-F9.6
 def f9_6_45_day_site(root: Path, *, number: int = 1) -> Fixture:
     """AC-F9.6: a site 45 days before the head is recent at 90 days, absent at 30.
