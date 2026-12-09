@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -301,12 +301,16 @@ class RaisingHistory(HistoryDouble):
 
 
 def _head_only(
-    git: TwoRevGit, *, fail_on: str, history: HistoryDouble | None = None
+    git: TwoRevGit,
+    *,
+    fail_on: str,
+    history: HistoryDouble | None = None,
+    checkers: Mapping[str, object] | None = None,
 ) -> tuple[int, Client, Sinks, Renderer]:
     client, sinks, renderer = Client(), Sinks(), Renderer()
     components = Components(
         git_reader=lambda _root: git,
-        checkers=registry(),
+        checkers=checkers or registry(),  # type: ignore[arg-type]
         extractor=RuleExtractor(),
         history=history or HistoryDouble(),
         renderer=renderer,
@@ -366,11 +370,11 @@ def test_no_merge_base_is_head_only() -> None:
     assert sinks.captured.stale_count == 1
 
 
-def test_a_history_failure_under_a_gating_mode_still_exits_three() -> None:
+def test_a_component_failure_under_a_gating_mode_still_exits_three() -> None:
     code, _client, sinks, _renderer = _head_only(
-        ShallowGit(), fail_on="any-stale", history=RaisingHistory()
+        ShallowGit(), fail_on="any-stale", checkers={"http-client": BrokenChecker()}
     )
-    assert code == 3  # internal error beats a head-only exit 0 (SC-2.50)
+    assert code == 3  # SC-2.50: an internal error beats a head-only exit 0
     assert sinks.captured is not None
 
 
@@ -607,6 +611,44 @@ def test_an_unresolvable_explicit_revision_is_a_usage_error(tmp_path: Path) -> N
     assert code == 2  # a typed revision that does not resolve fails closed (exit 2)
     assert client.calls == []
     assert sinks.calls == []
+
+
+def test_a_cli_unresolvable_head_in_a_shallow_clone_is_not_analysed_as_head(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """CON-92: the checked-out-commit fallback is Action-only, never the CLI path.
+
+    A typed head that does not resolve must fail closed with exit 2 even in a shallow
+    clone. If the fallback were widened to the CLI, this run would resolve ``HEAD`` and
+    analyse it instead of rejecting the typo, so this test guards that gate.
+    """
+    git, client, sinks = ShallowGit(), Client(), Sinks()
+    components = Components(
+        git_reader=lambda _root: git,
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        renderer=Renderer(),
+        github_client=lambda _url, _token: client,
+        sinks=sinks,
+    )
+    code = run(
+        ["check", "HEAD", "no-such-rev"],
+        {"GITHUB_WORKSPACE": "/repo"},
+        entry="cli",
+        components=components,
+        parsed_cli=ParsedArgs(
+            repo="/repo",
+            command="check",
+            base="HEAD",
+            head="no-such-rev",
+        ),
+    )
+    captured = capsys.readouterr()
+    assert code == 2  # the typo is rejected, not silently replaced with HEAD
+    assert "the head revision could not be resolved" in captured.err
+    assert client.calls == []
+    assert sinks.calls == []  # no summary, artifact or output: nothing was analysed
 
 
 def _compare_with(git: TwoRevGit, *, fail_on: str) -> tuple[int, Outputs]:
@@ -849,6 +891,43 @@ def test_scan_uses_the_script_paths_and_the_input_scope(tmp_path: Path) -> None:
         for site in result.head.sites
     ]
     assert logging_sites == [] or all(s.site.file != "scripts/tool.py" for s in logging_sites)
+
+
+def test_a_mid_stream_serializer_error_exits_3_and_leaves_no_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CON-87 review B2: a serializer failure fails the run, never a silent empty report."""
+    from conventiondrift.sinks import ActionSinks
+
+    (tmp_path / "AGENTS.md").write_bytes(b"# Rules\n\nUse logging for output.\n")
+    (tmp_path / ".conventiondrift.yml").write_bytes(CONFIG)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_bytes(b'print("counted")\n')
+    runner_temp = tmp_path / "runner"
+    runner_temp.mkdir()
+    components = Components(
+        git_reader=lambda _root: TwoRevGit(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        history=HistoryDouble(),
+        github_client=lambda _url, _token: Client(),
+        sinks=ActionSinks({"RUNNER_TEMP": str(runner_temp)}, Client()),
+    )
+
+    def explode(_result: Result, write: Callable[[bytes], None]) -> None:
+        write(b'{"schema":')
+        raise ValueError("nan is not JSON")
+
+    monkeypatch.setattr("conventiondrift.pipeline.publish.write_report_json", explode)
+    env = {
+        "GITHUB_WORKSPACE": str(tmp_path),
+        "RUNNER_TEMP": str(runner_temp),
+        "INPUT_FAIL_ON": "none",
+    }
+    assert run(["scan"], env, entry="cli", components=components) == 3
+    directory = runner_temp / "conventiondrift"
+    assert not (directory / "report.json").exists()
+    assert list(directory.iterdir()) == []  # the temporary chunk file was removed too
 
 
 # --- which sink a run publishes through (I-9, AC-F5.2) ----------------------------------------

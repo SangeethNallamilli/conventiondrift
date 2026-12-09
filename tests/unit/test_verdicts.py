@@ -247,6 +247,54 @@ def test_decide_holds_does_not_look_at_recent() -> None:
     assert v(c(8, 10), None) is H
 
 
+# --- AC-named traceability counterparts (CON-31 slice 3) -------------------------------
+# The generic tables above cover the same order. These names are the ids the
+# TRACEABILITY F4 rows reference, so every id in those rows resolves and runs.
+
+
+def test_ac_f4_3_holds_boundary() -> None:
+    """AC-F4.3: overall 80% is Holds even with 0% recent; 79% is Contested."""
+    assert v(c(16, 20), c(0, 5)) is H
+    assert v(c(80, 100), c(0, 1)) is H
+    assert v(c(79, 100), c(0, 5)) is C
+
+
+def test_ac_f4_4_stale_boundaries() -> None:
+    """AC-F4.4: only 10% overall and 10% recent is Stale; the neighbours are Contested."""
+    assert v(c(1, 10), c(1, 10)) is S
+    assert v(c(1, 10), c(2, 10)) is C
+    assert v(c(2, 10), c(0, 10)) is C
+
+
+def test_ac_f4_5_migrating_boundaries() -> None:
+    """AC-F4.5: 40% overall and 70% recent is Migrating; the neighbours are Contested."""
+    assert v(c(4, 10), c(7, 10)) is M
+    assert v(c(5, 10), c(9, 10)) is C
+    assert v(c(40, 100), c(69, 100)) is C
+
+
+def test_ac_f4_6_contested_fallthrough() -> None:
+    """AC-F4.6: 60%/60% and 30%/40% fall through to Contested."""
+    assert v(c(6, 10), c(6, 10)) is C
+    assert v(c(3, 10), c(4, 10)) is C
+
+
+def test_ac_f4_7_min_sites_boundary() -> None:
+    """AC-F4.7: 4 relevant sites is Insufficient data; 5 is Stale, with and without recent."""
+    assert v(c(0, 4), c(0, 4)) is I
+    assert v(c(0, 4), None) is I
+    assert v(c(0, 5), c(0, 5)) is S
+    assert v(c(0, 5), None) is S
+
+
+def test_ac_f4_12_overall_only_never_migrating() -> None:
+    """AC-F4.12: with no recent data, overall adherence never yields Migrating."""
+    for following in range(11):
+        assert v(c(following, 10), None) is not M
+    assert v(c(1, 10), None) is S
+    assert v(c(4, 10), None) is C
+
+
 # I-13 decide() guards: min_sites >= 1 and holds >= 1. The negative domain is
 # every integer below that floor. FLOOR-1 (0), -1 and a large negative are
 # pinned so a mutant that rewrites ``< 1`` as ``== 0`` cannot survive (SR F4,
