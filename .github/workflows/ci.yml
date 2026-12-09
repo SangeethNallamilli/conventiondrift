@@ -289,7 +289,19 @@ jobs:
               subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], check=False)
               subprocess.run(["sysctl", "-n", "hw.memsize"], check=False)
           else:
-              subprocess.run(["wmic", "computersystem", "get", "TotalPhysicalMemory", "/value"], check=False)
+              for command in (
+                  ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"],
+                  [
+                      "powershell",
+                      "-NoProfile",
+                      "-Command",
+                      "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
+                  ],
+              ):
+                  try:
+                      subprocess.run(command, check=False)
+                  except OSError as exc:
+                      print("hardware command unavailable:", exc)
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
       - name: pytest timing-marked tests without coverage (D-TL-59b)
@@ -466,7 +478,19 @@ jobs:
               subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], check=False)
               subprocess.run(["sysctl", "-n", "hw.memsize"], check=False)
           else:
-              subprocess.run(["wmic", "computersystem", "get", "TotalPhysicalMemory", "/value"], check=False)
+              for command in (
+                  ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"],
+                  [
+                      "powershell",
+                      "-NoProfile",
+                      "-Command",
+                      "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
+                  ],
+              ):
+                  try:
+                      subprocess.run(command, check=False)
+                  except OSError as exc:
+                      print("hardware command unavailable:", exc)
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
       - name: pytest timing-marked tests without coverage (D-TL-59b)
