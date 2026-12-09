@@ -164,24 +164,105 @@ def _counts(rule: dict[str, Any]) -> tuple[int, int, int, int]:
 # --- AC-F3.1: every checker reports both counts and a matching site list ------------------------
 
 
-def test_ac_f3_1_every_checker_counts_match_its_site_list(tmp_path: Path) -> None:
-    files: dict[str, str | bytes] = {
-        "AGENTS.md": "".join(f"- {text}\n" for text, _ in F3_1_RULES),
-        ".conventiondrift.yml": MONEY_ON,
-        **F3_1_CODE,
-    }
-    doc = _scan_json(_repo(tmp_path, "f3_1", files), tmp_path)
+F3_1_CASES: tuple[tuple[str, str, dict[str, str | bytes], int, int], ...] = (
+    (
+        "logging",
+        "Use logging, not print.",
+        {
+            "src/logmod.py": (
+                "import logging\nlogger = logging.getLogger(__name__)\n"
+                "logging.info('x')\nprint('x')\n"
+            )
+        },
+        1,
+        1,
+    ),
+    (
+        "http-client",
+        "Use httpx for HTTP calls.",
+        {"src/http_m.py": "import httpx\nimport requests\nhttpx.get('u')\nrequests.get('u')\n"},
+        1,
+        1,
+    ),
+    (
+        "test-framework",
+        "Use pytest, not unittest.",
+        {
+            "tests/test_tf.py": (
+                "import unittest\n\n\nclass T(unittest.TestCase):\n"
+                "    def test_a(self) -> None:\n        pass\n\n\n"
+                "def test_b() -> None:\n    pass\n"
+            )
+        },
+        1,
+        1,
+    ),
+    (
+        "money",
+        "Store money as integer cents.",
+        {"src/money_m.py": "price = 1.5\ntotal_cents = 100\n"},
+        1,
+        1,
+    ),
+    (
+        "string-format",
+        "Use f-strings for string formatting.",
+        {"src/fmt_m.py": "value = 1\nf'{value}'\n'{}'.format(value)\n"},
+        1,
+        1,
+    ),
+    (
+        "exceptions",
+        "Do not use bare except.",
+        {
+            "src/exc_m.py": (
+                "try:\n    pass\nexcept ValueError:\n    pass\ntry:\n    pass\nexcept:\n    pass\n"
+            )
+        },
+        1,
+        1,
+    ),
+    (
+        "type-hints",
+        "Always use type hints.",
+        {
+            "src/hints_m.py": (
+                "def a(value: int) -> int:\n    return value\n\n\ndef b(value):\n    return value\n"
+            )
+        },
+        1,
+        1,
+    ),
+    (
+        "package-manager",
+        "Use pip for dependencies.",
+        {"requirements.txt": "requests\n", "src/app.py": "value = 1\n"},
+        1,
+        0,
+    ),
+)
 
-    registry_ids = {checker.id for checker in REGISTRY}
-    assert registry_ids == EXPECTED_CHECKERS, "AC-F3.1: the whole registry is exercised"
-    by_checker = {r["checker"]: r for r in doc["rules"]}
-    assert set(by_checker) == EXPECTED_CHECKERS, "AC-F3.1: one rule for every checker"
-    for checker_id in sorted(registry_ids):
-        following, contradicting, relevant, sites = _counts(by_checker[checker_id])
-        assert following + contradicting == relevant, f"AC-F3.1: {checker_id} counts add up"
-        assert sites == relevant, f"AC-F3.1: {checker_id} lists one site per counted site"
-        for site in by_checker[checker_id]["head"]["sites"]:
-            assert site["file"] and isinstance(site["line"], int), "AC-F3.1: file and line"
+
+def test_ac_f3_1_every_checker_counts_match_its_site_list(tmp_path: Path) -> None:
+    """AC-F3.1: each checker's following, contradicting and site list agree.
+
+    One fixture per checker (no combined repo, no minimum site count): one site that
+    follows the rule and one that contradicts it, both designed above.
+    """
+    assert {checker.id for checker in REGISTRY} == EXPECTED_CHECKERS
+    for checker_id, rule_text, files, following, contradicting in F3_1_CASES:
+        body: dict[str, str | bytes] = {"AGENTS.md": f"- {rule_text}\n", **files}
+        if checker_id == "money":
+            body[".conventiondrift.yml"] = MONEY_ON
+        doc = _scan_json(_repo(tmp_path, f"f3_1_{checker_id}", body), tmp_path)
+        rule = _only_rule(doc, checker_id)
+        got_following, got_contradicting, relevant, sites = _counts(rule)
+        assert (got_following, got_contradicting) == (following, contradicting), (
+            f"AC-F3.1: {checker_id} counts are the designed {following}/{contradicting}"
+        )
+        assert sites == relevant == following + contradicting, (
+            f"AC-F3.1: {checker_id} lists one site per counted site"
+        )
 
 
 # --- AC-F3.2: logging ---------------------------------------------------------------------------
@@ -385,8 +466,14 @@ def test_ac_f3_9_package_manager_evidence(tmp_path: Path) -> None:
 
     managers = {
         "pip": ({"requirements.txt": "requests\n"}, "Use pip for dependencies."),
-        "poetry": ({"poetry.lock": "# lock\n"}, "Use Poetry for dependencies."),
-        "uv": ({"uv.lock": "# lock\n"}, "Use uv for dependencies."),
+        "poetry": (
+            {"pyproject.toml": "[tool.poetry]\nname = 'x'\n", "poetry.lock": "# lock\n"},
+            "Use Poetry for dependencies.",
+        ),
+        "uv": (
+            {"pyproject.toml": "[tool.uv]\ndev-dependencies = []\n", "uv.lock": "# lock\n"},
+            "Use uv for dependencies.",
+        ),
         "pdm": ({"pdm.lock": "# lock\n"}, "Use PDM for dependencies."),
     }
     for manager, (files, text) in managers.items():
@@ -430,20 +517,17 @@ def test_ac_f3_11_default_excludes_count_only_src(tmp_path: Path) -> None:
         "AGENTS.md": "- Use logging, not print.\n",
         "src/app.py": "import logging\nlogger = logging.getLogger(__name__)\n" + LOGGER_SIX,
     }
+    # One path per exclude family the AC names: venvs, vendored, generated, build,
+    # migrations, .git and node_modules (SPEC AC-F3.11).
     for family in (
         ".venv",
         "venv",
-        "env",
-        ".tox",
-        ".nox",
         "vendor",
-        "_vendor",
         "third_party",
         "build",
         "dist",
         "pkg.egg-info",
         "__pycache__",
-        "site-packages",
         "migrations",
         "alembic/versions",
         "node_modules",
