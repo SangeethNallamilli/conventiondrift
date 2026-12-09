@@ -18,8 +18,9 @@ from conventiondrift.core import (
     UsageErrorOutcome,
     internal_error,
 )
+from conventiondrift.discover import Discovery
 from conventiondrift.errors import ComponentError, UnresolvableRevision
-from conventiondrift.model import HistoryResult, Policy, Side
+from conventiondrift.model import HistoryResult, Policy, Side, SkippedFile
 from conventiondrift.pipeline.args import ParsedArgs
 from conventiondrift.pipeline.assemble import Assembled, assemble
 from conventiondrift.pipeline.builders import window_for
@@ -41,6 +42,21 @@ __all__ = ["pipeline_run"]
 
 #: The Action trigger this run refuses (I-4 exit 4).
 REFUSED_EVENT = "pull_request_target"
+
+
+def _report_skipped(discovery: Discovery, analysis: Analysis) -> tuple[SkippedFile, ...]:
+    """Every file the report lists under "Skipped files", one entry per path (AC-E.14/F3.13).
+
+    Discovery drops a file before analysis (not decodable, binary, generated, walk limit),
+    so such a path never reaches the parser. Analysis adds the files the parser skipped
+    (syntax error, cap exceeded), which the report used to omit. If both stages name one
+    path anyway, discovery's reason wins: that is why the file was never parsed. The
+    report itself sorts by ``(path, reason)`` and the list stays stable.
+    """
+    merged: dict[str, SkippedFile] = {}
+    for item in (*discovery.skipped, *analysis.skipped):
+        merged.setdefault(item.path, item)
+    return tuple(merged.values())
 
 
 def pipeline_run(
@@ -334,7 +350,7 @@ class _Run:
             policy=head.policy,
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
-            skipped=head.discovery.skipped,
+            skipped=_report_skipped(head.discovery, head.analysis),
             markers=head.extraction.unattached_markers,
             conflicts=head.extraction.conflicts,
             conflicts_incomplete=head.extraction.conflicts_dropped,
@@ -425,7 +441,7 @@ class _Run:
             policy=head.policy,
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
-            skipped=head.discovery.skipped,
+            skipped=_report_skipped(head.discovery, head.analysis),
             markers=head.extraction.unattached_markers,
             conflicts=head.extraction.conflicts,
             conflicts_incomplete=head.extraction.conflicts_dropped,
@@ -573,7 +589,7 @@ class _Run:
                 head_conflicts=extraction.conflict_lookup,
             ),
             instruction_files=found.discovery.instruction_files,
-            skipped=found.discovery.skipped,
+            skipped=_report_skipped(found.discovery, analysis),
             markers=extraction.unattached_markers,
             conflicts=extraction.conflicts,
             conflicts_incomplete=extraction.conflicts_dropped,

@@ -1,9 +1,9 @@
-"""The in-repo I-9 contract text is present, scoped, and pointed at from the code (CON-71).
+"""The in-repo I-8/I-9 contract text is present, scoped, and pointed at from the code (CON-71).
 
 The two notes are documentation, so nothing else in the suite would notice if the text were
 deleted, reworded into something weaker, or the file were mistaken for the whole INTERFACES.md.
 These assertions pin the three properties the review asked for: the file exists at the repo root,
-it says it is an extract of I-9 only, and the JSON renderer points at it.
+it says it is an extract of I-8 and I-9, and the JSON renderer points at it.
 """
 
 from __future__ import annotations
@@ -18,13 +18,14 @@ JSON_REPORT = ROOT / "src" / "conventiondrift" / "render" / "jsonreport.py"
 
 
 def test_the_contract_file_exists_at_the_repo_root() -> None:
-    assert CONTRACT.is_file(), "INTERFACES.md (I-9 extract) must be versioned with the code"
+    assert CONTRACT.is_file(), "INTERFACES.md (I-8/I-9 extract) must be versioned with the code"
 
 
-def test_the_extract_is_scoped_to_i9_and_says_so() -> None:
+def test_the_extract_is_scoped_to_i8_and_i9_and_says_so() -> None:
     text = CONTRACT.read_text(encoding="utf-8")
     assert "in-repo extract" in text
-    assert "only the I-9 JSON report" in text
+    assert "I-8 money-name list" in text
+    assert "I-9 JSON report" in text
     # It must not pretend to be the whole contract: the other interfaces stay team docs.
     assert "not yet in this repository" in text
 

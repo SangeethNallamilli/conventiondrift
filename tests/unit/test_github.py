@@ -597,6 +597,48 @@ def test_publish_out_of_time_is_skipped_with_a_note() -> None:
     assert api.deletes() == []
 
 
+def test_deadline_during_sarif_after_a_create_posts_with_the_note() -> None:
+    """C12 ruling 6 (CON-27): the SARIF deadline does not un-post a created comment."""
+    clock = Clock()
+    # Each request takes 0.55 s. Create path: PR head 0-0.55, list 0.55-1.1,
+    # create 1.1-1.65, the converge's list and head reads 1.65-2.75, then the
+    # SARIF upload 2.75-3.3 runs past the 3 s deadline and is cut (its note is
+    # NOTE_SARIF_ERROR, and publish adds NOTE_DEADLINE because _expired is set).
+    api = FakeGitHub(hooks=[_ticking(clock, 0.55)])
+    assert publish(make(api, clock), sarif='{"runs": []}') == (
+        "posted",
+        f"{github.NOTE_SARIF_ERROR} {github.NOTE_DEADLINE}",
+    )
+    assert [r.method for r in api.requests] == ["GET", "GET", "POST", "GET", "GET", "POST"]
+
+
+def test_deadline_during_sarif_after_an_update_updates_with_the_note() -> None:
+    """C12 ruling 6 (CON-27): the SARIF deadline does not un-write an updated comment."""
+    clock = Clock()
+    # Update path: PR head 0-0.9, list 0.9-1.8, PATCH 1.8-2.7, SARIF 2.7-3.6
+    # runs past the 3 s deadline and is cut.
+    api = FakeGitHub(comments=[bot_comment(5)], hooks=[_ticking(clock, 0.9)])
+    assert publish(make(api, clock), sarif='{"runs": []}') == (
+        "updated",
+        f"{github.NOTE_SARIF_ERROR} {github.NOTE_DEADLINE}",
+    )
+    assert [r.method for r in api.requests] == ["GET", "GET", "PATCH", "POST"]
+
+
+def test_deadline_before_the_comment_write_finishes_is_skipped() -> None:
+    """C12 ruling 6 (CON-27): the old outcome stays when the comment write itself is cut."""
+    clock = Clock()
+    api = FakeGitHub(comments=[bot_comment(5)], hooks=[_ticking(clock, 1.5)])
+    # PR head 0-1.5, list 1.5-3.0 ends at the deadline; no PATCH is attempted,
+    # so the comment write never finished and the outcome stays "skipped".
+    assert publish(make(api, clock), sarif='{"runs": []}') == (
+        "skipped",
+        github.NOTE_DEADLINE,
+    )
+    assert [r.method for r in api.requests] == ["GET", "GET"]
+    assert api.writes() == []
+
+
 def test_publish_out_of_time_before_any_write_writes_nothing() -> None:
     clock = Clock()
     api = FakeGitHub(comments=[bot_comment(5)], hooks=[_ticking(clock, 1.5)])

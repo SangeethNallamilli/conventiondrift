@@ -356,7 +356,7 @@ def _run_action(
     return code, summary.read_text(encoding="utf-8") if summary.exists() else ""
 
 
-@pytest.mark.parametrize(("fail_on", "expected"), [("none", 0), ("new-stale", 3), ("any-stale", 3)])
+@pytest.mark.parametrize(("fail_on", "expected"), [("none", 3), ("new-stale", 3), ("any-stale", 3)])
 @pytest.mark.parametrize("checker", CHECKER_IDS)
 def test_a_failing_checker_is_named_in_the_summary_under_every_fail_on(
     monkeypatch: pytest.MonkeyPatch,
@@ -366,7 +366,8 @@ def test_a_failing_checker_is_named_in_the_summary_under_every_fail_on(
     fail_on: str,
     expected: int,
 ) -> None:
-    # AC-F7.4: exit 0 under none, non-zero otherwise, and the section names the checker.
+    # AC-F7.4, as amended by CON-78: the internal error exits 3 under every
+    # fail-on, and the section names the checker.
     code, text = _run_action(
         monkeypatch, tmp_path, ComponentError(f"checker:{checker}", PLANTED), fail_on
     )
@@ -379,7 +380,7 @@ def test_a_failing_checker_is_named_in_the_summary_under_every_fail_on(
     assert capsys.readouterr() == ("", "")
 
 
-@pytest.mark.parametrize(("fail_on", "expected"), [("none", 0), ("new-stale", 3)])
+@pytest.mark.parametrize(("fail_on", "expected"), [("none", 3), ("new-stale", 3)])
 def test_a_failure_during_reporting_gives_a_clean_section(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fail_on: str, expected: int
 ) -> None:
@@ -418,7 +419,7 @@ def test_errors_recorded_before_the_failure_are_written_with_it(
 
     monkeypatch.setattr(core, "_pipeline", pipeline)
     summary = tmp_path / "s.md"
-    assert run([], {SUMMARY_ENV: str(summary)}, entry="action") == 0
+    assert run([], {SUMMARY_ENV: str(summary)}, entry="action") == 3  # CON-78
     assert summary.read_text(encoding="utf-8") == action_section(
         [earlier, _error("render", "ComponentError")]
     )
@@ -429,7 +430,7 @@ def test_cli_run_writes_stderr_lines_and_not_the_summary(
 ) -> None:
     monkeypatch.setattr(core, "_pipeline", _Raises(GitTooOld(), "none"))
     summary = tmp_path / "s.md"
-    assert run([], {SUMMARY_ENV: str(summary)}, entry="cli") == 0
+    assert run([], {SUMMARY_ENV: str(summary)}, entry="cli") == 3  # CON-78
     out, err = capsys.readouterr()
     assert out == ""
     assert err == "conventiondrift: internal error in gitread: git 2.30 or newer is required\n"
@@ -444,7 +445,7 @@ def test_a_missing_or_unwritable_summary_uses_stderr_and_keeps_the_exit_status(
     summary: str | None,
 ) -> None:
     env = {} if summary is None else {SUMMARY_ENV: str(tmp_path) if summary else ""}
-    for fail_on, expected in (("none", 0), ("new-stale", 3), ("any-stale", 3)):
+    for fail_on, expected in (("none", 3), ("new-stale", 3), ("any-stale", 3)):  # CON-78
         monkeypatch.setattr(core, "_pipeline", _Raises(RuntimeError(PLANTED), fail_on))
         assert run([], env, entry="action") == expected
         out, err = capsys.readouterr()
