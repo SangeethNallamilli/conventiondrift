@@ -18,7 +18,9 @@ network connection. The rules it follows:
   one overall deadline of ``DEADLINE_SECONDS`` covering every request, redirect
   and retry. Each request's socket timeout is ``min(REQUEST_TIMEOUT_SECONDS,
   time left)``. Running out gives ``("skipped", NOTE_DEADLINE)`` from
-  ``publish`` and ``(False, NOTE_DEADLINE)`` from ``lookup``; neither raises.
+  ``publish`` when the comment write did not finish (the comment's own
+  outcome with ``NOTE_DEADLINE`` when it did, I-13 C12 ruling 6) and
+  ``(False, NOTE_DEADLINE)`` from ``lookup``; neither raises.
 - **Retries:** a retryable failure (transport error, 403, 429, 5xx) is retried
   at most ``MAX_RETRIES`` times with backoff, and only while the backoff ends
   before the deadline.
@@ -782,7 +784,11 @@ class GitHubApiClient:
         the upload verbatim; C12 never derives them (ruling 7). The outcome
         describes the
         comment, so ``comment=None`` is ``skipped`` (ruling 6); T-028 writes the
-        summary note saying why the comment was off.
+        summary note saying why the comment was off. A deadline that runs out
+        during the SARIF upload after the comment write finished returns the
+        comment's outcome with NOTE_DEADLINE (ruling 6): "posted" after a
+        create, "updated" after an update. "skipped" + NOTE_DEADLINE is only
+        for a deadline that hit before the comment write finished.
         """
         note = self._check(repo, pr_number, run_head_sha)
         if note is not None:
@@ -801,6 +807,14 @@ class GitHubApiClient:
             if snote:
                 notes.append(snote)
         if self._expired:
+            # C12 ruling 6 (PLAN S5): the outcome describes the comment write. A
+            # deadline that ran out during the SARIF upload does not un-post a
+            # comment that was already written; "skipped" + NOTE_DEADLINE is only
+            # for a deadline that hit before the comment write finished (then
+            # `outcome` is still "skipped" here).
+            if outcome != "skipped":
+                notes.append(NOTE_DEADLINE)
+                return outcome, " ".join(notes)
             return "skipped", NOTE_DEADLINE
         return outcome, " ".join(notes) or None
 
