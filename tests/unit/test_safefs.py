@@ -32,12 +32,14 @@ from conventiondrift.discover.safefs import (
     REASON_SYMLINK,
     REASON_UNREADABLE,
     REASON_UNSUPPORTED,
+    DirFdCache,
     FileKind,
     PathOrigin,
     _read_worktree_file,
     check_size,
     decode_text,
     entry_kind,
+    read_unless_hard_excluded,
     size_limit,
 )
 from conventiondrift.errors import FileSkipped
@@ -1251,3 +1253,160 @@ def test_windows_fallback_refuses_a_real_swap_before_open(
                 _remove_junction(tmp_path / "a")
     else:  # the skipif keeps other platforms out
         pytest.fail("Windows-only")
+
+
+# ---- CON-77: folder-handle cache for one scan pass ------------------------------------
+
+
+def test_dir_fd_cache_opens_a_folder_once_until_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repeated folder_fd() reuses the handle; close() releases every handle."""
+    (tmp_path / "pkg").mkdir()
+    real_open = os.open
+    dir_opens: list[str] = []
+
+    def spy(path: typing.Any, flags: int, *args: typing.Any, **kw: typing.Any) -> int:
+        fd = real_open(path, flags, *args, **kw)
+        if flags & d._O_DIRECTORY:
+            dir_opens.append(os.fspath(path))
+        return fd
+
+    monkeypatch.setattr(os, "open", spy)
+    root_real = os.path.realpath(tmp_path)
+    cache = DirFdCache()
+    first = cache.folder_fd(root_real, ["pkg"])
+    assert cache.folder_fd(root_real, ["pkg"]) == first
+    assert dir_opens == [root_real, "pkg"], "root and pkg must be opened exactly once"
+    cache.close()
+    with pytest.raises(OSError):
+        os.fstat(first)
+    cache.close()  # idempotent
+
+
+@pytest.mark.skipif(not POSIX, reason="counts open descriptors")
+def test_dir_fd_cache_releases_the_root_handle_when_a_component_is_a_link(
+    tmp_path: Path, outside: Path
+) -> None:
+    """A refused folder chain must not leak the handles opened before the refusal."""
+    (tmp_path / "pkg").symlink_to(outside, target_is_directory=True)
+    root_real = os.path.realpath(tmp_path)
+    cache = DirFdCache()
+    try:
+        before = len(os.listdir("/dev/fd"))
+        assert _reason(cache.folder_fd, root_real, ["pkg"]) == REASON_SYMLINK
+        assert len(os.listdir("/dev/fd")) == before
+    finally:
+        cache.close()
+
+
+def test_dir_fd_cache_is_bounded_and_evicts_the_oldest(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    root_real = os.path.realpath(tmp_path)
+    cache = DirFdCache(max_entries=1)
+    try:
+        old = cache.folder_fd(root_real, ["a"])
+        keep = cache.folder_fd(root_real, ["b"])
+        with pytest.raises(OSError):
+            os.fstat(old)
+        os.fstat(keep)  # still open
+    finally:
+        cache.close()
+
+
+def test_dir_fd_cache_never_grows_past_its_bound(tmp_path: Path) -> None:
+    """A long walk over many folders keeps at most max_entries handles open."""
+    for i in range(200):
+        (tmp_path / f"d{i}").mkdir()
+    root_real = os.path.realpath(tmp_path)
+    cache = DirFdCache(max_entries=8)
+    try:
+        for i in range(200):
+            cache.folder_fd(root_real, [f"d{i}"])
+            assert len(cache._fds) <= 8
+    finally:
+        cache.close()
+    assert len(cache._fds) == 0
+
+
+@pytest.mark.parametrize("bound", [0, -1])
+def test_dir_fd_cache_needs_a_positive_bound(bound: int) -> None:
+    with pytest.raises(ValueError):
+        DirFdCache(max_entries=bound)
+
+
+def test_cached_read_still_refuses_a_final_component_swapped_for_a_link(
+    tmp_path: Path, outside: Path
+) -> None:
+    """The folder handle is reused, but every file is lstat-ed and opened no-follow."""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_bytes(b"x = 1\n")
+    (tmp_path / "pkg" / "b.py").write_bytes(b"y = 1\n")
+    with DirFdCache() as cache:
+        assert (
+            read_unless_hard_excluded(tmp_path, "pkg/a.py", "python", origin="tree", cache=cache)
+            == b"x = 1\n"
+        )
+        (tmp_path / "pkg" / "a.py").unlink()
+        (tmp_path / "pkg" / "a.py").symlink_to(outside / "secret.txt")
+        assert (
+            _reason(
+                read_unless_hard_excluded,
+                tmp_path,
+                "pkg/a.py",
+                "python",
+                origin="tree",
+                cache=cache,
+            )
+            == REASON_SYMLINK
+        )
+        assert (
+            read_unless_hard_excluded(tmp_path, "pkg/b.py", "python", origin="tree", cache=cache)
+            == b"y = 1\n"
+        )
+
+
+def test_cached_folder_handle_does_not_follow_a_swapped_folder(
+    tmp_path: Path, outside: Path
+) -> None:
+    """A folder replaced after the handle was cached is never read through the new path.
+
+    The containment realpath refuses a link, and a plain replacement is not reached:
+    the pinned handle still names the folder that was checked, so nothing outside leaks.
+    """
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_bytes(b"x = 1\n")
+    (outside / "leaked.py").write_bytes(b"SECRET-OUTSIDE\n")
+    with DirFdCache() as cache:
+        assert (
+            read_unless_hard_excluded(tmp_path, "pkg/a.py", "python", origin="tree", cache=cache)
+            == b"x = 1\n"
+        )
+        os.rename(tmp_path / "pkg", tmp_path / "pkg-old")
+        (tmp_path / "pkg").symlink_to(outside, target_is_directory=True)
+        assert (
+            _reason(
+                read_unless_hard_excluded,
+                tmp_path,
+                "pkg/leaked.py",
+                "python",
+                origin="tree",
+                cache=cache,
+            )
+            == REASON_SYMLINK
+        )
+        os.unlink(tmp_path / "pkg")
+        (tmp_path / "pkg").mkdir()
+        (tmp_path / "pkg" / "leaked.py").write_bytes(b"new = 1\n")
+        assert (
+            _reason(
+                read_unless_hard_excluded,
+                tmp_path,
+                "pkg/leaked.py",
+                "python",
+                origin="tree",
+                cache=cache,
+            )
+            == REASON_UNREADABLE
+        )

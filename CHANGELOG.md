@@ -18,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Fixed
 
+- Scan-mode discovery reuses the validated folder handle for every file read in the same folder, instead of reopening the folder chain per file. The near-cap B10k discovery stage drops by about 30% (CON-77), keeping the 5 s ceiling on shared runners; no behavior or skip reason changes.
+
 ### Deprecated
 
 ### Removed

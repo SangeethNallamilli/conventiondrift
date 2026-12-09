@@ -1189,3 +1189,55 @@ def test_hostile_patterns_add_little_on_the_longest_file_names(
     _assert_at_most_doubles(best, baseline)
     assert len(py_paths(result)) == _NEAR_CAP_FILES
     assert result.stats["gitignore_patterns_loaded"] == _LONG_NAME_LINES
+
+
+# ---- CON-77: one folder-handle cache per scan pass ------------------------------------
+
+
+@pytest.mark.skipif(not POSIX, reason="counts openat folder handles")
+def test_scan_mode_reuses_folder_handles_instead_of_reopening_per_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CON-77: file reads reuse the checked folder handle; the walk and cache open few.
+
+    The mechanism, not elapsed time: without the cache every read reopens the whole
+    folder chain, so a 40-file tree would take about 40 x 3 folder opens.
+    """
+    write(tmp_path, {"AGENTS.md": AGENTS})
+    write(tmp_path, {f"pkg/sub{i // 10}/m{i}.py": "x = 1\n" for i in range(40)})
+    real_open = os.open
+    dir_opens = 0
+
+    def spy(path: object, flags: int, *args: object, **kw: object) -> int:
+        nonlocal dir_opens
+        if flags & safefs._O_DIRECTORY:
+            dir_opens += 1
+        return real_open(path, flags, *args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "open", spy)
+    found = discover_worktree(PHASE, tmp_path)
+    assert len(found.discovery.py_files) == 40
+    # Root, pkg and four sub folders: the walk opens each once, the cache once more.
+    assert dir_opens <= 20, f"{dir_opens} folder opens for 40 files"
+    assert dir_opens < 40, "a folder chain must not be reopened for every file"
+
+
+def test_scan_mode_closes_cached_handles_when_discovery_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path, {"pkg/m.py": "x = 1\n"})
+    closed: list[bool] = []
+    real_close = safefs.DirFdCache.close
+
+    def close(self: safefs.DirFdCache) -> None:
+        closed.append(True)
+        real_close(self)
+
+    def boom(*args: object, **kw: object) -> object:
+        raise RuntimeError("discovery failed")
+
+    monkeypatch.setattr(safefs.DirFdCache, "close", close)
+    monkeypatch.setattr(scan, "discover_tree", boom)
+    with pytest.raises(RuntimeError, match="discovery failed"):
+        discover_worktree(PHASE, tmp_path)
+    assert closed, "the cached handles must be released on the error path"
