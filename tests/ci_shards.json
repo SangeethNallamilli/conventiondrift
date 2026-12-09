@@ -24,8 +24,8 @@
   "skip_ledger": {
     "ubuntu": {
       "timing": 14,
-      "traced": 28,
-      "total": 42,
+      "traced": 29,
+      "total": 43,
       "junit": [
         "junit-ubuntu-timing.xml",
         "junit-ubuntu-traced-all.xml",
@@ -34,8 +34,8 @@
     },
     "windows": {
       "timing": 16,
-      "traced": 198,
-      "total": 214,
+      "traced": 206,
+      "total": 222,
       "junit": [
         "junit-windows-timing.xml",
         "junit-windows-traced-a.xml",
@@ -45,8 +45,8 @@
     },
     "macos": {
       "timing": 14,
-      "traced": 35,
-      "total": 49,
+      "traced": 36,
+      "total": 50,
       "junit": [
         "junit-macos-timing.xml",
         "junit-macos-traced-all.xml",
@@ -54,7 +54,7 @@
       ]
     },
     "git-minimum": {
-      "total": 58,
+      "total": 59,
       "junit": [
         "junit-git-minimum-a.xml",
         "junit-git-minimum-b.xml"

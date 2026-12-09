@@ -866,7 +866,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        half: [a, b]
+        # CON-86 guard rail G5: split only on pull_request; push, schedule and
+        # workflow_dispatch run the whole minimum-Git suite in one job.
+        half: ${{ fromJSON(github.event_name == 'pull_request' && '["a","b"]' || '["all"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

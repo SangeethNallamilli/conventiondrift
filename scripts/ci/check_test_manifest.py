@@ -110,6 +110,7 @@ def resolve_groups(data: dict[str, object]) -> dict[str, tuple[str, ...]]:
         "traced-all": traced_a + traced_b,
         "git-a": git_a,
         "git-b": git_b,
+        "git-all": every,
     }
     if len(set(groups["traced-all"])) != len(groups["traced-all"]):
         raise ManifestError("windows_traced.a overlaps the catch-all group")
