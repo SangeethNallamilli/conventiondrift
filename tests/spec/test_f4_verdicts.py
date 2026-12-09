@@ -1,9 +1,9 @@
-"""AC-F4.9, AC-F4.14 and AC-E.7 through the real Action entrypoint (CON-31 slice 2a).
+"""AC-F4.9, AC-F4.11, AC-F4.14 and AC-E.7 through the real Action entrypoint.
 
 Every case drives ``action.main`` against a real-git fixture (explicit committer dates) and
 reads the runner's own surfaces: the JSON report artifact, the step summary, the workflow
-commands on stdout and the fake GitHub API writes. AC-F4.11's shallow cases are held for
-the product-fix PR, so this file does not claim them.
+commands on stdout and the fake GitHub API writes. The F4.11 cases run in the depth-1
+checkout that ``actions/checkout`` leaves behind (CON-92).
 """
 
 from __future__ import annotations
@@ -14,6 +14,8 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from conventiondrift import action
 from conventiondrift.errors import ComponentError
@@ -127,19 +129,80 @@ def test_ac_f4_9_only_stale_warns(tmp_path: Path) -> None:
         assert facts["head_verdicts"][key] in bullet, bullet
 
 
+# --- AC-F4.11 --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fail_on", ["none", "new-stale", "any-stale"])
+def test_ac_f4_11_shallow_head_only(tmp_path: Path, fail_on: str) -> None:
+    """SPEC AC-F4.11: head-only report, fetch-depth hint, no writes, never fails."""
+    fixture = fx.f4_11_shallow_clone(tmp_path / fail_on, "pr_head_in_clone")
+    assert fixture.checkout is not None and fixture.event_path is not None
+    payload = json.loads(fixture.event_path.read_text(encoding="utf-8"))
+    code, summary, report, fake, stdout, _artifacts = _run(
+        tmp_path / fail_on / "run",
+        fixture.checkout.path,
+        inputs={"fail-on": fail_on, "sarif": "false"},
+        payload=payload,
+    )
+
+    assert code == 0, summary
+    assert fake.writes() == []
+    assert _warnings(stdout) == []
+    assert "fetch-depth: 0" in summary
+    assert "Head-only report" in summary
+    assert "recent not available" in summary
+    assert report["mode"] == "head-only"
+    assert report["window"]["available"] is False
+    assert report["window"]["unavailable_reason"]
+    assert all(rule["head"]["recent"] is None for rule in report["rules"])
+    assert f"Analyzed `{fixture.facts['analyzed_sha']}` (PR head)." in summary
+
+
+@pytest.mark.parametrize("variant", ["pr_head_in_clone", "merge_commit_only"])
+def test_ac_f4_11_analyzed_sha_named(tmp_path: Path, variant: str) -> None:
+    """SPEC AC-F4.11: the summary names the analyzed commit and its verdicts come from it."""
+    fixture = fx.f4_11_shallow_clone(tmp_path / variant, variant)
+    assert fixture.checkout is not None and fixture.event_path is not None
+    payload = json.loads(fixture.event_path.read_text(encoding="utf-8"))
+    code, summary, report, _fake, _stdout, _artifacts = _run(
+        tmp_path / variant / "run",
+        fixture.checkout.path,
+        payload=payload,
+    )
+
+    assert code == 0, summary
+    assert report["mode"] == "head-only"
+    assert report["window"]["available"] is False
+    analyzed = fixture.facts["analyzed_sha"]
+    kind = "PR head" if variant == "pr_head_in_clone" else "checked-out commit"
+    assert f"Analyzed `{analyzed}` ({kind})." in summary
+
+    rules = _rules(report)
+    for rule_id, (verdict, counts) in fixture.facts["verdicts"].items():
+        rule = rules[rule_id]
+        assert rule["head"]["verdict"] == verdict, rule_id
+        assert (
+            rule["head"]["overall"]["following"],
+            rule["head"]["overall"]["relevant"],
+        ) == counts, rule_id
+        assert rule["head"]["recent"] is None
+
+
 # --- AC-F4.14 --------------------------------------------------------------------------------
 
 
 def test_ac_f4_14_summary_anchor_iso8601(tmp_path: Path) -> None:
     """SPEC AC-F4.14: the summary states the ISO 8601 anchor with offset and the days."""
     fixture = fx.f4_1_dated_history(tmp_path)
-    code, summary, _report, _fake, _stdout, _artifacts = _run(
+    code, summary, report, _fake, _stdout, _artifacts = _run(
         tmp_path / "run",
         fixture.repo.path,
         payload=fixture.pr.event_payload(repo_full_name="octo/demo") if fixture.pr else None,
     )
 
     assert code == 0, summary
+    assert report["window"]["available"] is True
+    assert report["window"]["unavailable_reason"] is None
     anchor = fixture.facts["window_end"]
     assert f"{fixture.facts['window_days']} days ending at {anchor}" in summary
     found = _ISO_8601.search(summary)
