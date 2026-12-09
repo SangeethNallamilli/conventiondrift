@@ -1,9 +1,9 @@
-"""AC-F4.9, AC-F4.14 and AC-E.7 through the real Action entrypoint (CON-31 slice 2a).
+"""AC-F4.9, AC-F4.11, AC-F4.14 and AC-E.7 through the real Action entrypoint.
 
 Every case drives ``action.main`` against a real-git fixture (explicit committer dates) and
 reads the runner's own surfaces: the JSON report artifact, the step summary, the workflow
-commands on stdout and the fake GitHub API writes. AC-F4.11's shallow cases are held for
-the product-fix PR, so this file does not claim them.
+commands on stdout and the fake GitHub API writes. The F4.11 cases run in the depth-1
+checkout that ``actions/checkout`` leaves behind (CON-92).
 """
 
 from __future__ import annotations
@@ -15,8 +15,11 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from conventiondrift import action
-from conventiondrift.errors import ComponentError
+from conventiondrift.checkers import registry
+from conventiondrift_testkit import FaultyComponent, replace_checker
 from conventiondrift_testkit.fake_gh import FakeGitHub
 from fixtures import builders as fx
 from unit import action_support
@@ -127,19 +130,137 @@ def test_ac_f4_9_only_stale_warns(tmp_path: Path) -> None:
         assert facts["head_verdicts"][key] in bullet, bullet
 
 
+# --- AC-F4.11 --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fail_on", ["none", "new-stale", "any-stale"])
+def test_ac_f4_11_shallow_head_only(tmp_path: Path, fail_on: str) -> None:
+    """SPEC AC-F4.11: head-only report, fetch-depth hint, no writes, never fails."""
+    fixture = fx.f4_11_shallow_clone(tmp_path / fail_on, "pr_head_in_clone")
+    assert fixture.checkout is not None and fixture.event_path is not None
+    payload = json.loads(fixture.event_path.read_text(encoding="utf-8"))
+    code, summary, report, fake, stdout, _artifacts = _run(
+        tmp_path / fail_on / "run",
+        fixture.checkout.path,
+        inputs={"fail-on": fail_on, "sarif": "false"},
+        payload=payload,
+    )
+
+    assert code == 0, summary
+    assert fake.writes() == []
+    assert _warnings(stdout) == []
+    assert "fetch-depth: 0" in summary
+    assert "Head-only report" in summary
+    assert "recent not available" in summary
+    assert report["mode"] == "head-only"
+    assert report["window"]["available"] is False
+    assert report["window"]["unavailable_reason"]
+    assert all(rule["head"]["recent"] is None for rule in report["rules"])
+    assert f"Analyzed `{fixture.facts['analyzed_sha']}` (PR head)." in summary
+
+
+@pytest.mark.parametrize("variant", ["pr_head_in_clone", "merge_commit_only"])
+def test_ac_f4_11_analyzed_sha_named(tmp_path: Path, variant: str) -> None:
+    """SPEC AC-F4.11: the summary names the analyzed commit and its verdicts come from it."""
+    fixture = fx.f4_11_shallow_clone(tmp_path / variant, variant)
+    assert fixture.checkout is not None and fixture.event_path is not None
+    payload = json.loads(fixture.event_path.read_text(encoding="utf-8"))
+    code, summary, report, _fake, _stdout, _artifacts = _run(
+        tmp_path / variant / "run",
+        fixture.checkout.path,
+        payload=payload,
+    )
+
+    assert code == 0, summary
+    assert report["mode"] == "head-only"
+    assert report["window"]["available"] is False
+    analyzed = fixture.facts["analyzed_sha"]
+    kind = "PR head" if variant == "pr_head_in_clone" else "checked-out commit"
+    assert f"Analyzed `{analyzed}` ({kind})." in summary
+
+    rules = _rules(report)
+    for rule_id, (verdict, counts) in fixture.facts["verdicts"].items():
+        rule = rules[rule_id]
+        assert rule["head"]["verdict"] == verdict, rule_id
+        assert (
+            rule["head"]["overall"]["following"],
+            rule["head"]["overall"]["relevant"],
+        ) == counts, rule_id
+        assert rule["head"]["recent"] is None
+
+
+def test_ac_f4_11_nonshallow_head_only_uses_overall_only(tmp_path: Path) -> None:
+    """SPEC AC-F4.11: a non-shallow head-only run withholds recent adherence too.
+
+    The same head side is Migrating with history (recent 6/6) and Contested head-only
+    (overall 6/16), so the verdict is proven to use overall adherence alone. The reason
+    must name the real cause ("missing object"), never the shallow one.
+    """
+    fixture = fx.f4_11_nonshallow_missing_object(tmp_path)
+    assert fixture.pr is not None
+    normal_payload = fixture.pr.event_payload(repo_full_name="octo/demo")
+
+    normal_code, _normal_summary, normal_report, _fake, _stdout, _artifacts = _run(
+        tmp_path / "normal",
+        fixture.repo.path,
+        payload=normal_payload,
+    )
+    assert normal_code == 0
+    assert normal_report["mode"] == "compare"
+    assert normal_report["window"]["available"] is True
+    assert normal_report["window"]["unavailable_reason"] is None
+    normal_rule = _rules(normal_report)[fixture.facts["rule_id"]]
+    assert normal_rule["head"]["verdict"] == fixture.facts["normal_verdict"]
+    assert (
+        normal_rule["head"]["overall"]["following"],
+        normal_rule["head"]["overall"]["relevant"],
+    ) == fixture.facts["overall"]
+    assert (
+        normal_rule["head"]["recent"]["following"],
+        normal_rule["head"]["recent"]["relevant"],
+    ) == fixture.facts["recent"]
+
+    head_only_payload = json.loads(json.dumps(normal_payload))
+    head_only_payload["pull_request"]["base"]["sha"] = fixture.facts["missing_base_sha"]
+    code, summary, report, fake, stdout, _artifacts = _run(
+        tmp_path / "head-only",
+        fixture.repo.path,
+        payload=head_only_payload,
+    )
+
+    assert code == 0, summary
+    assert fake.writes() == []
+    assert _warnings(stdout) == []
+    assert report["mode"] == "head-only"
+    assert report["window"]["available"] is False
+    assert report["window"]["unavailable_reason"] == "no history"
+    assert "A required git object is missing." in summary
+    assert "This is a shallow clone." not in summary
+    rule = _rules(report)[fixture.facts["rule_id"]]
+    assert rule["head"]["verdict"] == fixture.facts["head_only_verdict"]
+    assert (rule["head"]["overall"]["following"], rule["head"]["overall"]["relevant"]) == (
+        fixture.facts["overall"]
+    )
+    assert rule["head"]["recent"] is None
+    assert rule["head"]["recent_unavailable_reason"] == "no history"
+    assert all(item["head"]["recent"] is None for item in report["rules"])
+
+
 # --- AC-F4.14 --------------------------------------------------------------------------------
 
 
 def test_ac_f4_14_summary_anchor_iso8601(tmp_path: Path) -> None:
     """SPEC AC-F4.14: the summary states the ISO 8601 anchor with offset and the days."""
     fixture = fx.f4_1_dated_history(tmp_path)
-    code, summary, _report, _fake, _stdout, _artifacts = _run(
+    code, summary, report, _fake, _stdout, _artifacts = _run(
         tmp_path / "run",
         fixture.repo.path,
         payload=fixture.pr.event_payload(repo_full_name="octo/demo") if fixture.pr else None,
     )
 
     assert code == 0, summary
+    assert report["window"]["available"] is True
+    assert report["window"]["unavailable_reason"] is None
     anchor = fixture.facts["window_end"]
     assert f"{fixture.facts['window_days']} days ending at {anchor}" in summary
     found = _ISO_8601.search(summary)
@@ -150,11 +271,14 @@ def test_ac_f4_14_summary_anchor_iso8601(tmp_path: Path) -> None:
 # --- AC-E.7 ----------------------------------------------------------------------------------
 
 
-class _RaisingHistory:
-    """A C8 stand-in whose one call raises, to prove an internal error still fails (SC-2.50)."""
-
-    def recent(self, *_args: object, **_kwargs: object) -> object:
-        raise ComponentError("history", "injected failure")
+def _broken_checkers(components: Any) -> Any:
+    """Replace one checker with a faulty one, so head-only still has an internal error."""
+    broken = replace_checker(
+        registry(),
+        "http-client",
+        lambda checker: FaultyComponent(checker, fail_on="ast_handlers"),
+    )
+    return dataclasses.replace(components, checkers=broken)
 
 
 def test_ac_e_7_shallow_clone_all_modes(tmp_path: Path) -> None:
@@ -176,16 +300,12 @@ def test_ac_e_7_shallow_clone_all_modes(tmp_path: Path) -> None:
     for fail_on in ("new-stale", "any-stale"):
         fixture = fx.f4_11_shallow_clone(tmp_path / f"error-{fail_on}", "pr_head_in_clone")
         assert fixture.checkout is not None and fixture.event_path is not None
-
-        def hook(components: Any) -> Any:
-            return dataclasses.replace(components, history=_RaisingHistory())
-
         code, summary, _report, fake, _stdout, _artifacts = _run(
             tmp_path / f"error-{fail_on}" / "run",
             fixture.checkout.path,
             inputs={"fail-on": fail_on, "sarif": "false"},
             payload=json.loads(fixture.event_path.read_text(encoding="utf-8")),
-            hook=hook,
+            hook=_broken_checkers,
         )
         assert code == 3, (fail_on, summary)
         assert fake.writes() == [], fail_on
