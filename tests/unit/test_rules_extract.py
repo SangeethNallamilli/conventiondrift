@@ -1190,7 +1190,7 @@ def _pattern_input(pattern: re.Pattern[str], n: int) -> str:
     builders: dict[str, Callable[[int], str]] = {
         _BULLET.pattern: lambda size: " " * (size - 3) + "- a",
         _HEADING.pattern: lambda size: "   # " + "a" * (size - 5),
-        _UNDERSCORE_RUN.pattern: lambda size: "_" * size,
+        _UNDERSCORE_RUN.pattern: lambda size: "_" * (size - 1) + "!",
         _SHAPE_PATTERNS["use X"].pattern: lambda size: _prefixed("use ", size),
         _SHAPE_PATTERNS["prefer X over Y"].pattern: (
             lambda size: _sandwiched("prefer ", " over b", size)
