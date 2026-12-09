@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """Assert every expected coverage shard delivered before combining (CON-86 guard rail G2).
 
-Each traced job writes ``coverage-shard-<group>.json`` next to the ``.coverage.*`` files
-produced by ``coverage run --parallel-mode`` and uploads both with hidden files included.
-The combine job runs this first: the coverage gate bar is 95 while the tree is at 100, so a
-shard that silently vanished could still pass the gate. This makes a lost shard a hard
-failure.
+Each traced job sets ``COVERAGE_FILE=.coverage.<group>`` before
+``coverage run --parallel-mode``, so its data lands as
+``.coverage.<group>.<host>.<pid>.<random>``, and writes ``coverage-shard-<group>.json``
+next to it. Both are uploaded with hidden files included. The combine job runs this
+first: the coverage gate bar is 95 while the tree is at 100, so a shard that silently
+vanished could still pass the gate. This makes a lost shard a hard failure.
 
-A marker alone is not delivery. For every expected group this also requires a coverage
-payload: at least one non-empty file matching ``.coverage.*`` in ``--dir`` (the pattern
-coverage writes, ``.coverage.<host>.<pid>.<random>``), with at least one such file per
-expected group. A marker uploaded without data, or data uploaded empty, fails closed and
+A marker alone is not delivery. For every expected group this requires at least one
+non-empty file matching ``.coverage.<group>.*`` in ``--dir``, so the group's own payload
+must be present and cannot be satisfied by a sibling shard's files. A marker uploaded
+without data, data uploaded empty, or data tagged for another group fails closed and
 names the group and the files searched. Duplicate and unexpected groups still fail.
 """
 
@@ -37,6 +38,12 @@ def _payloads(directory: Path) -> tuple[list[Path], list[str]]:
         else:
             non_empty.append(path)
     return non_empty, empty
+
+
+def _group_payloads(payloads: list[Path], group: str) -> list[Path]:
+    """Payload files this shard wrote: ``.coverage.<group>.<host>.<pid>.<random>``."""
+    prefix = f".coverage.{group}."
+    return [path for path in payloads if path.name.startswith(prefix)]
 
 
 def check(directory: Path, expected_names: list[str]) -> int:
@@ -74,19 +81,20 @@ def check(directory: Path, expected_names: list[str]) -> int:
             file=sys.stderr,
         )
         return 1
-    if len(non_empty) < len(expected):
-        print(
-            "error: cannot prove a coverage payload for shard group(s) "
-            f"{', '.join(sorted(expected))}: searched {directory} for {COVERAGE_GLOB!r}, "
-            f"found {len(non_empty)} non-empty file(s) for {len(expected)} group(s)",
-            file=sys.stderr,
-        )
-        return 1
+    for group in sorted(expected):
+        group_payloads = _group_payloads(non_empty, group)
+        if not group_payloads:
+            print(
+                f"error: coverage payload missing for shard group {group!r}: searched "
+                f"{directory} for '.coverage.{group}.*', found 0 non-empty file(s)",
+                file=sys.stderr,
+            )
+            return 1
 
     for group in sorted(expected):
         print(
-            f"ok: shard {group!r} delivered ({found[group].name}) "
-            f"with {len(non_empty)} coverage payload file(s)"
+            f"ok: shard {group!r} delivered ({found[group].name}) with "
+            f"{len(_group_payloads(non_empty, group))} coverage payload file(s)"
         )
     return 0
 

@@ -3,7 +3,7 @@
 
 Each test job writes JUnit XML; the ledger job downloads them all and sums the counts per
 OS. The expected numbers in ``tests/ci_shards.json`` are pinned to this tree: every OS
-executes 11,033 tests (the 11,007-test suite plus 26 tests for the gate checkers), and
+executes 11,034 tests (the 11,007-test suite plus 27 tests for the gate checkers), and
 the skips are ubuntu 43, macOS 50, Windows 222, git-minimum 59 (the serial layout at
 ``da19fdd``). Moving files between lanes must not change a total; a lost environment
 variable, a shard that did not run, or a group that silently stopped matching changes it

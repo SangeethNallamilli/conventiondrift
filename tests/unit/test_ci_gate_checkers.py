@@ -72,8 +72,8 @@ def _marker(directory: Path, group: str, stem: str | None = None) -> Path:
     return path
 
 
-def _payload(directory: Path, name: str = ".coverage.host.1234.abcdef", size: int = 8) -> Path:
-    path = directory / name
+def _payload(directory: Path, group: str, suffix: str = "host.1234.abcdef", size: int = 8) -> Path:
+    path = directory / f".coverage.{group}.{suffix}"
     path.write_bytes(b"x" * size)
     return path
 
@@ -209,8 +209,8 @@ def test_manifest_empty_group_is_exit_2(tmp_path: Path) -> None:
 def test_shard_check_passes_with_marker_and_non_empty_payload(tmp_path: Path) -> None:
     _marker(tmp_path, "a")
     _marker(tmp_path, "b")
-    _payload(tmp_path, ".coverage.host.1.aaa")
-    _payload(tmp_path, ".coverage.host.2.bbb")
+    _payload(tmp_path, "a")
+    _payload(tmp_path, "b")
     assert sd.check(tmp_path, ["a", "b"]) == 0
 
 
@@ -226,19 +226,28 @@ def test_shard_check_fails_when_the_payload_is_empty(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _marker(tmp_path, "a")
-    _payload(tmp_path, size=0)
+    _payload(tmp_path, "a", size=0)
     assert sd.check(tmp_path, ["a"]) == 1
     assert "payload is empty" in capsys.readouterr().err
 
 
-def test_shard_check_fails_when_payloads_are_fewer_than_groups(
+def test_shard_check_fails_when_one_group_has_no_payload(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _marker(tmp_path, "a")
     _marker(tmp_path, "b")
-    _payload(tmp_path)
+    _payload(tmp_path, "a")
     assert sd.check(tmp_path, ["a", "b"]) == 1
-    assert "cannot prove" in capsys.readouterr().err
+    assert "shard group 'b'" in capsys.readouterr().err
+
+
+def test_shard_check_fails_when_payload_is_tagged_for_another_group(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _marker(tmp_path, "a")
+    _payload(tmp_path, "b")
+    assert sd.check(tmp_path, ["a"]) == 1
+    assert "shard group 'a'" in capsys.readouterr().err
 
 
 def test_shard_check_fails_on_a_duplicate_group(
@@ -246,7 +255,7 @@ def test_shard_check_fails_on_a_duplicate_group(
 ) -> None:
     _marker(tmp_path, "a")
     _marker(tmp_path, "a", stem="a-copy")
-    _payload(tmp_path)
+    _payload(tmp_path, "a")
     assert sd.check(tmp_path, ["a"]) == 1
     assert "delivered twice" in capsys.readouterr().err
 
@@ -255,7 +264,7 @@ def test_shard_check_fails_on_an_unexpected_group(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _marker(tmp_path, "b")
-    _payload(tmp_path)
+    _payload(tmp_path, "b")
     assert sd.check(tmp_path, ["a"]) == 1
     err = capsys.readouterr().err
     assert "missing=['a']" in err and "unexpected=['b']" in err
@@ -265,7 +274,7 @@ def test_shard_check_fails_on_a_missing_group(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _marker(tmp_path, "a")
-    _payload(tmp_path)
+    _payload(tmp_path, "a")
     assert sd.check(tmp_path, ["a", "b"]) == 1
     assert "missing=['b']" in capsys.readouterr().err
 
@@ -280,7 +289,7 @@ def test_shard_check_bad_marker_is_exit_2(
 
 def test_shard_main_uses_the_directory_and_expected_arguments(tmp_path: Path) -> None:
     _marker(tmp_path, "a")
-    _payload(tmp_path)
+    _payload(tmp_path, "a")
     assert sd.main(["--dir", str(tmp_path), "--expected", "a"]) == 0
 
 
