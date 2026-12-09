@@ -592,8 +592,19 @@ def test_streamed_report_is_byte_identical_to_render_json() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    [True, False, 0, -7, None, 1.5, float("nan"), "5", "\ud800"],
-    ids=["true", "false", "zero", "negative", "none", "float", "nan", "numeric-str", "surrogate"],
+    [True, False, 0, 1, -7, None, 1.5, float("nan"), "5", "\ud800"],
+    ids=[
+        "true",
+        "false",
+        "zero",
+        "one",
+        "negative",
+        "none",
+        "float",
+        "nan",
+        "numeric-str",
+        "surrogate",
+    ],
 )
 def test_streamed_site_scalars_match_the_eager_encoder(value: object) -> None:
     """Every site scalar follows ``json.dumps``, so no ``True`` or ``nan`` can reach I-9.

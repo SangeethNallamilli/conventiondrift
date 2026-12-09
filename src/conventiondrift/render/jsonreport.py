@@ -112,6 +112,22 @@ def _string_bytes(value: str) -> bytes:
 
 
 def _scalar_bytes(value: object) -> bytes:
+    """``json.dumps`` bytes for one scalar, with exact fast paths for the hot site types.
+
+    A site row is emitted millions of times, and ``json.dumps`` costs about 0.9 us a call.
+    ``None``, ``bool`` and ``int`` return the bytes ``json.dumps`` would return without
+    calling it: ``bool`` is checked before ``int`` because it is an ``int`` subclass, so
+    ``True`` is ``true``, never ``1``. Strings and floats (including NaN) go through the
+    encoder, which carries ``ensure_ascii`` and ``allow_nan=False`` (CON-87 review B1).
+    """
+    if value is None:
+        return b"null"
+    if value is True:
+        return b"true"
+    if value is False:
+        return b"false"
+    if type(value) is int:
+        return str(value).encode("ascii")
     return json.dumps(value, ensure_ascii=True, allow_nan=False).encode("ascii")
 
 
@@ -154,18 +170,45 @@ _SITE_TEMPLATES: dict[int, bytes] = {}
 
 
 def _site_bytes(item: SiteResult, item_level: int) -> bytes:
-    """One I-9 site object, byte-identical to ``json.dumps(indent=2)``."""
+    """One I-9 site object, byte-identical to ``json.dumps(indent=2)``.
+
+    This runs once per site, so the common field types take exact no-encoder fast paths:
+    a plain ``int`` is ``str`` (never a ``bool``, which is checked by identity), a ``str``
+    uses the path cache, and ``None``/``bool`` map to their literals. Everything else
+    falls back to :func:`_site_scalar_bytes`, so the emitted bytes are always the JSON
+    encoder's (CON-87 review B1).
+    """
     template = _SITE_TEMPLATES.get(item_level)
     if template is None:
         template = _SITE_TEMPLATES[item_level] = _site_template(item_level)
     site = item.site
+    col = site.col
+    line = site.line
+    file = site.file
+    option = site.option
+    follows = item.follows
+    recent = item.recent
     return template % (
-        _site_scalar_bytes(site.col),
-        _site_scalar_bytes(site.file),
-        _site_scalar_bytes(item.follows),
-        _site_scalar_bytes(site.line),
-        _site_scalar_bytes(site.option),
-        _site_scalar_bytes(item.recent),
+        str(col).encode("ascii") if type(col) is int else _site_scalar_bytes(col),
+        _string_bytes(file) if isinstance(file, str) else _site_scalar_bytes(file),
+        b"true"
+        if follows is True
+        else b"false"
+        if follows is False
+        else _site_scalar_bytes(follows),
+        str(line).encode("ascii") if type(line) is int else _site_scalar_bytes(line),
+        b"null"
+        if option is None
+        else _string_bytes(option)
+        if isinstance(option, str)
+        else _site_scalar_bytes(option),
+        b"null"
+        if recent is None
+        else b"true"
+        if recent is True
+        else b"false"
+        if recent is False
+        else _site_scalar_bytes(recent),
     )
 
 
