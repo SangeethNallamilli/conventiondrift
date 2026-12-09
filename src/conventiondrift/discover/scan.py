@@ -252,6 +252,13 @@ class _WalkTree:
         self._entries: tuple[TreeEntry, ...] = tuple(
             (_WALK_MODE, path, 0, path) for path in (*files, *self._reasons)
         )
+        # CON-77: one folder-handle cache for this pass. Every file gets its own
+        # final-component check; the folder chain above it was checked on first use.
+        self._dirs = safefs.DirFdCache()
+
+    def close(self) -> None:
+        """Release the folder handles the reads reused (CON-77)."""
+        self._dirs.close()
 
     def tree(self, sha: str) -> Sequence[TreeEntry]:
         return self._entries
@@ -261,7 +268,12 @@ class _WalkTree:
         if reason is not None:
             raise FileSkipped(reason)
         got = safefs.read_unless_hard_excluded(
-            self._root, oid, "python", max_file_bytes=max_bytes, origin="tree"
+            self._root,
+            oid,
+            "python",
+            max_file_bytes=max_bytes,
+            origin="tree",
+            cache=self._dirs,
         )
         if not isinstance(got, bytes):  # the walk never lists a hard-excluded name
             raise FileSkipped(safefs.REASON_UNREADABLE)
@@ -333,14 +345,18 @@ def discover_worktree(
     walk = safefs.walk_worktree(root, walk_filter=walk_filter)
     limits = [s for s in walk.skipped if s.reason == REASON_WALK_LIMIT]
     refused = [s for s in walk.skipped if s.reason != REASON_WALK_LIMIT]
-    found = discover_tree(
-        phase,
-        _WalkTree(root, walk.files, refused),
-        "",
-        excludes=excludes,
-        paths=paths,
-        max_file_bytes=max_file_bytes,
-    )
+    tree = _WalkTree(root, walk.files, refused)
+    try:
+        found = discover_tree(
+            phase,
+            tree,
+            "",
+            excludes=excludes,
+            paths=paths,
+            max_file_bytes=max_file_bytes,
+        )
+    finally:
+        tree.close()
     rules = walk_filter.rules
     notes = [*found.notes, *map(_note_oversize, walk_filter.oversize)]
     if rules.skipped:
