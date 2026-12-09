@@ -513,8 +513,12 @@ def test_a_file_that_fails_to_parse_is_listed_under_skipped_files() -> None:
     assert "`src/broken.py`" in body
 
 
-def test_skipped_files_name_a_path_once_with_the_discovery_reason_first() -> None:
-    """The merge rule: one entry per path, and discovery's reason wins when both stages name it."""
+def test_skipped_files_name_a_path_once_with_the_current_reason() -> None:
+    """The merge rule: one entry per path.
+
+    The reason that survives is the implementation's current choice (discovery's, because it
+    is listed first), not a SPEC requirement; the merge only promises one entry per path.
+    """
     discovery = Discovery(
         instruction_files=(),
         py_files=(),

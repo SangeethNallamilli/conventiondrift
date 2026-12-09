@@ -599,6 +599,12 @@ def test_ac_f3_13_syntax_error_file_is_skipped_and_reported(tmp_path: Path) -> N
         assert "## Skipped files" in summary, f"AC-F3.13: summary heading under fail-on {fail_on}"
         section = summary.split("## Skipped files", 1)[1].split("## ", 1)[0]
         assert "src/broken.py" in section, f"AC-F3.13: the broken file is listed under {fail_on}"
+        paths = [item["path"] for item in doc["skipped_files"]]
+        assert len(paths) == len(set(paths)), f"AC-F3.13: one entry per path under {fail_on}"
+        # The reason is the implementation's current choice, not a spec requirement.
+        assert [item for item in doc["skipped_files"] if item["path"] == "src/broken.py"] == [
+            {"path": "src/broken.py", "reason": "syntax error"}
+        ], f"AC-F3.13: exactly one entry for the broken file under {fail_on}"
         rule = _only_rule(doc, "logging")
         files_seen = {site["file"] for site in rule["head"]["sites"]}
         assert files_seen == {"src/good.py"}, "AC-F3.13: the other files are analyzed"

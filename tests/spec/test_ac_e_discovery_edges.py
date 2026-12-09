@@ -134,13 +134,13 @@ def test_ac_e_1_no_instruction_file_without_python(tmp_path: Path) -> None:
 
 # --- AC-E.2: prose-only instruction file --------------------------------------------------------
 # The spec requires the summary to say "0 rules recognized" for that file. The summary has no
-# per-file recognized-rule line today, and adding one is a production change, so the real
-# assertion is a strict xfail until the Manager rules on it (CON-30 PR 3 report names it).
+# per-file recognized-rule line today; adding it is CON-85, so the real assertion is a strict
+# xfail. It turns red as soon as the line exists, which forces this test to be updated.
 
 
 @pytest.mark.xfail(
     strict=True,
-    reason="AC-E.2 needs a production change: no '0 rules recognized' line in the summary",
+    reason="AC-E.2: no '0 rules recognized' summary line yet (CON-85)",
 )
 def test_ac_e_2_prose_only_instruction_file(tmp_path: Path) -> None:
     repo = _repo(
