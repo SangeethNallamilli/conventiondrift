@@ -669,7 +669,7 @@ jobs:
           export COVERAGE_PROCESS_START="${PWD}/pyproject.toml"
           # Tag the parallel data with this shard's group so the gate can prove that this
           # group, not a sibling, delivered its payload: .coverage.<group>.<host>.<pid>.<random>.
-          export COVERAGE_FILE="${GITHUB_WORKSPACE}/.coverage.${{ matrix.group }}"
+          export COVERAGE_FILE=".coverage.${{ matrix.group }}"
           files=$(python scripts/ci/check_test_manifest.py --paths --group "traced-${{ matrix.group }}")
           python -m coverage run --parallel-mode -m pytest $files -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml"
           python - <<'PY'
