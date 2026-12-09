@@ -444,6 +444,143 @@ def f4_15_forged_dates(
     )
 
 
+# ---------------------------------------------------------------------------- AC-F4.9
+F4_9_RULES = (
+    "Use logging, not print.",
+    "Use requests for HTTP calls.",
+    "Use f-strings for string formatting.",
+)
+
+_F4_9_LOGGING_HEADER = (
+    '"""Logging sites."""\nimport logging\n\nlogger = logging.getLogger(__name__)\n\n\n'
+)
+_F4_9_HTTP_HEADER = '"""HTTP sites."""\nimport httpx\nimport requests\n\n\n'
+_F4_9_FORMAT_HEADER = '"""String-format sites."""\n\n\n'
+
+
+def _f4_9_file(header: str, calls: list[str]) -> str:
+    return header + "\n".join(calls) + "\n"
+
+
+def _f4_9_logging_calls(following: int, contradicting: int) -> list[str]:
+    return [
+        *(f'logger.info("follows {index}")' for index in range(1, following + 1)),
+        *(f'print("contradicts {index}")' for index in range(1, contradicting + 1)),
+    ]
+
+
+def _f4_9_http_calls(following: int, contradicting: int) -> list[str]:
+    return [
+        *(
+            f'requests.get("http://example.invalid/ok/{index}")'
+            for index in range(1, following + 1)
+        ),
+        *(
+            f'httpx.get("http://example.invalid/no/{index}")'
+            for index in range(1, contradicting + 1)
+        ),
+    ]
+
+
+def _f4_9_format_calls(following: int, contradicting: int) -> list[str]:
+    return [
+        *(f'ok_{index} = f"{{value}}"' for index in range(1, following + 1)),
+        *(f'bad_{index} = "value {{}}".format({index})' for index in range(1, contradicting + 1)),
+    ]
+
+
+def f4_9_three_transitions(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F4.9: three rules, only the Contested -> Stale one warns.
+
+    At the base, A (logging) and B (http-client) hold at 10 of 10 and C (string-format)
+    is Contested at 4 of 10. The PR adds old-dated contradictions at T-200d (outside the
+    window) and recent sites at T-30d (inside it):
+
+    * A, logging: 6 of 16 overall, 6 of 6 recent -> Migrating.
+    * B, http-client: 6 of 15 overall, 2 of 5 recent -> Contested.
+    * C, string-format: 3 of 25 overall, 0 of 5 recent -> Stale (a finding).
+
+    The head commit itself touches docs only, so the recent lines keep their T-30d dates.
+    """
+    repo = GitRepo.init(root / "f4_9")
+    base_files = {
+        "AGENTS.md": "".join(f"- {rule}\n" for rule in F4_9_RULES),
+        "src/log_sites.py": _f4_9_file(
+            _F4_9_LOGGING_HEADER, _f4_9_logging_calls(following=10, contradicting=0)
+        ),
+        "src/http_sites.py": _f4_9_file(
+            _F4_9_HTTP_HEADER, _f4_9_http_calls(following=10, contradicting=0)
+        ),
+        "src/format_sites.py": _f4_9_file(
+            _F4_9_FORMAT_HEADER, _f4_9_format_calls(following=4, contradicting=6)
+        ),
+    }
+    repo.commit_files("base: A and B hold, C is contested", base_files, date=days_before(T, 200))
+    repo.start_pr_branch("feature", "main")
+
+    old_logging = _f4_9_logging_calls(following=0, contradicting=10)
+    old_http = _f4_9_http_calls(following=4, contradicting=6)
+    old_format = _f4_9_format_calls(following=3, contradicting=17)
+    repo.commit_files(
+        "old PR sites (T-200d): contradictions outside the window",
+        {
+            "src/log_sites.py": _f4_9_file(_F4_9_LOGGING_HEADER, old_logging),
+            "src/http_sites.py": _f4_9_file(_F4_9_HTTP_HEADER, old_http),
+            "src/format_sites.py": _f4_9_file(_F4_9_FORMAT_HEADER, old_format),
+        },
+        date=days_before(T, 200),
+    )
+    # Every recent commit appends lines to the exact old text, so the diff dates only the
+    # appended sites at T-30d; the old contradictions above keep their T-200d dates.
+    repo.commit_files(
+        "recent PR sites (T-30d): inside the window",
+        {
+            "src/log_sites.py": _f4_9_file(
+                _F4_9_LOGGING_HEADER,
+                [*old_logging, *_f4_9_logging_calls(following=6, contradicting=0)],
+            ),
+            "src/http_sites.py": _f4_9_file(
+                _F4_9_HTTP_HEADER,
+                [*old_http, *_f4_9_http_calls(following=2, contradicting=3)],
+            ),
+            "src/format_sites.py": _f4_9_file(
+                _F4_9_FORMAT_HEADER,
+                [*old_format, *_f4_9_format_calls(following=0, contradicting=5)],
+            ),
+        },
+        date=days_before(T, 30),
+    )
+    repo.commit_files("PR head (T, docs only)", {"docs/pr.md": "PR docs\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature")
+    return Fixture(
+        "f4_9_three_transitions",
+        repo,
+        pr,
+        facts={
+            "rules": {
+                "A": {"line": 1, "text": F4_9_RULES[0], "checker": "logging"},
+                "B": {"line": 2, "text": F4_9_RULES[1], "checker": "http-client"},
+                "C": {"line": 3, "text": F4_9_RULES[2], "checker": "string-format"},
+            },
+            "base_verdicts": {"A": "Holds", "B": "Holds", "C": "Contested"},
+            "head_verdicts": {"A": "Migrating", "B": "Contested", "C": "Stale"},
+            "head_counts": {"A": (6, 16), "B": (6, 15), "C": (3, 25)},
+            "head_recent": {"A": (6, 6), "B": (2, 5), "C": (0, 5)},
+            "warning": "C",
+            "window_end": T.isoformat(),
+            "window_days": 90,
+        },
+        choices={
+            "rules": "the three SPEC canonical sentences for logging, http-client and "
+            "string-format; three different checkers, so no two rules conflict",
+            "dates": "old contradictions T-200d, recent sites T-30d, PR head T (docs only)",
+            "sites": "A 10 old print + 6 recent logger; B 4+2 requests and 6+3 httpx; "
+            "C 3 f-strings and 17+5 .format calls",
+        },
+    )
+
+
 # ---------------------------------------------------------------------------- AC-F4.11
 F4_11_VARIANTS = ("pr_head_in_clone", "merge_commit_only")
 
@@ -523,6 +660,61 @@ def f4_11_shallow_clone(
             "merge_commit": "refs/pull/N/merge = (base tip, PR head), dated T+1h like GitHub's",
             "head_config": "optional PR-head config stale 40/40 to show policy comes from the "
             "analyzed commit (both variants contain it, base tip does not)",
+        },
+    )
+
+
+# ---------------------------------------------------------------------------- AC-F9.6
+def f9_6_45_day_site(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F9.6: a site 45 days before the head is recent at 90 days, absent at 30.
+
+    The base has 10 old print calls (Stale). The PR adds 5 logger calls at T-45d, so the
+    head is 5 of 15 overall (33%) and 5 of 5 recent inside the default 90-day window
+    (Migrating). With ``history-days: 30`` those five sites fall outside the window, so
+    recent adherence is unavailable and the verdict uses overall adherence only (Contested).
+    """
+    repo = GitRepo.init(root / "f9_6")
+    repo.commit_files(
+        "base: old print sites (T-200d)",
+        {
+            "AGENTS.md": f"- {LOGGING_RULE}\n",
+            "src/old.py": _f4_9_file(
+                _F4_9_LOGGING_HEADER, _f4_9_logging_calls(following=0, contradicting=10)
+            ),
+        },
+        date=days_before(T, 200),
+    )
+    repo.start_pr_branch("feature", "main")
+    repo.commit_files(
+        "recent logger sites (T-45d)",
+        {
+            "src/recent.py": _f4_9_file(
+                _F4_9_LOGGING_HEADER, _f4_9_logging_calls(following=5, contradicting=0)
+            )
+        },
+        date=days_before(T, 45),
+    )
+    repo.commit_files("PR head (T, docs only)", {"docs/pr.md": "PR docs\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature")
+    return Fixture(
+        "f9_6_45_day_site",
+        repo,
+        pr,
+        facts={
+            "rule_id": "AGENTS.md:1",
+            "window_end": T.isoformat(),
+            "default_days": 90,
+            "short_days": 30,
+            "head_overall": (5, 15),
+            "head_recent_90": (5, 5),
+            "head_verdict_90": "Migrating",
+            "head_verdict_30": "Contested",
+            "recent_unavailable_reason": "no relevant sites in the window",
+        },
+        choices={
+            "rule": "the 10 print calls contradict the logging rule; the 5 logger calls follow it",
+            "dates": "old T-200d, the 45-day sites T-45d, PR head T (docs only)",
         },
     )
 
