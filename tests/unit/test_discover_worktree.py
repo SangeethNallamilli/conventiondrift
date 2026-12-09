@@ -967,6 +967,9 @@ _HOSTILE_LINES = 2_000
 
 
 _REFERENCE_RUNNER = sys.platform == "linux"
+# D-TL-76 asserts wall clock only on the Linux reference runner, so only there is a
+# discovery run repeated; elsewhere the second run measured nothing that is read.
+_DISCOVERY_RUNS = 2 if _REFERENCE_RUNNER else 1
 
 
 def _assert_at_most_doubles(hostile: float, baseline: float) -> None:
@@ -1032,7 +1035,7 @@ def _set_patterns(root: Path, lines: Sequence[str]) -> None:
 
 def _best_of_2(root: Path) -> tuple[float, ScanDiscovery]:
     best = float("inf")
-    for _ in range(2):
+    for _ in range(_DISCOVERY_RUNS):
         started = time.perf_counter()
         result = run(root)
         best = min(best, time.perf_counter() - started)
@@ -1091,7 +1094,7 @@ def test_hostile_patterns_add_little_to_discovering_a_repo_near_the_caps(
     _set_patterns(near_cap_tree, patterns)
     made = _record_rules(monkeypatch)
     best, result = _best_of_2(near_cap_tree)
-    assert len(made) == 2
+    assert len(made) == _DISCOVERY_RUNS
     for rules in made:
         _assert_work_within_budget(rules, max(p.count("/") + 1 for p in py_paths(result)), runs_out)
     _assert_at_most_doubles(best, near_cap_baseline)
@@ -1132,7 +1135,7 @@ def test_hostile_patterns_add_little_on_very_long_paths(
     _set_patterns(root, ["[x]/[y]*\n"] * _HOSTILE_LINES)
     made = _record_rules(monkeypatch)
     best, result = _best_of_2(root)
-    assert len(made) == 2
+    assert len(made) == _DISCOVERY_RUNS
     for rules in made:
         _assert_work_within_budget(rules, max(p.count("/") + 1 for p in py_paths(result)), True)
     _assert_at_most_doubles(best, baseline)
@@ -1183,7 +1186,7 @@ def test_hostile_patterns_add_little_on_the_longest_file_names(
     _set_patterns(root, [f"*[q]{i}\n" for i in range(_LONG_NAME_LINES)])
     made = _record_rules(monkeypatch)
     best, result = _best_of_2(root)
-    assert len(made) == 2
+    assert len(made) == _DISCOVERY_RUNS
     for rules in made:
         _assert_work_within_budget(rules, max(p.count("/") + 1 for p in py_paths(result)), False)
     _assert_at_most_doubles(best, baseline)
