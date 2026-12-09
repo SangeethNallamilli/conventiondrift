@@ -67,11 +67,12 @@ def _run(
     )
 
 
-def _warnings(stdout: str) -> list[str]:
+def _annotations(stdout: str) -> list[str]:
+    """Every workflow-command message, whatever its severity (warning, notice or error)."""
     messages: list[str] = []
     for line in stdout.splitlines():
         match = _WORKFLOW_COMMAND.match(line)
-        if match is not None and match.group("command") == "warning":
+        if match is not None:
             messages.append(match.group("message"))
     return messages
 
@@ -123,7 +124,7 @@ def test_ac_f4_9_only_stale_warns(tmp_path: Path) -> None:
     assert facts["rules"]["A"]["text"] not in comment
     assert facts["rules"]["B"]["text"] not in comment
 
-    assert _warnings(stdout) == [facts["rules"]["C"]["text"]]
+    assert _annotations(stdout) == [facts["rules"]["C"]["text"]]
 
     summary_lines = summary.splitlines()
     for key in ("A", "B"):
@@ -150,7 +151,7 @@ def test_ac_f4_7_insufficient_no_warning(tmp_path: Path) -> None:
     assert rule["head"]["overall"]["relevant"] == 4
     assert rule["head"]["overall"]["following"] == 0
     # Only Stale warns (AC-F4.9): Insufficient data posts no comment and no annotation.
-    assert _warnings(stdout) == []
+    assert _annotations(stdout) == []
     assert fake.comment_bodies() == []
     assert fake.writes() == []
 
@@ -216,7 +217,7 @@ def test_ac_f4_11_shallow_head_only(tmp_path: Path, fail_on: str) -> None:
 
     assert code == 0, summary
     assert fake.writes() == []
-    assert _warnings(stdout) == []
+    assert _annotations(stdout) == []
     assert "fetch-depth: 0" in summary
     assert "Head-only report" in summary
     assert "recent not available" in summary
@@ -298,7 +299,7 @@ def test_ac_f4_11_nonshallow_head_only_uses_overall_only(tmp_path: Path) -> None
 
     assert code == 0, summary
     assert fake.writes() == []
-    assert _warnings(stdout) == []
+    assert _annotations(stdout) == []
     assert report["mode"] == "head-only"
     assert report["window"]["available"] is False
     assert report["window"]["unavailable_reason"] == "no history"
@@ -367,6 +368,11 @@ def test_ac_e_19_insufficient_no_comment_or_annotation(tmp_path: Path) -> None:
         insufficient_rule["head"]["overall"]["following"],
         insufficient_rule["head"]["overall"]["relevant"],
     ) == insufficient["overall"]
+    assert insufficient_rule["base"]["verdict"] == insufficient["base_verdict"]
+    assert (
+        insufficient_rule["base"]["overall"]["following"],
+        insufficient_rule["base"]["overall"]["relevant"],
+    ) == insufficient["base_overall"]
     assert stale_rule["head"]["verdict"] == stale["verdict"]
     assert (
         stale_rule["head"]["overall"]["following"],
@@ -381,11 +387,14 @@ def test_ac_e_19_insufficient_no_comment_or_annotation(tmp_path: Path) -> None:
     # Exactly one finding block, so the missing entry above is not a run with no findings.
     assert comment.count("⚠️") == 1
 
-    assert _warnings(stdout) == [stale["text"]]
+    assert _annotations(stdout) == [stale["text"]]
 
     summary_lines = summary.splitlines()
     insufficient_bullet = next(line for line in summary_lines if insufficient["text"] in line)
-    assert insufficient["verdict"] in insufficient_bullet, insufficient_bullet
+    # Pin the head side by name: the base side is Holds, so a summary that drops the
+    # head side cannot still satisfy this line through the base verdict.
+    assert f"head {insufficient['verdict']}" in insufficient_bullet, insufficient_bullet
+    assert f"base {insufficient['base_verdict']}" in insufficient_bullet, insufficient_bullet
     stale_bullet = next(line for line in summary_lines if stale["text"] in line)
     assert stale["verdict"] in stale_bullet, stale_bullet
 
@@ -467,7 +476,7 @@ def test_ac_e_7_shallow_clone_all_modes(tmp_path: Path) -> None:
         )
         assert code == 0, (fail_on, summary)
         assert fake.writes() == [], fail_on
-        assert _warnings(stdout) == [], fail_on
+        assert _annotations(stdout) == [], fail_on
         assert _rules(report)["AGENTS.md:1"]["head"]["verdict"] == "Stale"
 
     for fail_on in ("new-stale", "any-stale"):

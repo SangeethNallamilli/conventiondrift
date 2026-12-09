@@ -933,16 +933,21 @@ E_19_STALE_RULE = "Use requests for HTTP calls."
 def e_19_four_sites(root: Path, *, number: int = 1) -> Fixture:
     """AC-E.19: a 4-site Insufficient rule beside a Stale control in one PR run.
 
-    Both rules are present and unchanged on ``AGENTS.md``. The PR adds four ``print``
-    calls (overall 0 of 4, below the default minimum of 5, so Insufficient data) and five
-    ``httpx`` calls (overall 0 of 5, Stale) at T-30d, inside the 90-day window. The head
-    commit itself is docs-only at T. Only the Stale rule is a warning, so the comment and
-    the annotations must name it alone while the summary lists both verdicts.
+    Both rules are present and unchanged on ``AGENTS.md``. At the merge base the print
+    rule follows in five logger calls (overall 5 of 5, Holds), so the two sides of that
+    rule are distinguishable. The PR replaces them with four ``print`` calls (overall 0
+    of 4, below the default minimum of 5, so Insufficient data) and adds five ``httpx``
+    calls (overall 0 of 5, Stale) at T-30d, inside the 90-day window. The head commit
+    itself is docs-only at T. Only the Stale rule is a warning, so the comment and the
+    annotations must name it alone while the summary lists both verdicts.
     """
     repo = GitRepo.init(root / "e_19")
     repo.commit_files(
-        "rules at the merge base",
-        {"AGENTS.md": f"- {E_19_INSUFFICIENT_RULE}\n- {E_19_STALE_RULE}\n"},
+        "rules and following print sites at the merge base",
+        {
+            "AGENTS.md": f"- {E_19_INSUFFICIENT_RULE}\n- {E_19_STALE_RULE}\n",
+            "src/insufficient.py": _py(_logger_lines("base", 5)),
+        },
         date=days_before(T, 200),
     )
     repo.start_pr_branch("feature", "main")
@@ -970,6 +975,8 @@ def e_19_four_sites(root: Path, *, number: int = 1) -> Fixture:
                     "text": E_19_INSUFFICIENT_RULE,
                     "verdict": "Insufficient data",
                     "overall": (0, 4),
+                    "base_verdict": "Holds",
+                    "base_overall": (5, 5),
                 },
                 "stale": {
                     "id": "AGENTS.md:2",
@@ -982,8 +989,8 @@ def e_19_four_sites(root: Path, *, number: int = 1) -> Fixture:
             "window_days": 90,
         },
         choices={
-            "sites": "four print calls and five httpx calls, all contradicting",
-            "dates": "sites at T-30d (inside the 90-day window), PR head T (docs only)",
+            "sites": "base five logger calls become four print calls; five httpx calls added",
+            "dates": "head sites at T-30d (inside the 90-day window), PR head T (docs only)",
             "control": "the 5-site rule is Stale, so the run does emit one finding",
         },
     )
