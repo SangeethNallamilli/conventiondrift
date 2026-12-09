@@ -662,7 +662,7 @@ def test_the_guard_sees_the_known_timing_helpers_and_is_not_itself_marked() -> N
     assert mine and not mine & marked and not mine & timing
     assert {
         "tests/security/test_extract_linear.py::test_sec_t09_single_line_extraction_is_linear",
-        "tests/unit/test_rules_extract.py::test_extract_file_at_size_cap_is_fast",
+        "tests/unit/test_rules_extract.py::test_registered_regex_matches_class_inputs_within_a_hard_timeout",
         "tests/unit/test_globmatch.py::test_hostile_patterns_are_fast",
     } <= timing
 
