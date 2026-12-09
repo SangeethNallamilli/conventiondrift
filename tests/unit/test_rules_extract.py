@@ -13,9 +13,22 @@ import re
 import time
 from collections.abc import Callable
 from functools import partial
-from re import _constants as _re_constants  # type: ignore[attr-defined]
-from re import _parser as _re_parser  # type: ignore[attr-defined]
 from typing import Any
+
+# CPython exposes no public regex AST: the parser and its op codes are the private
+# modules re._parser and re._constants, and they are the only way to see a pattern's
+# quantifier structure without timing it. Both are imported here, and the linearity
+# check below re-validates the AST names it depends on at run time, so an interpreter
+# that moves or renames them fails with a named reason instead of a silent pass.
+try:
+    from re import _constants as _re_constants  # type: ignore[attr-defined]
+    from re import _parser as _re_parser  # type: ignore[attr-defined]
+except ImportError as exc:  # pragma: no cover - no supported CPython lacks these
+    raise ImportError(
+        "the regex linearity check reads CPython's private re._parser AST, and this "
+        "interpreter does not ship re._parser/re._constants; teach _REQUIRED_OPS the "
+        "new API rather than skipping the check"
+    ) from exc
 
 import pytest
 from hypothesis import given, settings
@@ -596,6 +609,21 @@ _ZERO_WIDTH = frozenset(
     )
     if op is not None
 )
+# The names the analysis cannot work without. They exist and mean the same thing on
+# CPython 3.11.18, 3.12.8, 3.13.1, 3.14.5 and 3.15.0a8, the range the nightly matrix
+# runs; POSSESSIVE_REPEAT is the one 3.10 lacked, so it stays optional above.
+_REQUIRED_OPS = (
+    "MAX_REPEAT",
+    "MIN_REPEAT",
+    "SUBPATTERN",
+    "BRANCH",
+    "GROUPREF",
+    "AT",
+    "ASSERT",
+    "ASSERT_NOT",
+    "MAXREPEAT",
+)
+_NESTED_REPEAT_PROBE = r"(a+)+$"
 
 
 class _NotLinear(AssertionError):
@@ -665,6 +693,24 @@ def _linearity_violation(pattern: re.Pattern[str]) -> str | None:
     return None
 
 
+def _analyzer_problem() -> str | None:
+    """None when the private AST still has the shape this checker reads.
+
+    A future CPython could rename an op or flatten the tree, and then the checker
+    would reject nothing and the test would pass for the wrong reason. This asserts
+    the contract once, on a pattern whose nested repeat must be visible, so that a
+    moved API names itself instead of looking like a clean bill of health.
+    """
+    missing = [name for name in _REQUIRED_OPS if not hasattr(_re_constants, name)]
+    if missing:
+        return f"re._constants no longer defines {missing}"
+    try:
+        _check_linear(_re_parser.parse(_NESTED_REPEAT_PROBE, 0), in_repeat=False)
+    except _NotLinear:
+        return None
+    return f"re._parser no longer reports {_NESTED_REPEAT_PROBE} as a nested repeat"
+
+
 # A representative bad shape per rule above, so the checker itself cannot go vacuous.
 _CATASTROPHIC = (
     r"(a+)+$",  # nested unbounded repeats
@@ -690,7 +736,16 @@ def test_registered_regex_is_linear_on_adversarial_input(pattern: re.Pattern[str
     parsed pattern and rejects them, so a loaded runner cannot change the verdict. It
     replaces the old 16-512 KiB wall-clock ratio, which flaked on a busy macOS runner
     (5 percent over a 3x bound at 12 ms); the node id and the test count are unchanged.
+
+    The walk reads private modules, so it is pinned two ways. ``_analyzer_problem``
+    re-checks that re._constants still has every op this file names and that
+    re._parser still shows ``(a+)+$`` as a nested repeat; and the catastrophic table
+    below stays non-empty, so an analyzer that stopped seeing repeats would fail here
+    rather than pass. The AST was compared directly on 3.11.18, 3.12.8, 3.13.1,
+    3.14.5 and 3.15.0a8: same ops, same tree, same verdicts.
     """
+    problem = _analyzer_problem()
+    assert problem is None, problem
     violation = _linearity_violation(pattern)
     assert violation is None, (pattern.pattern, violation)
     for hostile in _CATASTROPHIC:
