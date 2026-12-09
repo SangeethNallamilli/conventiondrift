@@ -20,7 +20,7 @@ sink, and that a lone surrogate makes the document valid JSON but not strict I-J
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Final, TypeAlias
 
 from conventiondrift import __version__
@@ -50,6 +50,7 @@ __all__ = [
     "percent",
     "render_json",
     "report_object",
+    "write_report_json",
 ]
 
 REPORT_SCHEMA: Final = "conventiondrift-report/1"
@@ -69,6 +70,196 @@ def dump_json(obj: Mapping[str, JsonValue]) -> str:
     ``allow_nan=False`` keeps the output strict JSON; no value here can be NaN or infinite.
     """
     return json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=True, allow_nan=False) + "\n"
+
+
+class _SiteRows:
+    """A side's sites, streamed straight from ``SiteResult`` (never a list of dicts)."""
+
+    __slots__ = ("sites",)
+
+    def __init__(self, sites: Sequence[SiteResult]) -> None:
+        self.sites = sites
+
+
+class _StreamRows:
+    """A lazily produced list the writer streams; ``json.dumps`` never sees it."""
+
+    __slots__ = ("_factory",)
+
+    def __init__(self, factory: Callable[[], Iterable[JsonValue]]) -> None:
+        self._factory = factory
+
+    def __iter__(self) -> Iterator[JsonValue]:
+        return iter(self._factory())
+
+
+_STRING_CACHE: dict[str, bytes] = {}
+_CACHE_LIMIT: Final = 100_000
+
+
+def _string_bytes(value: str) -> bytes:
+    """The JSON string bytes for ``value``; ASCII only, cached because paths repeat."""
+    cached = _STRING_CACHE.get(value)
+    if cached is not None:
+        return cached
+    encoded = json.dumps(value, ensure_ascii=True).encode("ascii")
+    if len(_STRING_CACHE) < _CACHE_LIMIT:
+        _STRING_CACHE[value] = encoded
+    return encoded
+
+
+def _scalar_bytes(value: JsonValue) -> bytes:
+    return json.dumps(value, ensure_ascii=True, allow_nan=False).encode("ascii")
+
+
+def _site_template(item_level: int) -> bytes:
+    key_indent = b" " * (2 * (item_level + 1))
+    close_indent = b" " * (2 * item_level)
+    return (
+        b"{\n"
+        + key_indent
+        + b'"col": %s,\n'
+        + key_indent
+        + b'"file": %s,\n'
+        + key_indent
+        + b'"follows": %s,\n'
+        + key_indent
+        + b'"line": %s,\n'
+        + key_indent
+        + b'"option": %s,\n'
+        + key_indent
+        + b'"recent": %s\n'
+        + close_indent
+        + b"}"
+    )
+
+
+_SITE_TEMPLATES: dict[int, bytes] = {}
+
+
+def _site_bytes(item: SiteResult, item_level: int) -> bytes:
+    """One I-9 site object, byte-identical to ``json.dumps(indent=2)``."""
+    template = _SITE_TEMPLATES.get(item_level)
+    if template is None:
+        template = _SITE_TEMPLATES[item_level] = _site_template(item_level)
+    site = item.site
+    recent = item.recent
+    return template % (
+        str(site.col).encode(),
+        _string_bytes(site.file),
+        b"true" if item.follows else b"false",
+        str(site.line).encode(),
+        b"null" if site.option is None else _string_bytes(site.option),
+        b"null" if recent is None else (b"true" if recent else b"false"),
+    )
+
+
+def _indent(level: int) -> bytes:
+    return b" " * (2 * level)
+
+
+def _iter_json(value: object, level: int) -> Iterator[bytes]:
+    """Exactly the bytes ``json.dumps(..., sort_keys=True, indent=2, ensure_ascii=True)``.
+
+    Containers are walked here; scalars go through the C encoder. A side's ``sites`` is
+    the only large list, and it has a tight per-item path, so the document never exists as
+    one string or one bytes object.
+    """
+    if isinstance(value, _SiteRows):
+        yield from _iter_sites(value, level)
+        return
+    if isinstance(value, _StreamRows):
+        yield from _iter_sequence(value, level)
+        return
+    if isinstance(value, Mapping):
+        yield from _iter_mapping(value, level)
+        return
+    if isinstance(value, (list, tuple)):
+        yield from _iter_sequence(value, level)
+        return
+    yield _scalar_bytes(value)  # type: ignore[arg-type]
+
+
+def _iter_mapping(value: Mapping[str, object], level: int) -> Iterator[bytes]:
+    if not value:
+        yield b"{}"
+        return
+    inner = _indent(level + 1)
+    yield b"{"
+    first = True
+    for key in sorted(value):
+        if first:
+            first = False
+        else:
+            yield b","
+        yield b"\n"
+        yield inner
+        yield _string_bytes(key)
+        yield b": "
+        yield from _iter_json(value[key], level + 1)
+    yield b"\n"
+    yield _indent(level)
+    yield b"}"
+
+
+def _iter_sequence(value: Iterable[object], level: int) -> Iterator[bytes]:
+    items = iter(value)
+    try:
+        first_item = next(items)
+    except StopIteration:
+        yield b"[]"
+        return
+    inner = _indent(level + 1)
+    yield b"["
+    yield b"\n"
+    yield inner
+    yield from _iter_json(first_item, level + 1)
+    for item in items:
+        yield b",\n"
+        yield inner
+        yield from _iter_json(item, level + 1)
+    yield b"\n"
+    yield _indent(level)
+    yield b"]"
+
+
+def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
+    sites = rows.sites
+    if not sites:
+        yield b"[]"
+        return
+    item_level = level + 1
+    inner = _indent(item_level)
+    yield b"["
+    yield b"\n"
+    yield inner
+    yield _site_bytes(sites[0], item_level)
+    for item in sites[1:]:
+        yield b",\n"
+        yield inner
+        yield _site_bytes(item, item_level)
+    yield b"\n"
+    yield _indent(level)
+    yield b"]"
+
+
+def write_report_json(result: Result, write: Callable[[bytes], None]) -> None:
+    """Stream the I-9 report to ``write`` in bounded chunks, byte-identical to ``render_json``.
+
+    The document is never materialised as one ``str`` or one ``bytes``: containers are
+    walked, a side's sites are emitted one at a time, and chunks are flushed at about 1 MiB.
+    """
+    buffer: list[bytes] = []
+    buffered = 0
+    for chunk in _iter_json(_report_document(result), 0):
+        buffer.append(chunk)
+        buffered += len(chunk)
+        if buffered >= 1 << 20:
+            write(b"".join(buffer))
+            buffer.clear()
+            buffered = 0
+    buffer.append(b"\n")
+    write(b"".join(buffer))
 
 
 def ordered_rule_results(result: Result) -> tuple[RuleResult, ...]:
@@ -136,6 +327,19 @@ def _side(side: SideResult | None) -> dict[str, JsonValue] | None:
     }
 
 
+def _side_stream(side: SideResult | None) -> dict[str, JsonValue] | None:
+    """``_side`` without materialising the site dicts: the writer streams ``_SiteRows``."""
+    if side is None:
+        return None
+    return {
+        "verdict": str(side.verdict.value),
+        "sites": _SiteRows(side.sites),  # type: ignore[dict-item]
+        "overall": _counts(side.overall),
+        "recent": _counts(side.recent) if side.recent is not None else None,
+        "recent_unavailable_reason": side.recent_unavailable_reason,
+    }
+
+
 def _causing(item: CausingFile) -> dict[str, JsonValue]:
     return {
         "file": item.file,
@@ -158,7 +362,9 @@ def _suggestion(suggestion: Suggestion) -> dict[str, JsonValue]:
     }
 
 
-def _rule(item: RuleResult) -> dict[str, JsonValue]:
+def _rule(
+    item: RuleResult, *, side_of: Callable[[SideResult | None], dict[str, JsonValue] | None] = _side
+) -> dict[str, JsonValue]:
     rule = display_rule(item)
     return {
         "id": item.rule_id,
@@ -173,8 +379,8 @@ def _rule(item: RuleResult) -> dict[str, JsonValue]:
         "conflict_with": list(item.conflict_with),
         "conflict_with_total": item.conflict_with_total,
         "conflict_incomplete": item.conflict_incomplete,
-        "base": _side(item.base),
-        "head": _side(item.head),
+        "base": side_of(item.base),
+        "head": side_of(item.head),
         "case": item.case,
         "causing_files": [_causing(entry) for entry in item.causing_files],
         "suggestion": _suggestion(item.suggestion),
@@ -229,6 +435,38 @@ def report_object(result: Result) -> dict[str, JsonValue]:
             for item in sorted(result.skipped_files, key=lambda s: (s.path, s.reason))
         ],
         "rules": [_rule(item) for item in ordered_rule_results(result)],
+        "conflicts": [_conflict(item) for item in result.conflicts],
+        "internal_errors": [_internal_error(error) for error in result.internal_errors],
+        "counts": {
+            "stale": counts.stale,
+            "new_stale": counts.new_stale,
+            "rules_changed": counts.rules_changed,
+            "rules_unchanged": counts.rules_unchanged,
+            "conflicts_unlisted": counts.conflicts_unlisted,
+            "conflicts_incomplete": counts.conflicts_incomplete,
+        },
+    }
+
+
+def _report_document(result: Result) -> dict[str, JsonValue]:
+    """``report_object`` with the rules and every side's sites left lazy for the writer."""
+    counts = result.counts
+    return {
+        "schema": REPORT_SCHEMA,
+        "tool_version": __version__,
+        "mode": result.mode,
+        "base": result.base_sha,
+        "head": result.head_sha,
+        "window": _window(result.window),
+        "policy": {"source": result.policy.source, "notes": list(result.policy.notes)},
+        "instruction_files": sorted(item.path for item in result.instruction_files),
+        "skipped_files": [
+            _skipped(item)
+            for item in sorted(result.skipped_files, key=lambda s: (s.path, s.reason))
+        ],
+        "rules": _StreamRows(  # type: ignore[dict-item]
+            lambda: (_rule(item, side_of=_side_stream) for item in ordered_rule_results(result))
+        ),
         "conflicts": [_conflict(item) for item in result.conflicts],
         "internal_errors": [_internal_error(error) for error in result.internal_errors],
         "counts": {

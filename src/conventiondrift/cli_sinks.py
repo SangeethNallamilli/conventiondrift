@@ -59,7 +59,14 @@ class CliSinks:
         """No-op: CLI does not post PR comments or upload SARIF."""
         return ("skipped", None)
 
-    def report(self, rendered: Rendered) -> None:
+    streams_json = True
+    """The report.json bytes can be streamed here; ``publish`` then skips the eager string."""
+
+    def artifact_stream(self, *, name: str, write: object) -> None:
+        """CLI and artifacts: a no-op, but present so the publisher streams instead of copying."""
+        return None
+
+    def report(self, rendered: Rendered, *, json_writer: object = None) -> None:
         """Write the chosen format (text/json/sarif) to stdout and ``--output``.
 
         Only runs when ``CliSinks`` was constructed with ``parsed``.  The format
@@ -68,6 +75,12 @@ class CliSinks:
         """
         parsed = self._parsed
         if parsed is None:
+            return
+
+        if parsed.format == "json" and json_writer is not None:
+            # Stream the I-9 bytes to stdout and --output without a whole-document string.
+            self._write_json_stream(json_writer, parsed.output)
+            self._write_side_files(rendered, parsed)
             return
 
         # Choose which artefact to write based on parsed.format.
@@ -92,19 +105,31 @@ class CliSinks:
         if output_path is not None:
             Path(output_path).write_bytes(body.encode("utf-8"))
 
-        # Write --comment-out when the format carries a comment body.
-        comment_path = parsed.comment_out
-        if comment_path is not None and rendered.comment is not None:
-            Path(comment_path).write_bytes(
-                rendered.comment.encode("utf-8"),
-            )
+        self._write_side_files(rendered, parsed)
 
-        # Write --summary-out when the format carries a summary.
-        summary_path = parsed.summary_out
-        if summary_path is not None:
-            Path(summary_path).write_bytes(
-                rendered.summary.encode("utf-8"),
-            )
+    def _write_json_stream(self, json_writer: object, output_path: str | None) -> None:
+        """Stream the JSON chunks once, to stdout and ``--output`` as they arrive."""
+        if output_path is None:
+
+            def stdout_only(chunk: bytes) -> None:
+                self._stdout.write(chunk.decode("ascii"))
+
+            json_writer(stdout_only)  # type: ignore[operator]
+            return
+        with Path(output_path).open("wb") as target:
+
+            def both(chunk: bytes) -> None:
+                self._stdout.write(chunk.decode("ascii"))
+                target.write(chunk)
+
+            json_writer(both)  # type: ignore[operator]
+
+    def _write_side_files(self, rendered: Rendered, parsed: ParsedArgs) -> None:
+        """``--comment-out`` and ``--summary-out``, shared by both report paths."""
+        if parsed.comment_out is not None and rendered.comment is not None:
+            Path(parsed.comment_out).write_bytes(rendered.comment.encode("utf-8"))
+        if parsed.summary_out is not None:
+            Path(parsed.summary_out).write_bytes(rendered.summary.encode("utf-8"))
 
     def outputs(self, outputs: Outputs) -> SinkStatus:
         """No-op: CLI does not write ``GITHUB_OUTPUT``."""

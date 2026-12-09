@@ -10,6 +10,7 @@ from conventiondrift.model import Outputs
 from conventiondrift.pipeline.assemble import Assembled
 from conventiondrift.pipeline.wiring import default_components
 from conventiondrift.render.default import DefaultRenderer
+from conventiondrift.render.jsonreport import write_report_json
 
 __all__ = ["Published", "publish"]
 
@@ -67,9 +68,12 @@ def publish(
     else:
         lookup = github.lookup(repo=repo, pr_number=pr_number) if posts_comment else (False, None)
         previous, _note = lookup
-    renderer = seam.renderer or DefaultRenderer(assembled.context)
-    rendered = renderer.render(assembled.result, previous_comment=previous)
     sink = sinks if sinks is not None else (seam.sinks or _sinks(seam, env, github))
+    streams_json = bool(getattr(sink, "streams_json", False))
+    artifact_stream = getattr(sink, "artifact_stream", None)
+    use_stream = seam.renderer is None and (streams_json or callable(artifact_stream))
+    renderer = seam.renderer or DefaultRenderer(assembled.context, include_json=not use_stream)
+    rendered = renderer.render(assembled.result, previous_comment=previous)
     outcome: PublishOutcome = "skipped"
     note: str | None = None
     if posts_comment or uploads_sarif:
@@ -84,7 +88,13 @@ def publish(
         )
     # The two artifacts and the four GITHUB_OUTPUT values (I-9, AC-N3.13). An unwritten artifact
     # reports "" into its output rather than omitting the output, so a run always sets all four.
-    report = sink.artifact(name="report.json", data=rendered.json.encode("utf-8"))
+    if use_stream and callable(artifact_stream):
+        report = artifact_stream(
+            name="report.json",
+            write=lambda write: write_report_json(assembled.result, write),
+        )
+    else:
+        report = sink.artifact(name="report.json", data=rendered.json.encode("utf-8"))
     sarif_file = (
         sink.artifact(name="results.sarif", data=rendered.sarif.encode("utf-8"))
         if rendered.sarif is not None
@@ -106,7 +116,13 @@ def publish(
     # guard keeps this branch a no-op for action entries.
     reporter = getattr(sink, "report", None)
     if reporter is not None:
-        reporter(rendered)
+        if use_stream and streams_json:
+            reporter(
+                rendered,
+                json_writer=lambda write: write_report_json(assembled.result, write),
+            )
+        else:
+            reporter(rendered)
     return Published(outcome=outcome, note=note, rendered_comment=rendered.comment)
 
 

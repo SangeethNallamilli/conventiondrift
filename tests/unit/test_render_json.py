@@ -54,6 +54,7 @@ from conventiondrift.render.jsonreport import (
     percent,
     render_json,
     report_object,
+    write_report_json,
 )
 
 TOP_KEYS = {
@@ -550,3 +551,40 @@ def test_percent_is_null_without_relevant_sites() -> None:
 def test_report_object_and_render_json_agree() -> None:
     res = result([item()])
     assert render_json(res) == dump_json(report_object(res))
+
+
+def test_streamed_report_is_byte_identical_to_render_json() -> None:
+    """The streaming writer and ``render_json`` are the same bytes, for every field shape."""
+    value = result(
+        [
+            item(
+                rule(HOSTILE_TEXT, line=3),
+                base=side(0, 0, verdict=Verdict.INSUFFICIENT),
+                head=side(
+                    1,
+                    3,
+                    sites=(
+                        site(HOSTILE_TEXT, 2, 0, "httpx", follows=True),
+                        site("src/a.py", 9, 4, "requests", follows=False),
+                    ),
+                ),
+                causing=(CausingFile("src/a.py", 1, -1),),
+                suggestion=Suggestion(
+                    kind="replace",
+                    named_option="httpx",
+                    alternatives=(Alternative("httpx", 2), Alternative("requests", 1)),
+                    new_text=HOSTILE_TEXT,
+                ),
+            ),
+            item(rule("x", line=4), omit_head=True),
+            item(rule("y", line=5), omit_base=True),
+        ],
+        skipped=(SkippedFile("bad.py", "not decodable"),),
+        conflicts=(Conflict(("a", "b"), "logging"),),
+        errors=(InternalError("git", "boom"),),
+        notes=(HOSTILE_TEXT,),
+    )
+    chunks: list[bytes] = []
+    write_report_json(value, chunks.append)
+
+    assert b"".join(chunks) == render_json(value).encode("utf-8")

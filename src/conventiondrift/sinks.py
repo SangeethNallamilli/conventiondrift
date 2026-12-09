@@ -21,7 +21,7 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Final, cast
 
@@ -113,6 +113,30 @@ def _write_file(
     mode: str,
     permission: int,
 ) -> bool:
+    """One-shot :func:`_write_file_stream`."""
+
+    def write_all(target: BinaryIO) -> None:
+        target.write(data)
+
+    return _write_file_stream(
+        path,
+        write_all,
+        flags=flags,
+        nofollow=nofollow,
+        mode=mode,
+        permission=permission,
+    )
+
+
+def _write_file_stream(
+    path: str,
+    write: Callable[[BinaryIO], None],
+    *,
+    flags: int,
+    nofollow: int,
+    mode: str,
+    permission: int,
+) -> bool:
     """Write ``data`` to ``path`` as a regular file; False if it was refused.
 
     The one hardened writer for every file sink (the summary, the outputs and the artifacts).
@@ -136,13 +160,13 @@ def _write_file(
         os.close(fd)
         return False
     try:
-        target = os.fdopen(fd, mode)
+        target = cast("BinaryIO", os.fdopen(fd, mode))
     except (OSError, ValueError):  # never leak the descriptor if the wrapper cannot be made
         os.close(fd)
         return False
     try:
         with target:
-            target.write(data)
+            write(target)
     except (OSError, ValueError):  # the context manager has closed the descriptor
         return False
     return True
@@ -274,6 +298,47 @@ class EnvSinks:
         if not _write_file(
             str(path),
             data,
+            flags=self._artifact_flags,
+            nofollow=self._nofollow,
+            mode="wb",
+            permission=0o600,
+        ):
+            return None
+        return path
+
+    def artifact_stream(
+        self, *, name: str, write: Callable[[Callable[[bytes], None]], None]
+    ) -> Path | None:
+        """Stream an artifact to ``$RUNNER_TEMP/conventiondrift/<name>`` through the same checks.
+
+        ``write`` receives the sink callable: it must write every chunk before returning.
+        None means the artifact was refused or there is no ``RUNNER_TEMP``, exactly as
+        :meth:`artifact`.
+        """
+        if not _ARTIFACT_NAME.fullmatch(name):
+            return None
+        temp = self._env.get(TEMP_ENV)
+        if not temp:
+            return None
+        root = Path(temp) / ARTIFACT_DIR
+        try:
+            root.mkdir(mode=0o700, exist_ok=True)
+            info = os.lstat(root)
+        except (OSError, ValueError):
+            return None
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            return None
+        path = root / name
+
+        def stream_to(target: BinaryIO) -> None:
+            def chunk_to_sink(chunk: bytes) -> None:
+                target.write(chunk)
+
+            write(chunk_to_sink)
+
+        if not _write_file_stream(
+            str(path),
+            stream_to,
             flags=self._artifact_flags,
             nofollow=self._nofollow,
             mode="wb",
