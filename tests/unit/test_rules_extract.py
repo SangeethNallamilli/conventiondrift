@@ -10,10 +10,11 @@ own table and constants and also pin those to the spec values.
 import ast
 import inspect
 import re
+import sys
 import time
 from collections.abc import Callable
 from functools import partial
-from typing import Any
+from typing import Any, NamedTuple
 
 # CPython exposes no public regex AST: the parser and its op codes are the private
 # modules re._parser and re._constants, and they are the only way to see a pattern's
@@ -46,6 +47,9 @@ from conventiondrift.rules.extract import (
     recognize,
     segment,
 )
+
+# The module object, so the AST contract test can swap the private names it patches.
+_ANALYZER_MODULE = sys.modules[__name__]
 
 # DESIGN §7 step 3, in its order: the fixed table of imperative shapes.
 SPEC_SHAPES = (
@@ -579,6 +583,10 @@ def _adversarial(n: int) -> list[str]:
         "do not" * (n // 6),
         " " * n + "-",
         " " * n + "1" * n,
+        # One character repeated, then a different one: the input shape that splits
+        # two unbounded repeats over the same class, which is what the static walk
+        # above now rejects.
+        "a" * (n - 1) + "b",
     ]
 
 
@@ -609,6 +617,34 @@ _ZERO_WIDTH = frozenset(
     )
     if op is not None
 )
+# Ops the walk understands as a single fixed-width step. Anything outside this set and
+# outside the shapes handled explicitly is refused (see _UnknownShape), so a future
+# subpattern-bearing op cannot slip through as "safe".
+_LEAF_OPS = frozenset(
+    op
+    for op in (
+        getattr(_re_constants, "LITERAL", None),
+        getattr(_re_constants, "NOT_LITERAL", None),
+        getattr(_re_constants, "ANY", None),
+        getattr(_re_constants, "IN", None),
+        getattr(_re_constants, "CATEGORY", None),
+        getattr(_re_constants, "RANGE", None),
+        getattr(_re_constants, "NEGATE", None),
+    )
+    if op is not None
+)
+# The named categories the walk can reason about. A category outside this map, and a
+# negated class such as \S, is treated as open (it could match anything), which keeps
+# the adjacency check on the safe side.
+_CATEGORY_FLAGS = {
+    getattr(_re_constants, name): flag
+    for name, flag in (
+        ("CATEGORY_WORD", "word"),
+        ("CATEGORY_DIGIT", "digit"),
+        ("CATEGORY_SPACE", "space"),
+    )
+    if hasattr(_re_constants, name)
+}
 # The names the analysis cannot work without. They exist and mean the same thing on
 # CPython 3.11.18, 3.12.8, 3.13.1, 3.14.5 and 3.15.0a8, the range the nightly matrix
 # runs; POSSESSIVE_REPEAT is the one 3.10 lacked, so it stays optional above.
@@ -616,6 +652,7 @@ _REQUIRED_OPS = (
     "MAX_REPEAT",
     "MIN_REPEAT",
     "SUBPATTERN",
+    "ATOMIC_GROUP",
     "BRANCH",
     "GROUPREF",
     "AT",
@@ -626,8 +663,152 @@ _REQUIRED_OPS = (
 _NESTED_REPEAT_PROBE = r"(a+)+$"
 
 
-class _NotLinear(AssertionError):
+class _Rejected(AssertionError):
+    """The walk refuses a pattern: either it is super-linear or it cannot be judged."""
+
+
+class _NotLinear(_Rejected):
     """The parsed pattern can backtrack super-linearly."""
+
+
+class _UnknownShape(_Rejected):
+    """The walk met a tree shape it cannot judge, so it refuses rather than passes."""
+
+
+class _Class(NamedTuple):
+    """The characters a boundary repeat can start (or end) with.
+
+    ``open`` means the walk cannot name them, and any two open classes are treated as
+    overlapping. That covers ``.``, ``[^...]``, negated categories and categories
+    outside ``_CATEGORY_FLAGS``: a refusal to guess, never a claim of safety.
+    """
+
+    chars: frozenset[str] = frozenset()
+    word: bool = False
+    digit: bool = False
+    space: bool = False
+    open: bool = False
+
+
+_EMPTY_CLASS = _Class()
+_OPEN_CLASS = _Class(open=True)
+
+
+class _Edges(NamedTuple):
+    """What one sequence of pattern items exposes at its two ends."""
+
+    starts_unbounded: bool
+    ends_unbounded: bool
+    has_unbounded: bool
+    first: _Class
+    last: _Class
+
+
+_EMPTY_EDGES = _Edges(False, False, False, _EMPTY_CLASS, _EMPTY_CLASS)
+
+
+def _merge_class(left: _Class, right: _Class) -> _Class:
+    return _Class(
+        left.chars | right.chars,
+        left.word or right.word,
+        left.digit or right.digit,
+        left.space or right.space,
+        left.open or right.open,
+    )
+
+
+def _is_word(char: str) -> bool:
+    return char.isalnum() or char == "_"
+
+
+def _class_overlaps(left: _Class, right: _Class) -> bool:
+    """Whether two classes can match at least one common character."""
+    if left.open or right.open:
+        return True
+    if left.chars & right.chars:
+        return True
+    for char in left.chars:
+        if right.word and _is_word(char):
+            return True
+        if right.digit and char.isdigit():
+            return True
+        if right.space and char.isspace():
+            return True
+    for char in right.chars:
+        if left.word and _is_word(char):
+            return True
+        if left.digit and char.isdigit():
+            return True
+        if left.space and char.isspace():
+            return True
+    if left.word and (right.word or right.digit):
+        return True
+    if right.word and left.digit:
+        return True
+    return bool(left.digit and right.digit) or bool(left.space and right.space)
+
+
+def _category_class(category: Any) -> _Class:
+    flag = _CATEGORY_FLAGS.get(category)
+    if flag is None:
+        return _OPEN_CLASS
+    if flag == "word":
+        return _Class(word=True)
+    if flag == "digit":
+        return _Class(digit=True)
+    return _Class(space=True)
+
+
+def _in_class(items: Any) -> _Class:
+    """The characters a ``[...]`` class can match."""
+    chars: set[str] = set()
+    word = digit = space = False
+    for op, av in items:
+        if op == _re_constants.NEGATE:
+            return _OPEN_CLASS
+        if op == _re_constants.LITERAL:
+            chars.add(chr(av))
+        elif op == _re_constants.RANGE:
+            low, high = av
+            if high - low > 128:
+                return _OPEN_CLASS
+            chars.update(chr(code) for code in range(low, high + 1))
+        elif op == _re_constants.CATEGORY:
+            category = _category_class(av)
+            if category.open:
+                return _OPEN_CLASS
+            word = word or category.word
+            digit = digit or category.digit
+            space = space or category.space
+        else:
+            return _OPEN_CLASS
+    return _Class(frozenset(chars), word, digit, space)
+
+
+def _first_class(items: Any) -> _Class:
+    """The characters a sequence can start with; an empty class consumes nothing."""
+    for op, av in items:
+        if op in _ZERO_WIDTH:
+            continue
+        if op == _re_constants.LITERAL:
+            return _Class(frozenset({chr(av)}))
+        if op in (_re_constants.NOT_LITERAL, _re_constants.ANY):
+            return _OPEN_CLASS
+        if op == _re_constants.CATEGORY:
+            return _category_class(av)
+        if op == _re_constants.IN:
+            return _in_class(av)
+        if op == _re_constants.SUBPATTERN:
+            return _first_class(av[-1])
+        if op == _re_constants.ATOMIC_GROUP:
+            return _first_class(av)
+        if op == _re_constants.BRANCH:
+            merged = _EMPTY_CLASS
+            for branch in av[1]:
+                merged = _merge_class(merged, _first_class(branch))
+            return merged
+        return _OPEN_CLASS
+    return _EMPTY_CLASS
 
 
 def _can_match_empty(items: Any) -> bool:
@@ -640,55 +821,114 @@ def _node_can_match_empty(op: Any, av: Any) -> bool:
         return low == 0 or _can_match_empty(body)
     if op == _re_constants.SUBPATTERN:
         return _can_match_empty(av[-1])
+    if op == _re_constants.ATOMIC_GROUP:
+        return _can_match_empty(av)
     if op == _re_constants.BRANCH:
         return any(_can_match_empty(branch) for branch in av[1])
     if op in _ZERO_WIDTH or op == _re_constants.GROUPREF:
         return True
-    return False
+    if op in _LEAF_OPS:
+        return False
+    raise _UnknownShape(f"unrecognised op {op!r}: cannot prove linearity")
 
 
-def _check_linear(items: Any, *, in_repeat: bool) -> None:
+def _item_edges(op: Any, av: Any, *, in_repeat: bool, unbounded_groups: set[int]) -> _Edges | None:
+    """Edges of one item, or ``None`` for a zero-width item (transparent to adjacency)."""
+    if op in _REPEATS:
+        _low, high, body = av
+        if in_repeat:
+            raise _NotLinear("nested repeat")
+        if _can_match_empty(body):
+            raise _NotLinear("repeat can match empty")
+        inner = _check_linear(body, in_repeat=True, unbounded_groups=unbounded_groups)
+        if high == _re_constants.MAXREPEAT:
+            chars = _first_class(body)
+            return _Edges(True, True, True, chars, chars)
+        return _Edges(False, False, inner.has_unbounded, _EMPTY_CLASS, _EMPTY_CLASS)
+    if op == _re_constants.SUBPATTERN:
+        group, _add, _del, body = av
+        inner = _check_linear(body, in_repeat=in_repeat, unbounded_groups=unbounded_groups)
+        if inner.has_unbounded:
+            unbounded_groups.add(group)
+        return inner
+    if op == _re_constants.ATOMIC_GROUP:
+        # An atomic group stops backtracking out of itself, but a super-linear shape
+        # inside it still runs while the group is being matched, so walk it normally.
+        return _check_linear(av, in_repeat=in_repeat, unbounded_groups=unbounded_groups)
+    if op == _re_constants.BRANCH:
+        if in_repeat:
+            raise _NotLinear("alternation inside a repeat")
+        merged: _Edges | None = None
+        for branch in av[1]:
+            edges = _check_linear(branch, in_repeat=False, unbounded_groups=unbounded_groups)
+            if merged is None:
+                merged = edges
+            else:
+                merged = _Edges(
+                    merged.starts_unbounded or edges.starts_unbounded,
+                    merged.ends_unbounded or edges.ends_unbounded,
+                    merged.has_unbounded or edges.has_unbounded,
+                    _merge_class(merged.first, edges.first),
+                    _merge_class(merged.last, edges.last),
+                )
+        return _EMPTY_EDGES if merged is None else merged
+    if op == _re_constants.GROUPREF:
+        if in_repeat:
+            raise _NotLinear("backreference inside a repeat")
+        if av in unbounded_groups:
+            raise _NotLinear("backreference to an unbounded repeat")
+        return _Edges(False, False, False, _EMPTY_CLASS, _EMPTY_CLASS)
+    if op in (_re_constants.ASSERT, _re_constants.ASSERT_NOT):
+        _check_linear(av[1], in_repeat=in_repeat, unbounded_groups=unbounded_groups)
+        return None
+    if op == _re_constants.AT:
+        return None
+    if op in _LEAF_OPS:
+        return _Edges(False, False, False, _EMPTY_CLASS, _EMPTY_CLASS)
+    raise _UnknownShape(f"unrecognised op {op!r}: cannot prove linearity")
+
+
+def _check_linear(items: Any, *, in_repeat: bool, unbounded_groups: set[int]) -> _Edges:
     """Reject the shapes whose backtracking is super-linear on a failing match.
 
     Conservative on purpose: an alternation anywhere inside a repeat is rejected,
-    because proving its branches disjoint is not worth the risk in this module.
+    because proving its branches disjoint is not worth the risk in this module, and
+    two adjacent unbounded repeats are rejected whenever their characters could
+    overlap (or cannot be named), because that is the shape that splits one input run
+    between them quadratically. Possessive repeats are walked like ordinary ones.
     """
-    previous_unbounded = False
+    result: _Edges | None = None
     for op, av in items:
-        if op in _REPEATS:
-            _low, high, body = av
-            if in_repeat:
-                raise _NotLinear("nested repeat")
-            if _can_match_empty(body):
-                raise _NotLinear("repeat can match empty")
-            if previous_unbounded and high == _re_constants.MAXREPEAT:
-                raise _NotLinear("adjacent unbounded repeats")
-            _check_linear(body, in_repeat=True)
-            previous_unbounded = high == _re_constants.MAXREPEAT
-        elif op == _re_constants.BRANCH:
-            if in_repeat:
-                raise _NotLinear("alternation inside a repeat")
-            for branch in av[1]:
-                _check_linear(branch, in_repeat=False)
-            previous_unbounded = False
-        elif op == _re_constants.SUBPATTERN:
-            _check_linear(av[-1], in_repeat=in_repeat)
-            previous_unbounded = False
-        elif op == _re_constants.GROUPREF:
-            if in_repeat:
-                raise _NotLinear("backreference inside a repeat")
-            previous_unbounded = False
-        elif op in (_re_constants.ASSERT, _re_constants.ASSERT_NOT):
-            _check_linear(av[1], in_repeat=in_repeat)
-            previous_unbounded = False
-        else:
-            previous_unbounded = False
+        item = _item_edges(op, av, in_repeat=in_repeat, unbounded_groups=unbounded_groups)
+        if item is None:
+            continue  # zero width: it cannot separate two repeats
+        if result is None:
+            result = item
+            continue
+        if (
+            result.ends_unbounded
+            and item.starts_unbounded
+            and _class_overlaps(result.last, item.first)
+        ):
+            raise _NotLinear("adjacent unbounded repeats")
+        result = _Edges(
+            result.starts_unbounded,
+            item.ends_unbounded,
+            result.has_unbounded or item.has_unbounded,
+            result.first,
+            item.last,
+        )
+    return _EMPTY_EDGES if result is None else result
 
 
 def _linearity_violation(pattern: re.Pattern[str]) -> str | None:
     try:
-        _check_linear(_re_parser.parse(pattern.pattern, pattern.flags), in_repeat=False)
-    except _NotLinear as exc:
+        _check_linear(
+            _re_parser.parse(pattern.pattern, pattern.flags),
+            in_repeat=False,
+            unbounded_groups=set(),
+        )
+    except _Rejected as exc:
         return str(exc)
     return None
 
@@ -705,13 +945,21 @@ def _analyzer_problem() -> str | None:
     if missing:
         return f"re._constants no longer defines {missing}"
     try:
-        _check_linear(_re_parser.parse(_NESTED_REPEAT_PROBE, 0), in_repeat=False)
+        _check_linear(
+            _re_parser.parse(_NESTED_REPEAT_PROBE, 0),
+            in_repeat=False,
+            unbounded_groups=set(),
+        )
     except _NotLinear:
         return None
+    except _Rejected as exc:
+        return f"the walk refuses its own probe for another reason: {exc}"
     return f"re._parser no longer reports {_NESTED_REPEAT_PROBE} as a nested repeat"
 
 
 # A representative bad shape per rule above, so the checker itself cannot go vacuous.
+# The last three are the shapes a first version let through: adjacency reset by a
+# group, a backreference to an unbounded capture, and an atomic group not walked.
 _CATASTROPHIC = (
     r"(a+)+$",  # nested unbounded repeats
     r"(\w+\s?)*$",  # nested repeats with an optional tail
@@ -721,28 +969,38 @@ _CATASTROPHIC = (
     r".*.*b",
     r"(a?)*b",  # a repeat that can match empty
     r"(a+)\1+",  # backreference under a repeat
+    r"(a+)a+$",  # adjacent unbounded repeats across a group
+    r"(a+)\1$",  # backreference to an unbounded capture
+    r"(?>(a+)+b)",  # nested repeats inside an atomic group
 )
 
 
 @pytest.mark.parametrize("pattern", ex.REGEXES, ids=lambda p: p.pattern)
 def test_registered_regex_is_linear_on_adversarial_input(pattern: re.Pattern[str]) -> None:
-    """Every registered pattern is linear by its quantifier structure, not by timing.
+    """Every registered pattern avoids the shapes that backtrack super-linearly.
 
-    A regex engine's work on a failing match is a function of the pattern's quantifiers:
+    A regex engine's work on a failing match comes from its quantifier structure:
     nested repeats, an alternation inside a repeat, a repeat that can match empty, a
-    backreference inside a repeat, or two adjacent unbounded repeats can backtrack
-    super-linearly. Those are the only shapes that make the adversarial strings in
-    ``test_extract_file_at_size_cap_is_fast`` catastrophic. This test walks CPython's
-    parsed pattern and rejects them, so a loaded runner cannot change the verdict. It
-    replaces the old 16-512 KiB wall-clock ratio, which flaked on a busy macOS runner
-    (5 percent over a 3x bound at 12 ms); the node id and the test count are unchanged.
+    backreference to an unbounded capture, or two adjacent unbounded repeats whose
+    characters can overlap. This test walks CPython's parsed pattern and refuses those
+    shapes, so a loaded runner cannot change the verdict. It replaces the old
+    16-512 KiB wall-clock ratio, which flaked on a busy macOS runner (5 percent over a
+    3x bound at 12 ms); the node id and the test count are unchanged.
 
-    The walk reads private modules, so it is pinned two ways. ``_analyzer_problem``
-    re-checks that re._constants still has every op this file names and that
-    re._parser still shows ``(a+)+$`` as a nested repeat; and the catastrophic table
-    below stays non-empty, so an analyzer that stopped seeing repeats would fail here
-    rather than pass. The AST was compared directly on 3.11.18, 3.12.8, 3.13.1,
-    3.14.5 and 3.15.0a8: same ops, same tree, same verdicts.
+    What it proves: the registered patterns contain none of those shapes, and the walk
+    really recognises them, because every entry of the table below must be refused.
+    What it does not prove: that a pattern is linear. A shape outside the list, or one
+    whose character classes the walk cannot name, is refused rather than passed
+    (`_UnknownShape`), but a refusal is not a proof and a pass is not a complexity
+    bound. The runtime neighbour, ``test_extract_file_at_size_cap_is_fast``, keeps the
+    empirical check at the 1 MiB cap, now including a run of one character followed by
+    a different one.
+
+    The walk reads private modules, so ``_analyzer_problem`` re-checks that
+    re._constants still has every op this file names and that re._parser still shows
+    ``(a+)+$`` as a nested repeat, and ``test_analyzer_problem_reports_a_moved_ast``
+    runs its failure path. The AST was compared on 3.11.18, 3.12.8, 3.13.1, 3.14.5 and
+    3.15.0a8: same ops, same tree, same verdicts.
     """
     problem = _analyzer_problem()
     assert problem is None, problem
@@ -750,6 +1008,38 @@ def test_registered_regex_is_linear_on_adversarial_input(pattern: re.Pattern[str
     assert violation is None, (pattern.pattern, violation)
     for hostile in _CATASTROPHIC:
         assert _linearity_violation(re.compile(hostile)) is not None, hostile
+
+
+def test_analyzer_problem_reports_a_moved_ast(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The AST contract check fails when the private API moves, instead of passing.
+
+    A renamed op or a flattened tree would leave the walk rejecting nothing, and the
+    test above would go green for the wrong reason. Both are simulated here, and an op
+    the walk has never seen is checked to be refused rather than treated as safe, so a
+    future interpreter shows up in this suite and not first on the nightly leg.
+    """
+    assert _analyzer_problem() is None
+
+    with pytest.raises(_UnknownShape, match="cannot prove linearity"):
+        _check_linear([(object(), None)], in_repeat=False, unbounded_groups=set())
+
+    class _FlatParser:
+        @staticmethod
+        def parse(*args: object, **kwargs: object) -> list[object]:
+            return []
+
+    monkeypatch.setattr(_ANALYZER_MODULE, "_re_parser", _FlatParser())
+    assert _analyzer_problem() == (
+        f"re._parser no longer reports {_NESTED_REPEAT_PROBE} as a nested repeat"
+    )
+
+    class _PartialConstants:
+        MAX_REPEAT = _re_constants.MAX_REPEAT
+
+    monkeypatch.setattr(_ANALYZER_MODULE, "_re_constants", _PartialConstants())
+    problem = _analyzer_problem()
+    assert problem is not None and "re._constants no longer defines" in problem
+    assert "MIN_REPEAT" in problem
 
 
 @pytest.mark.timing
