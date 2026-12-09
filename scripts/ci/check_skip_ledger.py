@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Enforce the per-OS skip ledger for the sharded CI lanes (CON-86 guard rail G4).
+"""Enforce the per-OS test and skip ledger for the sharded CI lanes (CON-86 guard rail G4).
 
 Each test job writes JUnit XML; the ledger job downloads them all and sums the counts per
-OS. The expected totals in ``tests/ci_shards.json`` are the serial-layout skips at
-``da19fdd``: ubuntu 14+28, macOS 14+35, Windows 16+198, git-minimum 58. Moving files
-between lanes must not change a total; a lost environment variable or a shard that did not
-run changes it and fails here.
+OS. The expected numbers in ``tests/ci_shards.json`` are pinned to this tree: every OS
+executes 11,033 tests (the 11,007-test suite plus 26 tests for the gate checkers), and
+the skips are ubuntu 43, macOS 50, Windows 222, git-minimum 59 (the serial layout at
+``da19fdd``). Moving files between lanes must not change a total; a lost environment
+variable, a shard that did not run, or a group that silently stopped matching changes it
+and fails here.
 
-Fail closed: every expected JUnit file must exist, and the observed skip total must equal
-the ledger. Test failures and errors also fail the check even if the aggregate would catch
+Both totals are checked from the same JUnit files: executed tests first, then skips, so a
+lane that loses tests without losing skips cannot pass. Fail closed: every expected JUnit
+file must exist, and test failures and errors fail even when the aggregate would catch
 them, so the ledger can be run on its own.
 """
 
@@ -48,46 +51,51 @@ def _int(value: object, name: str) -> int:
     return value
 
 
-def expected(manifest: dict[str, object]) -> tuple[dict[str, int], dict[str, list[str]]]:
+def expected(
+    manifest: dict[str, object],
+) -> tuple[dict[str, int], dict[str, int], dict[str, list[str]]]:
+    """``(skips, tests, junit_files)`` per OS from the manifest's ``skip_ledger``."""
     raw = manifest.get("skip_ledger")
     if not isinstance(raw, dict):
         raise LedgerError("skip_ledger must be an object")
-    totals: dict[str, int] = {}
+    skips: dict[str, int] = {}
+    tests: dict[str, int] = {}
     files: dict[str, list[str]] = {}
     for os_name, entry in raw.items():
         if not isinstance(os_name, str) or not isinstance(entry, dict):
             raise LedgerError("skip_ledger entries must be objects keyed by OS")
-        totals[os_name] = _int(entry.get("total"), f"skip_ledger.{os_name}.total")
+        skips[os_name] = _int(entry.get("total"), f"skip_ledger.{os_name}.total")
+        tests[os_name] = _int(entry.get("tests"), f"skip_ledger.{os_name}.tests")
         raw_files = entry.get("junit")
         if not isinstance(raw_files, list) or not all(isinstance(x, str) for x in raw_files):
             raise LedgerError(f"skip_ledger.{os_name}.junit must be a list of file names")
+        if not raw_files:
+            raise LedgerError(f"skip_ledger.{os_name}.junit must name at least one file")
         files[os_name] = list(raw_files)
-    if not totals:
+    if not skips:
         raise LedgerError("skip_ledger has no entries")
-    return totals, files
+    return skips, tests, files
 
 
 def parse_junit(path: Path) -> tuple[int, int, int, int]:
-    """``(tests, skipped, failures, errors)`` summed from every testsuite in one file."""
+    """``(tests, skipped, failures, errors)`` counted from testcase elements in one file."""
     try:
         # Input is our own JUnit artifact from an earlier job in this run, not user data.
         root = ET.parse(path).getroot()  # noqa: S314
     except (OSError, ET.ParseError) as error:
         raise LedgerError(f"cannot parse {path}: {error}") from error
-    tests = skipped = failures = errors = 0
-    suites = list(root.iter("testsuite"))
-    if not suites:
+    if not list(root.iter("testsuite")):
         raise LedgerError(f"{path} has no testsuite element")
-    for suite in suites:
-        tests += int(suite.get("tests", "0"))
-        skipped += int(suite.get("skipped", "0"))
-        failures += int(suite.get("failures", "0"))
-        errors += int(suite.get("errors", "0"))
+    cases = list(root.iter("testcase"))
+    tests = len(cases)
+    skipped = sum(1 for case in cases if case.find("skipped") is not None)
+    failures = sum(1 for case in cases if case.find("failure") is not None)
+    errors = sum(1 for case in cases if case.find("error") is not None)
     return tests, skipped, failures, errors
 
 
 def check(directory: Path, manifest: dict[str, object]) -> int:
-    totals, files = expected(manifest)
+    skip_totals, test_totals, files = expected(manifest)
     missing: list[str] = []
     observed: dict[str, dict[str, int]] = defaultdict(
         lambda: {"tests": 0, "skipped": 0, "failures": 0, "errors": 0}
@@ -109,9 +117,10 @@ def check(directory: Path, manifest: dict[str, object]) -> int:
     if missing:
         problems.append("missing JUnit files: " + ", ".join(sorted(missing)))
     print(f"{'os':<12} {'tests':>7} {'passed':>7} {'skipped':>8} {'fail':>5} {'error':>6}")
-    for os_name in sorted(totals):
+    for os_name in sorted(skip_totals):
         counts = observed.get(os_name)
         if counts is None:
+            problems.append(f"{os_name}: no JUnit files observed")
             continue
         passed = counts["tests"] - counts["skipped"] - counts["failures"] - counts["errors"]
         print(
@@ -122,16 +131,22 @@ def check(directory: Path, manifest: dict[str, object]) -> int:
             problems.append(
                 f"{os_name}: {counts['failures']} failures and {counts['errors']} errors in JUnit"
             )
-        if counts["skipped"] != totals[os_name]:
+        if counts["tests"] != test_totals[os_name]:
             problems.append(
-                f"{os_name}: {counts['skipped']} skipped, ledger says {totals[os_name]}"
+                f"{os_name}: test total mismatch: {counts['tests']} tests, "
+                f"ledger says {test_totals[os_name]}"
+            )
+        if counts["skipped"] != skip_totals[os_name]:
+            problems.append(
+                f"{os_name}: skip total mismatch: {counts['skipped']} skipped, "
+                f"ledger says {skip_totals[os_name]}"
             )
     if problems:
         print("skip ledger failed:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         return 1
-    print("ok: every OS matches its skip ledger")
+    print("ok: every OS matches its test and skip ledger")
     return 0
 
 

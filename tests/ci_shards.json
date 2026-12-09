@@ -30,7 +30,8 @@
         "junit-ubuntu-timing.xml",
         "junit-ubuntu-traced-all.xml",
         "junit-ubuntu-untraced.xml"
-      ]
+      ],
+      "tests": 11033
     },
     "windows": {
       "timing": 16,
@@ -41,7 +42,8 @@
         "junit-windows-traced-a.xml",
         "junit-windows-traced-b.xml",
         "junit-windows-untraced.xml"
-      ]
+      ],
+      "tests": 11033
     },
     "macos": {
       "timing": 14,
@@ -51,14 +53,16 @@
         "junit-macos-timing.xml",
         "junit-macos-traced-all.xml",
         "junit-macos-untraced.xml"
-      ]
+      ],
+      "tests": 11033
     },
     "git-minimum": {
       "total": 59,
       "junit": [
         "junit-git-minimum-a.xml",
         "junit-git-minimum-b.xml"
-      ]
+      ],
+      "tests": 11033
     }
   }
 }
