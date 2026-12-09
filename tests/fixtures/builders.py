@@ -767,6 +767,164 @@ def f9_6_45_day_site(root: Path, *, number: int = 1) -> Fixture:
     )
 
 
+# ---------------------------------------------------------------------------- AC-F4.7
+def f4_7_four_vs_five_sites(root: Path, *, sites: int = 4, number: int = 1) -> Fixture:
+    """AC-F4.7: the min-sites boundary, four sites Insufficient and five Stale.
+
+    The rule is present at the base and unchanged by a docs-only PR head, so the head
+    side is ``sites`` contradicting sites (overall 0 of ``sites``). Four is below the
+    default minimum of five, so it is Insufficient data and must not warn; five is Stale
+    and does warn.
+    """
+    if sites not in (4, 5):
+        raise ValueError("AC-F4.7 names four and five sites")
+    repo = GitRepo.init(root / f"f4_7_{sites}_sites")
+    repo.commit_files(
+        "rule and contradicting sites",
+        {"AGENTS.md": f"- {LOGGING_RULE}\n", "src/app.py": _py(_print_lines("app", sites))},
+        date=days_before(T, 200),
+    )
+    repo.start_pr_branch("feature", "main")
+    repo.commit_files("PR head (T, docs only)", {"docs/pr.md": "PR docs\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature")
+    return Fixture(
+        f"f4_7_{sites}_sites",
+        repo,
+        pr,
+        facts={
+            "rule_id": "AGENTS.md:1",
+            "relevant": sites,
+            "following": 0,
+            "verdict": "Insufficient data" if sites < 5 else "Stale",
+            "warns": sites >= 5,
+        },
+        choices={
+            "sites": "all contradict the logging rule, so overall adherence is 0%",
+            "head": "the PR is docs-only; the sites are pre-existing at the merge base",
+        },
+    )
+
+
+# ---------------------------------------------------------------------------- AC-F4.10
+F4_10_CUSTOM_CONFIG = (
+    "version: 1\n"
+    "history-days: 30\n"
+    "thresholds:\n"
+    "  holds: 90\n"
+    "  stale: { overall: 30, recent: 30 }\n"
+    "  migrating: { overall: 60, recent: 60 }\n"
+    "  min-sites: 3\n"
+)
+
+
+def f4_10_custom_config(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F4.10 / SC-2.53: four recent sites, one following, under a custom config.
+
+    The config sets Holds 90, Stale 30/30, Migrating 60/60, min-sites 3 and a 30-day
+    window. The PR adds four HTTP sites at T-10d, one ``requests`` (following) and three
+    ``httpx`` (contradicting), so head overall and recent are both 1 of 4 (25%). Under
+    the config that is Stale; under the defaults it is Insufficient data (4 < 5).
+    """
+    repo = GitRepo.init(root / "f4_10")
+    repo.commit_files(
+        "rule and custom config",
+        {
+            "AGENTS.md": "- Use requests for HTTP calls.\n",
+            ".conventiondrift.yml": F4_10_CUSTOM_CONFIG,
+        },
+        date=days_before(T, 200),
+    )
+    repo.start_pr_branch("feature", "main")
+    repo.commit_files(
+        "four recent sites, one following (T-10d)",
+        {
+            "src/recent.py": _http_module(
+                "HTTP.",
+                ["httpx", "requests"],
+                [(f"r{k}", "requests") for k in range(1)] + [(f"h{k}", "httpx") for k in range(3)],
+            )
+        },
+        date=days_before(T, 10),
+    )
+    repo.commit_files("PR head (T, docs only)", {"docs/pr.md": "PR docs\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature")
+    return Fixture(
+        "f4_10_custom_config",
+        repo,
+        pr,
+        facts={
+            "rule_id": "AGENTS.md:1",
+            "overall": (1, 4),
+            "recent": (1, 4),
+            "custom_verdict": "Stale",
+            "default_verdict": "Insufficient data",
+            "history_days": 30,
+            "thresholds": {
+                "holds": 90,
+                "stale_overall": 30,
+                "stale_recent": 30,
+                "migrating_overall": 60,
+                "migrating_recent": 60,
+                "min_sites": 3,
+            },
+        },
+        choices={
+            "sites": "one requests call follows, three httpx calls contradict (25% overall)",
+            "dates": "sites T-10d (inside the 30-day window), PR head T (docs only)",
+            "config": "committed on the base so compare mode takes the base policy",
+        },
+    )
+
+
+# ---------------------------------------------------------------------------- AC-F4.13
+def f4_13_old_history(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F4.13: full history, every relevant site older than the 90-day window.
+
+    Two rules: ten print calls (overall 0 of 10, Stale) and ten HTTP sites with three
+    ``requests`` (overall 3 of 10, Contested). All are dated T-200d and the docs-only PR
+    head is at T, so the window [T-90d, T] holds no relevant site for either rule. The
+    summary must say recent is unavailable because the window has no relevant sites.
+    """
+    repo = GitRepo.init(root / "f4_13")
+    repo.commit_files(
+        "old sites for two rules (T-200d)",
+        {
+            "AGENTS.md": f"- {LOGGING_RULE}\n- Use requests for HTTP calls.\n",
+            "src/log.py": _py(_print_lines("log", 10)),
+            "src/http.py": _http_module(
+                "HTTP.",
+                ["httpx", "requests"],
+                [(f"r{k}", "requests") for k in range(3)] + [(f"h{k}", "httpx") for k in range(7)],
+            ),
+        },
+        date=days_before(T, 200),
+    )
+    repo.start_pr_branch("feature", "main")
+    repo.commit_files("PR head (T, docs only)", {"docs/pr.md": "PR docs\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature")
+    return Fixture(
+        "f4_13_old_history",
+        repo,
+        pr,
+        facts={
+            "window_end": T.isoformat(),
+            "window_days": 90,
+            "recent_unavailable_reason": "no relevant sites in the window",
+            "rules": {
+                "10%": {"id": "AGENTS.md:1", "verdict": "Stale", "overall": (0, 10)},
+                "30%": {"id": "AGENTS.md:2", "verdict": "Contested", "overall": (3, 10)},
+            },
+        },
+        choices={
+            "sites": "ten print calls (0%) and three requests plus seven httpx (30%)",
+            "dates": "all sites T-200d; the PR head is a docs-only commit at T",
+        },
+    )
+
+
 # ---------------------------------------------------------------------------- AC-F3.12
 F3_12_TEST_FILE_VARIANTS = {
     None: {},
