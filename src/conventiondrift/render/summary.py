@@ -11,6 +11,7 @@ from conventiondrift.render.context import RenderContext
 from conventiondrift.render.display import display_rule, summary_side, verdict_label
 from conventiondrift.render.escape import md
 from conventiondrift.render.findings import omitted_finding_count
+from conventiondrift.render.jsonreport import EXPERIMENTAL_CHECKERS
 from conventiondrift.render.strings import (
     HEADING,
     INTERNAL_ERROR_HEADING,
@@ -237,7 +238,10 @@ def _rule_bullet(item: RuleResult, context: RenderContext) -> str:
 
 def _brief_bullet(item: RuleResult) -> str:
     rule = display_rule(item)
-    return f"{md(rule.file)} line {rule.line}: {md(rule.text)}"
+    lead = f"{md(rule.file)} line {rule.line}: {md(rule.text)}"
+    if rule.checker in EXPERIMENTAL_CHECKERS:
+        lead += " (experimental)"
+    return lead
 
 
 def _removed_bullet(item: RuleResult) -> str:
