@@ -397,27 +397,32 @@ class DirFdCache:
 
     A scan reads every ``.py`` file the walk kept. Opening each file's folder chain
     again for each read (``_open_dir_fd``) cost about 40% of the near-cap discovery
-    stage: on the B10k A-3 #7 set, 20,183 reads opened about 146,000 folders.
+    stage: on the B10k A-3 #7 set, 20,183 reads made about 146,000 ``os.open`` calls.
 
     Each handle is opened exactly as :func:`_open_dir_fd` opens it: ``lstat`` then
-    ``O_NOFOLLOW`` on every component, relative to its parent's handle. Once opened,
-    the handle is pinned to the inode that was checked, so a folder renamed or
-    replaced by a link mid-pass does not redirect later reads through the new path.
-    The final component of every read is still ``lstat``-ed and opened with
+    ``O_NOFOLLOW`` on every component, relative to its parent's handle. A handle is
+    **revalidated on every use**, never served stale: the folder path is ``lstat``-ed
+    without following its last component, its ``(st_dev, st_ino)`` must equal
+    ``fstat`` of the cached handle, and ``realpath`` of the path must be the path
+    itself (no symlinked component). A folder that was moved outside the root,
+    replaced by a link, or replaced by a new folder therefore fails validation and is
+    reopened through the normal checked path, or refused, exactly as without the
+    cache. The final component of every read is still ``lstat``-ed and opened with
     ``O_NOFOLLOW``, as before.
 
-    ``max_entries`` bounds the open handles so a tree near the walk cap cannot
-    exhaust the process's file descriptors. Sorted walk order puts all files of a
-    folder together, so a small LRU misses rarely. Every instance must be closed;
-    use it as a context manager. Only safe where ``openat`` is supported; callers
-    skip it otherwise.
+    Entries are keyed by the resolved root and the folder, so one cache can never
+    serve a folder of another root. ``max_entries`` bounds the open handles so a tree
+    near the walk cap cannot exhaust the process's file descriptors. Sorted walk order
+    puts all files of a folder together, so a small LRU misses rarely. Every instance
+    must be closed; use it as a context manager. Only safe where ``openat`` is
+    supported; callers skip it otherwise.
     """
 
     def __init__(self, max_entries: int = 64) -> None:
         if max_entries < 1:
             raise ValueError("max_entries must be at least 1")
         self._max = max_entries
-        self._fds: OrderedDict[str, int] = OrderedDict()
+        self._fds: OrderedDict[tuple[str, str], int] = OrderedDict()
 
     def __enter__(self) -> DirFdCache:
         return self
@@ -425,13 +430,33 @@ class DirFdCache:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
+    def _drop(self, key: tuple[str, str]) -> None:
+        os.close(self._fds.pop(key))
+
+    def _still_valid(self, root_real: str, parts: Sequence[str], fd: int) -> bool:
+        """True only if the folder is still the same directory at the same in-root path."""
+        expected = os.path.join(root_real, *parts)
+        try:
+            st = os.lstat(expected)
+            if not stat.S_ISDIR(st.st_mode) or _is_reparse_point(st):
+                return False
+            cached = os.fstat(fd)
+            if (st.st_dev, st.st_ino) != (cached.st_dev, cached.st_ino):
+                return False
+            real = os.path.realpath(expected)
+        except OSError:  # moved away, or a path too long for one lstat (deep tree)
+            return False
+        return os.path.normcase(real) == os.path.normcase(expected)
+
     def folder_fd(self, root_real: str, parts: Sequence[str]) -> int:
-        """An open no-follow handle for the folder ``parts`` below ``root_real``."""
-        key = "/".join(parts)
+        """An open, revalidated no-follow handle for the folder ``parts`` below ``root_real``."""
+        key = (root_real, "/".join(parts))
         fd = self._fds.get(key)
         if fd is not None:
-            self._fds.move_to_end(key)
-            return fd
+            if self._still_valid(root_real, parts, fd):
+                self._fds.move_to_end(key)
+                return fd
+            self._drop(key)  # never serve a handle whose path changed under it
         fd = os.open(root_real, os.O_RDONLY | _O_DIRECTORY | _O_CLOEXEC)
         try:
             for name in parts:

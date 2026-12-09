@@ -1258,6 +1258,7 @@ def test_windows_fallback_refuses_a_real_swap_before_open(
 # ---- CON-77: folder-handle cache for one scan pass ------------------------------------
 
 
+@pytest.mark.skipif(not d._USE_DIR_FD, reason="needs openat")
 def test_dir_fd_cache_opens_a_folder_once_until_closed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1300,6 +1301,7 @@ def test_dir_fd_cache_releases_the_root_handle_when_a_component_is_a_link(
         cache.close()
 
 
+@pytest.mark.skipif(not d._USE_DIR_FD, reason="needs openat")
 def test_dir_fd_cache_is_bounded_and_evicts_the_oldest(tmp_path: Path) -> None:
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
@@ -1315,6 +1317,7 @@ def test_dir_fd_cache_is_bounded_and_evicts_the_oldest(tmp_path: Path) -> None:
         cache.close()
 
 
+@pytest.mark.skipif(not d._USE_DIR_FD, reason="needs openat")
 def test_dir_fd_cache_never_grows_past_its_bound(tmp_path: Path) -> None:
     """A long walk over many folders keeps at most max_entries handles open."""
     for i in range(200):
@@ -1367,14 +1370,51 @@ def test_cached_read_still_refuses_a_final_component_swapped_for_a_link(
         )
 
 
+@pytest.mark.skipif(not d._USE_DIR_FD, reason="needs openat")
 def test_cached_folder_handle_does_not_follow_a_swapped_folder(
     tmp_path: Path, outside: Path
 ) -> None:
-    """A folder replaced after the handle was cached is never read through the new path.
+    """A folder moved out of the root after caching must not be read through the handle."""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_bytes(b"x = 1\n")
+    (tmp_path / "pkg" / "b.py").write_bytes(b"SECRET = 1\n")
+    with DirFdCache() as cache:
+        assert (
+            read_unless_hard_excluded(tmp_path, "pkg/a.py", "python", origin="tree", cache=cache)
+            == b"x = 1\n"
+        )
+        os.rename(tmp_path / "pkg", outside / "pkg")
+        assert (
+            _reason(
+                read_unless_hard_excluded,
+                tmp_path,
+                "pkg/b.py",
+                "python",
+                origin="tree",
+                cache=cache,
+            )
+            == REASON_UNREADABLE
+        )
+        assert (
+            _reason(
+                read_unless_hard_excluded,
+                tmp_path,
+                "pkg/a.py",
+                "python",
+                origin="tree",
+                cache=cache,
+            )
+            == REASON_UNREADABLE
+        )
+    # Base behaviour (no cache) refuses the same moved path for the same reason.
+    assert (
+        _reason(read_unless_hard_excluded, tmp_path, "pkg/b.py", "python", origin="tree")
+        == REASON_UNREADABLE
+    )
 
-    The containment realpath refuses a link, and a plain replacement is not reached:
-    the pinned handle still names the folder that was checked, so nothing outside leaks.
-    """
+
+def test_cached_folder_replaced_by_a_link_is_refused(tmp_path: Path, outside: Path) -> None:
+    """Replacing the cached folder with a symlink is refused, as without the cache."""
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "a.py").write_bytes(b"x = 1\n")
     (outside / "leaked.py").write_bytes(b"SECRET-OUTSIDE\n")
@@ -1396,17 +1436,48 @@ def test_cached_folder_handle_does_not_follow_a_swapped_folder(
             )
             == REASON_SYMLINK
         )
-        os.unlink(tmp_path / "pkg")
-        (tmp_path / "pkg").mkdir()
-        (tmp_path / "pkg" / "leaked.py").write_bytes(b"new = 1\n")
+
+
+def test_cached_folder_replaced_by_a_plain_directory_reads_the_replacement(
+    tmp_path: Path,
+) -> None:
+    """A new plain folder at the same path is read, matching the pre-fix path."""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_bytes(b"old = 1\n")
+    with DirFdCache() as cache:
         assert (
-            _reason(
-                read_unless_hard_excluded,
-                tmp_path,
-                "pkg/leaked.py",
-                "python",
-                origin="tree",
-                cache=cache,
-            )
-            == REASON_UNREADABLE
+            read_unless_hard_excluded(tmp_path, "pkg/a.py", "python", origin="tree", cache=cache)
+            == b"old = 1\n"
+        )
+        os.rename(tmp_path / "pkg", tmp_path / "pkg-old")
+        (tmp_path / "pkg").mkdir()
+        (tmp_path / "pkg" / "a.py").write_bytes(b"new = 1\n")
+        assert (
+            read_unless_hard_excluded(tmp_path, "pkg/a.py", "python", origin="tree", cache=cache)
+            == b"new = 1\n"
+        )
+        # The uncached path reads the same replacement.
+        assert (
+            read_unless_hard_excluded(tmp_path, "pkg/a.py", "python", origin="tree") == b"new = 1\n"
+        )
+
+
+def test_dir_fd_cache_is_keyed_by_the_resolved_root(tmp_path: Path) -> None:
+    """One cache used for two roots must never serve the other root's folder handle."""
+    roots = [tmp_path / "one", tmp_path / "two"]
+    for root, data in zip(roots, (b"one = 1\n", b"two = 2\n"), strict=True):
+        (root / "pkg").mkdir(parents=True)
+        (root / "pkg" / "a.py").write_bytes(data)
+    with DirFdCache() as cache:
+        assert (
+            read_unless_hard_excluded(roots[0], "pkg/a.py", "python", origin="tree", cache=cache)
+            == b"one = 1\n"
+        )
+        assert (
+            read_unless_hard_excluded(roots[1], "pkg/a.py", "python", origin="tree", cache=cache)
+            == b"two = 2\n"
+        )
+        assert (
+            read_unless_hard_excluded(roots[0], "pkg/a.py", "python", origin="tree", cache=cache)
+            == b"one = 1\n"
         )

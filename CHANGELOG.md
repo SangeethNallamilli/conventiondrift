@@ -18,7 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Fixed
 
-- Scan-mode discovery reuses the validated folder handle for every file read in the same folder, instead of reopening the folder chain per file. The near-cap B10k discovery stage drops by about 30% (CON-77), keeping the 5 s ceiling on shared runners; no behavior or skip reason changes.
+- Scan-mode discovery reuses a folder handle within one pass instead of reopening the folder chain for every file, and revalidates the handle on every read (path lstat, inode match, no symlinked component). The near-cap B10k discovery overlay median drops from 4.700 s to 3.826 s over three cycles on one quiet host (CON-77). File lists, bytes and skip reasons are unchanged; a folder moved, replaced or relinked during a scan is reopened or refused as before.
 
 ### Deprecated
 
