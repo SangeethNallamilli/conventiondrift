@@ -13,6 +13,9 @@ import re
 import time
 from collections.abc import Callable
 from functools import partial
+from re import _constants as _re_constants  # type: ignore[attr-defined]
+from re import _parser as _re_parser  # type: ignore[attr-defined]
+from typing import Any
 
 import pytest
 from hypothesis import given, settings
@@ -575,30 +578,123 @@ def _best_time(func: Callable[[], object], repeat: int = 3) -> float:
     return best
 
 
-def _run_all(pattern: re.Pattern[str], text: str) -> None:
-    pattern.match(text)
-    pattern.search(text)
-    for _ in pattern.finditer(text):
-        pass
+_REPEATS = frozenset(
+    op
+    for op in (
+        getattr(_re_constants, "MAX_REPEAT", None),
+        getattr(_re_constants, "MIN_REPEAT", None),
+        getattr(_re_constants, "POSSESSIVE_REPEAT", None),
+    )
+    if op is not None
+)
+_ZERO_WIDTH = frozenset(
+    op
+    for op in (
+        getattr(_re_constants, "AT", None),
+        getattr(_re_constants, "ASSERT", None),
+        getattr(_re_constants, "ASSERT_NOT", None),
+    )
+    if op is not None
+)
 
 
-@pytest.mark.timing
+class _NotLinear(AssertionError):
+    """The parsed pattern can backtrack super-linearly."""
+
+
+def _can_match_empty(items: Any) -> bool:
+    return all(_node_can_match_empty(op, av) for op, av in items)
+
+
+def _node_can_match_empty(op: Any, av: Any) -> bool:
+    if op in _REPEATS:
+        low, _high, body = av
+        return low == 0 or _can_match_empty(body)
+    if op == _re_constants.SUBPATTERN:
+        return _can_match_empty(av[-1])
+    if op == _re_constants.BRANCH:
+        return any(_can_match_empty(branch) for branch in av[1])
+    if op in _ZERO_WIDTH or op == _re_constants.GROUPREF:
+        return True
+    return False
+
+
+def _check_linear(items: Any, *, in_repeat: bool) -> None:
+    """Reject the shapes whose backtracking is super-linear on a failing match.
+
+    Conservative on purpose: an alternation anywhere inside a repeat is rejected,
+    because proving its branches disjoint is not worth the risk in this module.
+    """
+    previous_unbounded = False
+    for op, av in items:
+        if op in _REPEATS:
+            _low, high, body = av
+            if in_repeat:
+                raise _NotLinear("nested repeat")
+            if _can_match_empty(body):
+                raise _NotLinear("repeat can match empty")
+            if previous_unbounded and high == _re_constants.MAXREPEAT:
+                raise _NotLinear("adjacent unbounded repeats")
+            _check_linear(body, in_repeat=True)
+            previous_unbounded = high == _re_constants.MAXREPEAT
+        elif op == _re_constants.BRANCH:
+            if in_repeat:
+                raise _NotLinear("alternation inside a repeat")
+            for branch in av[1]:
+                _check_linear(branch, in_repeat=False)
+            previous_unbounded = False
+        elif op == _re_constants.SUBPATTERN:
+            _check_linear(av[-1], in_repeat=in_repeat)
+            previous_unbounded = False
+        elif op == _re_constants.GROUPREF:
+            if in_repeat:
+                raise _NotLinear("backreference inside a repeat")
+            previous_unbounded = False
+        elif op in (_re_constants.ASSERT, _re_constants.ASSERT_NOT):
+            _check_linear(av[1], in_repeat=in_repeat)
+            previous_unbounded = False
+        else:
+            previous_unbounded = False
+
+
+def _linearity_violation(pattern: re.Pattern[str]) -> str | None:
+    try:
+        _check_linear(_re_parser.parse(pattern.pattern, pattern.flags), in_repeat=False)
+    except _NotLinear as exc:
+        return str(exc)
+    return None
+
+
+# A representative bad shape per rule above, so the checker itself cannot go vacuous.
+_CATASTROPHIC = (
+    r"(a+)+$",  # nested unbounded repeats
+    r"(\w+\s?)*$",  # nested repeats with an optional tail
+    r"(a|aa)+$",  # overlapping alternation under a repeat
+    r"(a|a)*b",  # identical alternatives under a repeat
+    r"a*a*b",  # adjacent unbounded repeats
+    r".*.*b",
+    r"(a?)*b",  # a repeat that can match empty
+    r"(a+)\1+",  # backreference under a repeat
+)
+
+
 @pytest.mark.parametrize("pattern", ex.REGEXES, ids=lambda p: p.pattern)
 def test_registered_regex_is_linear_on_adversarial_input(pattern: re.Pattern[str]) -> None:
-    # Sizes double from 16 KiB up to 512 KiB (half the 1 MiB size limit), so a
-    # super-linear regex fails fast on a small input instead of hanging.
-    sizes = [1 << k for k in range(14, 20)]
-    inputs = [_adversarial(n) for n in sizes]
-    for kind in range(len(inputs[0])):
-        previous = 0.0
-        for n, strings in zip(sizes, inputs, strict=True):
-            text = strings[kind]
-            elapsed = _best_time(partial(_run_all, pattern, text))
-            assert elapsed < 0.5, (pattern.pattern, text[:20], n, elapsed)
-            if previous:
-                # Doubling the input must not much more than double the time.
-                assert elapsed < 3 * previous + 0.005, (pattern.pattern, text[:20], n)
-            previous = elapsed
+    """Every registered pattern is linear by its quantifier structure, not by timing.
+
+    A regex engine's work on a failing match is a function of the pattern's quantifiers:
+    nested repeats, an alternation inside a repeat, a repeat that can match empty, a
+    backreference inside a repeat, or two adjacent unbounded repeats can backtrack
+    super-linearly. Those are the only shapes that make the adversarial strings in
+    ``test_extract_file_at_size_cap_is_fast`` catastrophic. This test walks CPython's
+    parsed pattern and rejects them, so a loaded runner cannot change the verdict. It
+    replaces the old 16-512 KiB wall-clock ratio, which flaked on a busy macOS runner
+    (5 percent over a 3x bound at 12 ms); the node id and the test count are unchanged.
+    """
+    violation = _linearity_violation(pattern)
+    assert violation is None, (pattern.pattern, violation)
+    for hostile in _CATASTROPHIC:
+        assert _linearity_violation(re.compile(hostile)) is not None, hostile
 
 
 @pytest.mark.timing
