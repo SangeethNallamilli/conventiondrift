@@ -10,6 +10,7 @@ from conventiondrift.model import Outputs
 from conventiondrift.pipeline.assemble import Assembled
 from conventiondrift.pipeline.wiring import default_components
 from conventiondrift.render.default import DefaultRenderer
+from conventiondrift.render.jsonreport import write_report_json
 
 __all__ = ["Published", "publish"]
 
@@ -67,9 +68,19 @@ def publish(
     else:
         lookup = github.lookup(repo=repo, pr_number=pr_number) if posts_comment else (False, None)
         previous, _note = lookup
-    renderer = seam.renderer or DefaultRenderer(assembled.context)
-    rendered = renderer.render(assembled.result, previous_comment=previous)
     sink = sinks if sinks is not None else (seam.sinks or _sinks(seam, env, github))
+    streams_json = bool(getattr(sink, "streams_json", False))
+    artifact_stream = getattr(sink, "artifact_stream", None)
+    reporter = getattr(sink, "report", None)
+    # The eager JSON string can be skipped only when every ``.json`` consumer is streamed:
+    # the artifact (``artifact_stream``) and, when the sink has one, ``report`` (which
+    # needs ``streams_json``). A sink with only one of the two keeps the eager path, so it
+    # can never publish an empty ``report.json`` (CON-87 review B3).
+    stream_json = (
+        seam.renderer is None and callable(artifact_stream) and (reporter is None or streams_json)
+    )
+    renderer = seam.renderer or DefaultRenderer(assembled.context, include_json=not stream_json)
+    rendered = renderer.render(assembled.result, previous_comment=previous)
     outcome: PublishOutcome = "skipped"
     note: str | None = None
     if posts_comment or uploads_sarif:
@@ -84,7 +95,13 @@ def publish(
         )
     # The two artifacts and the four GITHUB_OUTPUT values (I-9, AC-N3.13). An unwritten artifact
     # reports "" into its output rather than omitting the output, so a run always sets all four.
-    report = sink.artifact(name="report.json", data=rendered.json.encode("utf-8"))
+    if stream_json and callable(artifact_stream):
+        report = artifact_stream(
+            name="report.json",
+            write=lambda write: write_report_json(assembled.result, write),
+        )
+    else:
+        report = sink.artifact(name="report.json", data=rendered.json.encode("utf-8"))
     sarif_file = (
         sink.artifact(name="results.sarif", data=rendered.sarif.encode("utf-8"))
         if rendered.sarif is not None
@@ -104,9 +121,14 @@ def publish(
     # stdout and (when ``--output`` is given) to the output file.  Other
     # sinks (ActionSinks) do not implement ``report`` — the duck-typing
     # guard keeps this branch a no-op for action entries.
-    reporter = getattr(sink, "report", None)
     if reporter is not None:
-        reporter(rendered)
+        if stream_json:
+            reporter(
+                rendered,
+                json_writer=lambda write: write_report_json(assembled.result, write),
+            )
+        else:
+            reporter(rendered)
     return Published(outcome=outcome, note=note, rendered_comment=rendered.comment)
 
 

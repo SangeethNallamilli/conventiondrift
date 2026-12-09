@@ -456,6 +456,80 @@ def test_artifact_overwrites_an_existing_file(tmp_path: Path) -> None:
     assert path is not None and path.read_bytes() == b"two"
 
 
+def test_artifact_stream_replaces_the_report_only_after_the_last_chunk(tmp_path: Path) -> None:
+    """CON-87 review B2: the streamed report is atomic and leaves no temporary behind."""
+    root = _temp(tmp_path)
+    directory = root / ARTIFACT_DIR
+    directory.mkdir(mode=0o700)
+    report = directory / "report.json"
+    report.write_bytes(b"old report")
+    sink = EnvSinks({TEMP_ENV: str(root)})
+
+    def write(chunk_to_sink: Callable[[bytes], None]) -> None:
+        chunk_to_sink(b'{"schema":')
+        chunk_to_sink(b' "conventiondrift-report/1"}\n')
+
+    path = sink.artifact_stream(name="report.json", write=write)
+    assert path == report
+    assert report.read_bytes() == b'{"schema": "conventiondrift-report/1"}\n'
+    assert [entry.name for entry in directory.iterdir()] == ["report.json"]
+
+
+def test_artifact_stream_leaves_no_partial_report_on_a_serializer_error(tmp_path: Path) -> None:
+    """A serializer exception fails the run instead of publishing a truncated artifact."""
+    root = _temp(tmp_path)
+    directory = root / ARTIFACT_DIR
+    directory.mkdir(mode=0o700)
+    report = directory / "report.json"
+    report.write_bytes(b"old report")
+    sink = EnvSinks({TEMP_ENV: str(root)})
+
+    def write(chunk_to_sink: Callable[[bytes], None]) -> None:
+        chunk_to_sink(b'{"schema":')
+        raise ValueError("nan is not JSON")
+
+    with pytest.raises(ValueError, match="nan is not JSON"):
+        sink.artifact_stream(name="report.json", write=write)
+    assert report.read_bytes() == b"old report"  # the previous report is untouched
+    assert [entry.name for entry in directory.iterdir()] == ["report.json"]  # no temp left
+
+
+def test_artifact_stream_refuses_a_symlinked_report(tmp_path: Path) -> None:
+    """The atomic rename must never publish over a link planted at the artifact name."""
+    root = _temp(tmp_path)
+    directory = root / ARTIFACT_DIR
+    directory.mkdir(mode=0o700)
+    target = tmp_path / "target.json"
+    target.write_bytes(b"kept")
+    try:
+        (directory / "report.json").symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available here")
+
+    def write(chunk_to_sink: Callable[[bytes], None]) -> None:
+        chunk_to_sink(b"{}")
+
+    assert EnvSinks({TEMP_ENV: str(root)}).artifact_stream(name="report.json", write=write) is None
+    assert target.read_bytes() == b"kept"
+
+
+def test_artifact_stream_refuses_a_non_regular_report(tmp_path: Path) -> None:
+    """A folder at the artifact name is refused before any temporary file is made."""
+    root = _temp(tmp_path)
+    directory = root / ARTIFACT_DIR
+    directory.mkdir(mode=0o700)
+    (directory / "report.json").mkdir()
+    calls: list[bytes] = []
+
+    def write(chunk_to_sink: Callable[[bytes], None]) -> None:
+        chunk_to_sink(b"{}")
+        calls.append(b"{}")
+
+    assert EnvSinks({TEMP_ENV: str(root)}).artifact_stream(name="report.json", write=write) is None
+    assert calls == []  # the writer never ran
+    assert [entry.name for entry in directory.iterdir()] == ["report.json"]
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="POSIX FIFOs")
 def test_artifact_refuses_a_fifo_without_blocking(tmp_path: Path) -> None:
     """CON-73 review 1: a FIFO in place of the artifact must be refused, never block the open."""

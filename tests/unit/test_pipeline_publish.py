@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from conventiondrift.model import Outputs, Result
 from conventiondrift.pipeline.assemble import Assembled
 from conventiondrift.pipeline.builders import render_context, window_for
 from conventiondrift.pipeline.publish import publish
+from conventiondrift.render.jsonreport import REPORT_SCHEMA, render_json
 
 
 @dataclass
@@ -218,3 +220,201 @@ def test_the_factory_falls_back_to_github_api_url_when_no_override_is_set() -> N
         {"GITHUB_API_URL": "https://api.github.example", "GITHUB_TOKEN": "tok"},
     )
     assert seen == [("https://api.github.example", "tok")]
+
+
+# --- the streaming JSON seam (CON-87 review B3 and the high follow-up) -----------------------
+
+
+class ArtifactSink(Sinks):
+    """``Sinks`` that also records the ``report.json`` bytes it was handed."""
+
+    def __init__(self, order: Order) -> None:
+        super().__init__(order)
+        self.report_bytes: bytes | None = None
+
+    def artifact(self, *, name: str, data: bytes) -> Path | None:
+        self.order.calls.append(f"artifact:{name}")
+        if name == "report.json":
+            self.report_bytes = data
+        return Path("artifact-dir") / name
+
+
+class StreamingSink(ArtifactSink):
+    """An Action-shaped sink: it can stream the report artifact, with no ``report`` method."""
+
+    def artifact_stream(
+        self, *, name: str, write: Callable[[Callable[[bytes], None]], None]
+    ) -> Path | None:
+        self.order.calls.append(f"artifact-stream:{name}")
+        chunks: list[bytes] = []
+        write(chunks.append)
+        self.report_bytes = b"".join(chunks)
+        return Path("artifact-dir") / name
+
+
+class StreamsJsonOnly(ArtifactSink):
+    """The B3 duck sink: it claims ``streams_json`` but has no ``artifact_stream``."""
+
+    streams_json = True
+
+
+class ReportingSink(StreamingSink):
+    """A CLI-shaped sink: it can stream the artifact and its ``report`` output."""
+
+    streams_json = True
+
+    def __init__(self, order: Order) -> None:
+        super().__init__(order)
+        self.reported: bytes | None = None
+        self.rendered: Rendered | None = None
+        self.json_writer_used = False
+
+    def report(self, rendered: Rendered, *, json_writer: Callable[..., None] | None = None) -> None:
+        self.order.calls.append("report")
+        self.rendered = rendered
+        self.json_writer_used = json_writer is not None
+        if json_writer is not None:
+            chunks: list[bytes] = []
+            json_writer(chunks.append)
+            self.reported = b"".join(chunks)
+
+
+class ReportOnlySink(ArtifactSink):
+    """A sink with ``report`` but no streaming, so the eager JSON must reach it."""
+
+    def __init__(self, order: Order) -> None:
+        super().__init__(order)
+        self.rendered: Rendered | None = None
+        self.json_writer_used = False
+
+    def report(self, rendered: Rendered, *, json_writer: Callable[..., None] | None = None) -> None:
+        self.rendered = rendered
+        self.json_writer_used = json_writer is not None
+
+
+def test_publish_streams_the_report_artifact_when_the_sink_can_stream() -> None:
+    order = Order()
+    sink = StreamingSink(order)
+    assembled = _assembled()
+    publish(
+        assembled,
+        env={},
+        repo="o/r",
+        pr_number=1,
+        run_head_sha="b" * 40,
+        sarif_commit_sha="c" * 40,
+        sarif_ref="refs/pull/1/merge",
+        client=Client(order),
+        sinks=sink,
+        components=Components(),
+    )
+    assert "artifact-stream:report.json" in order.calls
+    assert "artifact:report.json" not in order.calls  # not the eager copy
+    assert sink.report_bytes is not None
+    assert sink.report_bytes == render_json(assembled.result).encode("utf-8")
+    assert json.loads(sink.report_bytes)["schema"] == REPORT_SCHEMA
+
+
+def test_publish_uses_the_eager_report_for_a_non_streaming_sink() -> None:
+    order = Order()
+    sink = ArtifactSink(order)
+    assembled = _assembled()
+    publish(
+        assembled,
+        env={},
+        repo="o/r",
+        pr_number=1,
+        run_head_sha="b" * 40,
+        sarif_commit_sha="c" * 40,
+        sarif_ref="refs/pull/1/merge",
+        client=Client(order),
+        sinks=sink,
+        components=Components(),
+    )
+    assert "artifact:report.json" in order.calls
+    assert sink.report_bytes == render_json(assembled.result).encode("utf-8")
+
+
+def test_a_streams_json_only_sink_still_publishes_a_full_report() -> None:
+    """B3: claiming ``streams_json`` without ``artifact_stream`` must not yield 0 bytes."""
+    order = Order()
+    sink = StreamsJsonOnly(order)
+    assembled = _assembled()
+    publish(
+        assembled,
+        env={},
+        repo="o/r",
+        pr_number=1,
+        run_head_sha="b" * 40,
+        sarif_commit_sha="c" * 40,
+        sarif_ref="refs/pull/1/merge",
+        client=Client(order),
+        sinks=sink,
+        components=Components(),
+    )
+    assert sink.report_bytes
+    assert json.loads(sink.report_bytes)["schema"] == REPORT_SCHEMA
+    assert sink.report_bytes == render_json(assembled.result).encode("utf-8")
+
+
+def test_publish_streams_the_report_to_a_reporting_sink() -> None:
+    """A CLI-shaped sink gets ``json_writer`` and the exact bytes, not ``rendered.json``."""
+    order = Order()
+    sink = ReportingSink(order)
+    assembled = _assembled()
+    publish(
+        assembled,
+        env={},
+        repo="o/r",
+        pr_number=1,
+        run_head_sha="b" * 40,
+        sarif_commit_sha="c" * 40,
+        sarif_ref="refs/pull/1/merge",
+        client=Client(order),
+        sinks=sink,
+        components=Components(),
+    )
+    assert sink.json_writer_used
+    assert sink.reported == render_json(assembled.result).encode("utf-8")
+    assert sink.reported == sink.report_bytes
+
+
+def test_a_report_only_sink_gets_the_eager_json() -> None:
+    """No ``artifact_stream`` means ``streams_json`` alone cannot disable the eager string."""
+    order = Order()
+    sink = ReportOnlySink(order)
+    assembled = _assembled()
+    publish(
+        assembled,
+        env={},
+        repo="o/r",
+        pr_number=1,
+        run_head_sha="b" * 40,
+        sarif_commit_sha="c" * 40,
+        sarif_ref="refs/pull/1/merge",
+        client=Client(order),
+        sinks=sink,
+        components=Components(),
+    )
+    assert not sink.json_writer_used
+    assert sink.rendered is not None
+    assert sink.rendered.json == render_json(assembled.result)
+
+
+def test_a_custom_renderer_keeps_the_eager_json_path_even_for_a_streaming_sink() -> None:
+    order = Order()
+    sink = StreamingSink(order)
+    publish(
+        _assembled(),
+        env={},
+        repo="o/r",
+        pr_number=1,
+        run_head_sha="b" * 40,
+        sarif_commit_sha="c" * 40,
+        sarif_ref="refs/pull/1/merge",
+        client=Client(order),
+        sinks=sink,
+        components=Components(renderer=Renderer(order)),
+    )
+    assert "artifact-stream:report.json" not in order.calls
+    assert sink.report_bytes == b"{}"  # the custom renderer's rendered.json
