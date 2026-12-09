@@ -21,6 +21,7 @@ import os
 import re
 import stat
 import sys
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Final, cast
@@ -104,6 +105,25 @@ def _no_link_before_open(path: str, *, nofollow: int) -> bool:
     return not getattr(st, "st_file_attributes", 0) & REPARSE_POINT
 
 
+def _artifact_target_replaceable(path: Path) -> bool:
+    """False when ``path`` exists and is not a plain regular file (CON-87 review B2).
+
+    The streaming writer replaces ``path`` with ``os.replace`` after the last chunk. A
+    missing path is fine; an existing regular file is replaced atomically; a symlink,
+    reparse point, FIFO or folder is refused, so the atomic rename can never publish over a
+    link someone planted at the artifact name.
+    """
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & REPARSE_POINT:
+        return False
+    return stat.S_ISREG(st.st_mode)
+
+
 def _write_file(
     path: str,
     data: bytes,
@@ -136,6 +156,7 @@ def _write_file_stream(
     nofollow: int,
     mode: str,
     permission: int,
+    raise_value_error: bool = False,
 ) -> bool:
     """Write ``data`` to ``path`` as a regular file; False if it was refused.
 
@@ -145,6 +166,12 @@ def _write_file_stream(
     ``_no_link_before_open`` runs first. The descriptor is closed on every path, including a
     failed ``fdopen``; a write that fails part-way can leave a truncated file, and the caller
     reports that through its return value.
+
+    An ``OSError`` from ``write`` is a refused destination. A ``ValueError`` is a refused
+    destination too, unless ``raise_value_error`` is set: the summary and outputs writers
+    keep the fallback contract, while the streamed report must let a serializer
+    ``ValueError`` fail the run instead of looking like a refused sink (CON-87 review B2).
+    Any other exception always propagates.
     """
     if not _no_link_before_open(path, nofollow=nofollow):
         return False
@@ -167,7 +194,11 @@ def _write_file_stream(
     try:
         with target:
             write(target)
-    except (OSError, ValueError):  # the context manager has closed the descriptor
+    except OSError:  # the context manager has closed the descriptor
+        return False
+    except ValueError:
+        if raise_value_error:
+            raise
         return False
     return True
 
@@ -314,13 +345,18 @@ class EnvSinks:
         ``write`` receives the sink callable: it must write every chunk before returning.
         None means the artifact was refused or there is no ``RUNNER_TEMP``, exactly as
         :meth:`artifact`.
+
+        The bytes go to a temporary file in the same directory and are renamed into place
+        only after the last chunk, so a serializer or write failure never leaves a truncated
+        ``report.json`` and never returns a path to one (CON-87 review B2). A serializer
+        exception propagates: it fails the run instead of looking like a refused sink.
         """
         if not _ARTIFACT_NAME.fullmatch(name):
             return None
-        temp = self._env.get(TEMP_ENV)
-        if not temp:
+        temp_root = self._env.get(TEMP_ENV)
+        if not temp_root:
             return None
-        root = Path(temp) / ARTIFACT_DIR
+        root = Path(temp_root) / ARTIFACT_DIR
         try:
             root.mkdir(mode=0o700, exist_ok=True)
             info = os.lstat(root)
@@ -329,6 +365,14 @@ class EnvSinks:
         if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
             return None
         path = root / name
+        if not _artifact_target_replaceable(path):
+            return None
+        try:
+            fd, temp_name = tempfile.mkstemp(dir=root, prefix=f".{name}.", suffix=".tmp")
+        except OSError:
+            return None
+        os.close(fd)
+        temporary = Path(temp_name)
 
         def stream_to(target: BinaryIO) -> None:
             def chunk_to_sink(chunk: bytes) -> None:
@@ -336,15 +380,22 @@ class EnvSinks:
 
             write(chunk_to_sink)
 
-        if not _write_file_stream(
-            str(path),
-            stream_to,
-            flags=self._artifact_flags,
-            nofollow=self._nofollow,
-            mode="wb",
-            permission=0o600,
-        ):
-            return None
+        try:
+            if not _write_file_stream(
+                str(temporary),
+                stream_to,
+                flags=self._artifact_flags,
+                nofollow=self._nofollow,
+                mode="wb",
+                permission=0o600,
+                raise_value_error=True,
+            ):
+                return None
+            os.replace(temporary, path)
+        finally:
+            # Gone after a successful replace; removed on refusal or on a propagated
+            # serializer error, so no temp file survives a failed run.
+            temporary.unlink(missing_ok=True)
         return path
 
 

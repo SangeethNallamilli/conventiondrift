@@ -197,6 +197,11 @@ class Sinks(SummarySink, Protocol):
     ``publish`` keeps C12's contract: HTTP errors are returned, never raised.
     """
 
+    # Optional streaming capability (CON-87): ``streams_json: bool`` means ``report`` can
+    # take ``json_writer``, and ``artifact_stream(name=..., write=...)`` writes an artifact
+    # chunk by chunk. ``publish`` uses them only together, so a sink with just one keeps the
+    # eager ``rendered.json`` path and ``report.json`` is never empty (review B3).
+
     def publish(
         self,
         *,

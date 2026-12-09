@@ -12,7 +12,9 @@ to the CLI path when ``--format`` / ``--output`` are not involved.
 
 from __future__ import annotations
 
+import os
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
@@ -108,7 +110,12 @@ class CliSinks:
         self._write_side_files(rendered, parsed)
 
     def _write_json_stream(self, json_writer: object, output_path: str | None) -> None:
-        """Stream the JSON chunks once, to stdout and ``--output`` as they arrive."""
+        """Stream the JSON chunks once, to stdout and ``--output`` as they arrive.
+
+        ``--output`` is written to a temporary file in the same directory and renamed into
+        place only after the last chunk, so a serializer error never leaves a truncated
+        output file (CON-87 review B2). The exception still propagates and the CLI fails.
+        """
         if output_path is None:
 
             def stdout_only(chunk: bytes) -> None:
@@ -116,13 +123,23 @@ class CliSinks:
 
             json_writer(stdout_only)  # type: ignore[operator]
             return
-        with Path(output_path).open("wb") as target:
+        target_path = Path(output_path)
+        fd, temp_name = tempfile.mkstemp(
+            dir=target_path.parent, prefix=f".{target_path.name}.", suffix=".tmp"
+        )
+        os.close(fd)
+        temporary = Path(temp_name)
+        try:
+            with temporary.open("wb") as target:
 
-            def both(chunk: bytes) -> None:
-                self._stdout.write(chunk.decode("ascii"))
-                target.write(chunk)
+                def both(chunk: bytes) -> None:
+                    self._stdout.write(chunk.decode("ascii"))
+                    target.write(chunk)
 
-            json_writer(both)  # type: ignore[operator]
+                json_writer(both)  # type: ignore[operator]
+            os.replace(temporary, target_path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def _write_side_files(self, rendered: Rendered, parsed: ParsedArgs) -> None:
         """``--comment-out`` and ``--summary-out``, shared by both report paths."""

@@ -71,8 +71,15 @@ def publish(
     sink = sinks if sinks is not None else (seam.sinks or _sinks(seam, env, github))
     streams_json = bool(getattr(sink, "streams_json", False))
     artifact_stream = getattr(sink, "artifact_stream", None)
-    use_stream = seam.renderer is None and (streams_json or callable(artifact_stream))
-    renderer = seam.renderer or DefaultRenderer(assembled.context, include_json=not use_stream)
+    reporter = getattr(sink, "report", None)
+    # The eager JSON string can be skipped only when every ``.json`` consumer is streamed:
+    # the artifact (``artifact_stream``) and, when the sink has one, ``report`` (which
+    # needs ``streams_json``). A sink with only one of the two keeps the eager path, so it
+    # can never publish an empty ``report.json`` (CON-87 review B3).
+    stream_json = (
+        seam.renderer is None and callable(artifact_stream) and (reporter is None or streams_json)
+    )
+    renderer = seam.renderer or DefaultRenderer(assembled.context, include_json=not stream_json)
     rendered = renderer.render(assembled.result, previous_comment=previous)
     outcome: PublishOutcome = "skipped"
     note: str | None = None
@@ -88,7 +95,7 @@ def publish(
         )
     # The two artifacts and the four GITHUB_OUTPUT values (I-9, AC-N3.13). An unwritten artifact
     # reports "" into its output rather than omitting the output, so a run always sets all four.
-    if use_stream and callable(artifact_stream):
+    if stream_json and callable(artifact_stream):
         report = artifact_stream(
             name="report.json",
             write=lambda write: write_report_json(assembled.result, write),
@@ -114,9 +121,8 @@ def publish(
     # stdout and (when ``--output`` is given) to the output file.  Other
     # sinks (ActionSinks) do not implement ``report`` — the duck-typing
     # guard keeps this branch a no-op for action entries.
-    reporter = getattr(sink, "report", None)
     if reporter is not None:
-        if use_stream and streams_json:
+        if stream_json:
             reporter(
                 rendered,
                 json_writer=lambda write: write_report_json(assembled.result, write),

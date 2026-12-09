@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from itertools import islice
 from typing import Final, TypeAlias
 
 from conventiondrift import __version__
@@ -93,6 +94,8 @@ class _StreamRows:
         return iter(self._factory())
 
 
+# The two caches below live for the process: the writer is single-run and single-threaded,
+# and the small caps bound their entry count, not their bytes. Do not reuse a thread.
 _STRING_CACHE: dict[str, bytes] = {}
 _CACHE_LIMIT: Final = 100_000
 
@@ -108,11 +111,24 @@ def _string_bytes(value: str) -> bytes:
     return encoded
 
 
-def _scalar_bytes(value: JsonValue) -> bytes:
+def _scalar_bytes(value: object) -> bytes:
     return json.dumps(value, ensure_ascii=True, allow_nan=False).encode("ascii")
 
 
+def _site_scalar_bytes(value: object) -> bytes:
+    """One site scalar exactly as ``json.dumps`` writes it (CON-87 review B1).
+
+    A string keeps the path cache; every other value goes through ``_scalar_bytes``. So a
+    ``bool`` is ``true``/``false`` (not ``True``/``False``), ``None`` is ``null``, a string
+    is quoted, and NaN raises where the eager path raises.
+    """
+    return _string_bytes(value) if isinstance(value, str) else _scalar_bytes(value)
+
+
 def _site_template(item_level: int) -> bytes:
+    # Keep these keys in step with _site and model.Site/SiteResult. The streaming writer
+    # emits directly from SiteResult, so a field added to _site alone would change the
+    # eager bytes; the byte-identity test fails loudly if either side drifts.
     key_indent = b" " * (2 * (item_level + 1))
     close_indent = b" " * (2 * item_level)
     return (
@@ -143,14 +159,13 @@ def _site_bytes(item: SiteResult, item_level: int) -> bytes:
     if template is None:
         template = _SITE_TEMPLATES[item_level] = _site_template(item_level)
     site = item.site
-    recent = item.recent
     return template % (
-        str(site.col).encode(),
-        _string_bytes(site.file),
-        b"true" if item.follows else b"false",
-        str(site.line).encode(),
-        b"null" if site.option is None else _string_bytes(site.option),
-        b"null" if recent is None else (b"true" if recent else b"false"),
+        _site_scalar_bytes(site.col),
+        _site_scalar_bytes(site.file),
+        _site_scalar_bytes(item.follows),
+        _site_scalar_bytes(site.line),
+        _site_scalar_bytes(site.option),
+        _site_scalar_bytes(item.recent),
     )
 
 
@@ -177,7 +192,7 @@ def _iter_json(value: object, level: int) -> Iterator[bytes]:
     if isinstance(value, (list, tuple)):
         yield from _iter_sequence(value, level)
         return
-    yield _scalar_bytes(value)  # type: ignore[arg-type]
+    yield _scalar_bytes(value)
 
 
 def _iter_mapping(value: Mapping[str, object], level: int) -> Iterator[bytes]:
@@ -234,7 +249,7 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
     yield b"\n"
     yield inner
     yield _site_bytes(sites[0], item_level)
-    for item in sites[1:]:
+    for item in islice(sites, 1, None):
         yield b",\n"
         yield inner
         yield _site_bytes(item, item_level)

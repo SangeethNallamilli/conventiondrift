@@ -12,7 +12,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
-from typing import Any, get_args
+from typing import Any, cast, get_args
 
 import pytest
 from render_support import (
@@ -588,3 +588,32 @@ def test_streamed_report_is_byte_identical_to_render_json() -> None:
     write_report_json(value, chunks.append)
 
     assert b"".join(chunks) == render_json(value).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, False, 0, -7, None, 1.5, float("nan"), "5", "\ud800"],
+    ids=["true", "false", "zero", "negative", "none", "float", "nan", "numeric-str", "surrogate"],
+)
+def test_streamed_site_scalars_match_the_eager_encoder(value: object) -> None:
+    """Every site scalar follows ``json.dumps``, so no ``True`` or ``nan`` can reach I-9.
+
+    ``Site.col`` and ``Site.line`` are annotated ``int``, but Python accepts any value at
+    runtime and ``bool`` is type-valid as an ``int``. The streaming writer must emit the
+    eager bytes for every accepted value, or raise exactly where the eager path raises
+    (CON-87 review B1).
+    """
+    scalar = cast("Any", value)
+    res = result(
+        [item(head=side(1, 3, sites=(site("src/a.py", scalar, scalar, "requests", follows=True),)))]
+    )
+    chunks: list[bytes] = []
+    try:
+        expected = render_json(res).encode("utf-8")
+    except ValueError as exc:
+        with pytest.raises(type(exc)):
+            write_report_json(res, chunks.append)
+    else:
+        write_report_json(res, chunks.append)
+        assert b"".join(chunks) == expected
+        json.loads(expected)  # a bool or NaN would have produced invalid JSON
