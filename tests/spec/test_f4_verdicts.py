@@ -1,9 +1,10 @@
-"""AC-F4.9, AC-F4.11, AC-F4.14 and AC-E.7 through the real Action entrypoint.
+"""AC-F4.7, F4.9, F4.10, F4.11, F4.12, F4.13, F4.14 and AC-E.7 through the real entrypoints.
 
-Every case drives ``action.main`` against a real-git fixture (explicit committer dates) and
-reads the runner's own surfaces: the JSON report artifact, the step summary, the workflow
-commands on stdout and the fake GitHub API writes. The F4.11 cases run in the depth-1
-checkout that ``actions/checkout`` leaves behind (CON-92).
+Every case drives ``action.main`` (or the real ``cli_main`` for F4.10) against a real-git
+fixture (explicit committer dates) and reads the runner's own surfaces: the JSON report
+artifact, the step summary, the workflow commands on stdout and the fake GitHub API
+writes. The F4.11 cases run in the depth-1 checkout that ``actions/checkout`` leaves
+behind (CON-92).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import pytest
 
 from conventiondrift import action
 from conventiondrift.checkers import registry
+from conventiondrift.cli import main as cli_main
 from conventiondrift_testkit import FaultyComponent, replace_checker
 from conventiondrift_testkit.fake_gh import FakeGitHub
 from fixtures import builders as fx
@@ -128,6 +130,72 @@ def test_ac_f4_9_only_stale_warns(tmp_path: Path) -> None:
         text = facts["rules"][key]["text"]
         bullet = next(line for line in summary_lines if text in line)
         assert facts["head_verdicts"][key] in bullet, bullet
+
+
+# --- AC-F4.7 ---------------------------------------------------------------------------------
+
+
+def test_ac_f4_7_insufficient_no_warning(tmp_path: Path) -> None:
+    """SPEC AC-F4.7: four contradicting sites are Insufficient data and must not warn."""
+    fixture = fx.f4_7_four_vs_five_sites(tmp_path, sites=4)
+    code, summary, report, fake, stdout, _artifacts = _run(
+        tmp_path / "run",
+        fixture.repo.path,
+        payload=fixture.pr.event_payload(repo_full_name="octo/demo") if fixture.pr else None,
+    )
+
+    assert code == 0, summary
+    rule = _rules(report)[fixture.facts["rule_id"]]
+    assert rule["head"]["verdict"] == fixture.facts["verdict"]
+    assert rule["head"]["overall"]["relevant"] == 4
+    assert rule["head"]["overall"]["following"] == 0
+    # Only Stale warns (AC-F4.9): Insufficient data posts no comment and no annotation.
+    assert _warnings(stdout) == []
+    assert fake.comment_bodies() == []
+    assert fake.writes() == []
+
+
+# --- AC-F4.10 --------------------------------------------------------------------------------
+
+
+def test_ac_f4_10_custom_thresholds_cli(tmp_path: Path) -> None:
+    """SPEC AC-F4.10: the config file's thresholds and min-sites apply through the CLI."""
+    fixture = fx.f4_10_custom_config(tmp_path)
+    assert fixture.pr is not None
+    out = tmp_path / "report.json"
+    code = cli_main(
+        [
+            "check",
+            "--repo",
+            str(fixture.repo.path),
+            "--base",
+            fixture.pr.base_tip,
+            "--head",
+            fixture.pr.head,
+            "--format",
+            "json",
+            "--output",
+            str(out),
+        ]
+    )
+
+    assert code == 0
+    report = json.loads(out.read_text(encoding="utf-8"))
+    rule = _rules(report)[fixture.facts["rule_id"]]
+    assert rule["head"]["verdict"] == fixture.facts["custom_verdict"]
+    assert (
+        rule["head"]["overall"]["following"],
+        rule["head"]["overall"]["relevant"],
+    ) == fixture.facts["overall"]
+    assert (
+        rule["head"]["recent"]["following"],
+        rule["head"]["recent"]["relevant"],
+    ) == fixture.facts["recent"]
+    assert report["policy"]["notes"] == []
+    assert report["window"]["days"] == fixture.facts["history_days"]
+    # The same four sites are Insufficient data under the default min-sites of 5, so the
+    # Stale verdict above proves the parsed config, not a hand-built Thresholds object.
+    assert rule["head"]["verdict"] != fixture.facts["default_verdict"]
 
 
 # --- AC-F4.11 --------------------------------------------------------------------------------
@@ -244,6 +312,59 @@ def test_ac_f4_11_nonshallow_head_only_uses_overall_only(tmp_path: Path) -> None
     assert rule["head"]["recent"] is None
     assert rule["head"]["recent_unavailable_reason"] == "no history"
     assert all(item["head"]["recent"] is None for item in report["rules"])
+
+
+# --- AC-F4.12 --------------------------------------------------------------------------------
+
+
+def test_ac_f4_12_shallow_verdicts(tmp_path: Path) -> None:
+    """SPEC AC-F4.12: shallow head-only is 10% Stale and 30% Contested, never Migrating."""
+    fixture = fx.f4_11_shallow_clone(tmp_path, "pr_head_in_clone")
+    assert fixture.checkout is not None and fixture.event_path is not None
+    code, summary, report, _fake, _stdout, _artifacts = _run(
+        tmp_path / "run",
+        fixture.checkout.path,
+        payload=json.loads(fixture.event_path.read_text(encoding="utf-8")),
+    )
+
+    assert code == 0, summary
+    assert report["mode"] == "head-only"
+    assert report["window"]["available"] is False
+    rules = _rules(report)
+    assert rules["AGENTS.md:1"]["head"]["verdict"] == "Stale"  # 1 of 11, about 9%
+    assert rules["AGENTS.md:2"]["head"]["verdict"] == "Contested"  # 3 of 10, 30%
+    for rule in report["rules"]:
+        assert rule["head"]["recent"] is None
+        assert rule["head"]["verdict"] != "Migrating"
+
+
+# --- AC-F4.13 --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["10%", "30%"], ids=["10%", "30%"])
+def test_ac_f4_13_empty_window_note(tmp_path: Path, case: str) -> None:
+    """SPEC AC-F4.13: an empty recent window uses overall only and says so in the summary."""
+    fixture = fx.f4_13_old_history(tmp_path)
+    expected = fixture.facts["rules"][case]
+    text = {"10%": "Use logging, not print.", "30%": "Use requests for HTTP calls."}[case]
+    code, summary, report, _fake, _stdout, _artifacts = _run(
+        tmp_path / case,
+        fixture.repo.path,
+        payload=fixture.pr.event_payload(repo_full_name="octo/demo") if fixture.pr else None,
+    )
+
+    assert code == 0, summary
+    assert report["window"]["available"] is True
+    rule = _rules(report)[expected["id"]]
+    assert rule["head"]["verdict"] == expected["verdict"]
+    assert (
+        rule["head"]["overall"]["following"],
+        rule["head"]["overall"]["relevant"],
+    ) == expected["overall"]
+    assert rule["head"]["recent"] is None
+    assert rule["head"]["recent_unavailable_reason"] == fixture.facts["recent_unavailable_reason"]
+    bullet = next(line for line in summary.splitlines() if text in line)
+    assert "recent not available (no relevant sites in the window)" in bullet
 
 
 # --- AC-F4.14 --------------------------------------------------------------------------------
