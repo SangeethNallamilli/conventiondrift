@@ -13,6 +13,7 @@ from typing import Literal, cast
 import pytest
 
 from conventiondrift.checkers import registry
+from conventiondrift.checkers.pool import Analysis
 from conventiondrift.components import (
     ChangedFile,
     Components,
@@ -23,6 +24,7 @@ from conventiondrift.components import (
     TreeEntry,
 )
 from conventiondrift.core import RunContext, run
+from conventiondrift.discover import Discovery
 from conventiondrift.model import (
     CheckerId,
     HistoryResult,
@@ -30,11 +32,15 @@ from conventiondrift.model import (
     PyFile,
     Result,
     Side,
+    SkippedFile,
     TrackedState,
     Window,
 )
 from conventiondrift.pipeline.args import ParsedArgs
 from conventiondrift.pipeline.assemble import Assembled
+from conventiondrift.pipeline.runner import _report_skipped
+from conventiondrift.render.context import RenderContext
+from conventiondrift.render.summary import render_summary
 from conventiondrift.rules.mapping import RuleExtractor
 
 SHA_BASE = "a" * 40
@@ -215,8 +221,8 @@ class Renderer:
         return Rendered("comment body", "summary body", (), "{}", "{}", "text")
 
 
-def _run(*, fail_on: str) -> tuple[int, Client, Sinks, Renderer]:
-    git = TwoRevGit()
+def _run(*, fail_on: str, git: TwoRevGit | None = None) -> tuple[int, Client, Sinks, Renderer]:
+    git = TwoRevGit() if git is None else git
     client, sinks, renderer = Client(), Sinks(), Renderer()
     components = Components(
         git_reader=lambda _root: git,
@@ -435,14 +441,14 @@ def test_a_failed_checker_is_reported_and_gates_under_a_gating_mode() -> None:
     assert [e.component for e in renderer.result.internal_errors] == ["checker:http-client"]
 
 
-def test_a_failed_checker_does_not_fail_an_ungated_run_but_is_still_reported() -> None:
+def test_a_failed_checker_fails_an_ungated_run_and_is_still_reported() -> None:
     code, renderer = _with_history(
         TwoRevGit(),
         fail_on="none",
         history=HistoryDouble(),
         checkers={"http-client": BrokenChecker()},
     )
-    assert code == 0  # fail-on none always exits 0, with the Internal error section
+    assert code == 3  # CON-78: an internal error exits 3 even under fail-on none
     assert renderer.result is not None
     assert renderer.result.internal_errors
 
@@ -473,6 +479,67 @@ def test_scan_mode_reports_the_working_tree_and_never_comments(tmp_path: Path) -
     assert [f.path for f in renderer.result.instruction_files] == ["AGENTS.md"]
     assert sinks.captured is not None
     assert sinks.captured.stale_count == 1  # the working tree contradicts the rule
+
+
+class BrokenHeadGit(TwoRevGit):
+    """The head tree has a file that does not parse (AC-E.14 / AC-F3.13)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.files[SHA_HEAD]["src/broken.py"] = b"def f(:\n    pass\n"
+
+
+def _summary_context() -> RenderContext:
+    return RenderContext(
+        mode="scan",
+        analyzed_sha=SHA_HEAD,
+        head_kind=None,
+        read_only_reason=None,
+        analyzer_python="3.11.7",
+        policy_source="head",
+        window_anchor=None,
+        python_files_found=True,
+    )
+
+
+def test_a_file_that_fails_to_parse_is_listed_under_skipped_files() -> None:
+    """AC-E.14: the parser skip reaches ``Result.skipped_files`` and the summary heading."""
+    code, _client, _sinks, renderer = _run(fail_on="none", git=BrokenHeadGit())
+    assert code == 0
+    assert renderer.result is not None
+    assert renderer.result.skipped_files == (SkippedFile("src/broken.py", "syntax error"),)
+    body = render_summary(renderer.result, _summary_context())
+    assert body.count("## Skipped files") == 1
+    assert "`src/broken.py`" in body
+
+
+def test_skipped_files_name_a_path_once_with_the_current_reason() -> None:
+    """The merge rule: one entry per path.
+
+    The reason that survives is the implementation's current choice (discovery's, because it
+    is listed first), not a SPEC requirement; the merge only promises one entry per path.
+    """
+    discovery = Discovery(
+        instruction_files=(),
+        py_files=(),
+        manifest_files=(),
+        entry_points=frozenset(),
+        skipped=(SkippedFile("src/x.py", "not decodable"),),
+        notes=(),
+    )
+    analysis = Analysis(
+        py_sites={},
+        manifest_sites={},
+        skipped=(
+            SkippedFile("src/x.py", "syntax error"),
+            SkippedFile("src/y.py", "syntax error"),
+        ),
+        failed=(),
+    )
+    assert _report_skipped(discovery, analysis) == (
+        SkippedFile("src/x.py", "not decodable"),
+        SkippedFile("src/y.py", "syntax error"),
+    )
 
 
 class PreExistingGit(TwoRevGit):

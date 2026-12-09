@@ -37,6 +37,7 @@ import os
 import re
 import stat
 import tokenize
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, Protocol
@@ -61,6 +62,7 @@ __all__ = [
     "WALK_MAX_DEPTH",
     "WALK_MAX_ENTRIES",
     "AlwaysExcluded",
+    "DirFdCache",
     "EntryKind",
     "FileKind",
     "PathOrigin",
@@ -390,6 +392,101 @@ def _open_dir_fd(root_real: str, parts: list[str]) -> int:
         os.close(dir_fd)
 
 
+class DirFdCache:
+    """Bounded cache of open folder handles for one scan-mode discovery pass (CON-77).
+
+    A scan reads every ``.py`` file the walk kept. Opening each file's folder chain
+    again for each read (``_open_dir_fd``) cost about 40% of the near-cap discovery
+    stage: on the B10k A-3 #7 set, 20,183 reads made about 146,000 ``os.open`` calls.
+
+    Each handle is opened exactly as :func:`_open_dir_fd` opens it: ``lstat`` then
+    ``O_NOFOLLOW`` on every component, relative to its parent's handle. A handle is
+    **revalidated on every use**, never served stale: the folder path is ``lstat``-ed
+    without following its last component, a non-directory or reparse point is
+    rejected, and ``(st_dev, st_ino)`` must equal ``fstat`` of the cached handle. On a
+    mismatch the handle is closed and the folder reopened through the normal checked
+    path, or refused. :func:`_read` checks containment on the full path with
+    ``realpath`` before consulting the cache, so a link ancestor that leaves the root
+    is refused there. A folder that was moved outside the root, replaced by a link, or
+    replaced by a new folder therefore fails validation and is reopened through the
+    normal checked path, or refused, exactly as without the cache. The final component
+    of every read is still ``lstat``-ed and opened with ``O_NOFOLLOW``, as before.
+
+    Entries are keyed by the resolved root and the folder, so one cache can never
+    serve a folder of another root. ``max_entries`` bounds the open handles so a tree
+    near the walk cap cannot exhaust the process's file descriptors. Sorted walk order
+    puts all files of a folder together, so a small LRU misses rarely. Every instance
+    must be closed; use it as a context manager. Only safe where ``openat`` is
+    supported; callers skip it otherwise.
+    """
+
+    def __init__(self, max_entries: int = 64) -> None:
+        if max_entries < 1:
+            raise ValueError("max_entries must be at least 1")
+        self._max = max_entries
+        self._fds: OrderedDict[tuple[str, str], int] = OrderedDict()
+
+    def __enter__(self) -> DirFdCache:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    def _drop(self, key: tuple[str, str]) -> None:
+        os.close(self._fds.pop(key))
+
+    def _still_valid(self, root_real: str, parts: Sequence[str], fd: int) -> bool:
+        """True only if the folder is still the same directory at the path checked.
+
+        A link *above* the folder that still resolves to the same inode passes here:
+        the cached handle names the checked directory, and ``_read``'s containment
+        check (``realpath`` of the full path against the root) runs first, so a link
+        that leads outside the root is refused before the cache is consulted. The
+        only difference from the uncached path is the skip reason for a link ancestor
+        that stays inside the root; it is served instead of reported as a symlink.
+        """
+        expected = os.path.join(root_real, *parts)
+        try:
+            st = os.lstat(expected)
+            if not stat.S_ISDIR(st.st_mode) or _is_reparse_point(st):
+                return False
+            cached = os.fstat(fd)
+        except OSError:  # moved away, or a path too long for one lstat (deep tree)
+            return False
+        return (st.st_dev, st.st_ino) == (cached.st_dev, cached.st_ino)
+
+    def folder_fd(self, root_real: str, parts: Sequence[str]) -> int:
+        """An open, revalidated no-follow handle for the folder ``parts`` below ``root_real``."""
+        key = (root_real, "/".join(parts))
+        fd = self._fds.get(key)
+        if fd is not None:
+            if self._still_valid(root_real, parts, fd):
+                self._fds.move_to_end(key)
+                return fd
+            self._drop(key)  # never serve a handle whose path changed under it
+        fd = os.open(root_real, os.O_RDONLY | _O_DIRECTORY | _O_CLOEXEC)
+        try:
+            for name in parts:
+                _reject_link_or_other(os.lstat(name, dir_fd=fd), final=False)
+                child = _open_subdir(name, fd)
+                os.close(fd)
+                fd = child
+        except BaseException:
+            os.close(fd)
+            raise
+        if len(self._fds) >= self._max:
+            _, old = self._fds.popitem(last=False)
+            os.close(old)
+        self._fds[key] = fd
+        return fd
+
+    def close(self) -> None:
+        """Close every handle still cached; safe to call more than once."""
+        while self._fds:
+            _, fd = self._fds.popitem(last=False)
+            os.close(fd)
+
+
 def _lstat_prefixes(root_real: str, parts: list[str]) -> list[tuple[int, int]]:
     """lstat every prefix of ``parts``; refuse links and non-folders; return (dev, ino)s."""
     ids: list[tuple[int, int]] = []
@@ -429,8 +526,12 @@ def _read_worktree_file(
     *,
     max_file_bytes: int | None = None,
     origin: PathOrigin,
+    cache: DirFdCache | None = None,
 ) -> bytes:
     """Read one working-tree file under ``root`` safely, or raise ``FileSkipped``.
+
+    ``cache``, when given, reuses folder handles opened by an earlier read in the
+    same scan pass (CON-77). It never skips a check: see :class:`DirFdCache`.
 
     Order (DESIGN §12 A-3 #1, R2.1-R2.3): validate the path string; refuse a
     symlink (or junction) at any component, judged by ``lstat`` and enforced
@@ -456,20 +557,33 @@ def _read_worktree_file(
         raise FileSkipped(REASON_UNSUPPORTED if origin == "tree" else REASON_OUTSIDE)
     limit = size_limit(kind, max_file_bytes)
     try:
-        return _read(root, parts, limit)
+        return _read(root, parts, limit, cache=cache)
     except OSError as exc:
         reason = _os_reason(exc, origin)
     # Raised outside the handler, so the OSError is not even kept as __context__.
     raise FileSkipped(reason) from None
 
 
-def _read(root: str | os.PathLike[str], parts: list[str], limit: int) -> bytes:
+def _read(
+    root: str | os.PathLike[str],
+    parts: list[str],
+    limit: int,
+    *,
+    cache: DirFdCache | None = None,
+) -> bytes:
     root_real = os.path.realpath(root)
     if not _contained(root_real, os.path.join(root_real, *parts)):
         # Only reached for a symlinked parent that the component walk below
         # would also refuse; kept as the design's defence in depth.
         raise FileSkipped(REASON_SYMLINK if _has_link(root_real, parts) else REASON_OUTSIDE)
-    fd = (_open_dir_fd if _USE_DIR_FD else _open_by_path)(root_real, parts)
+    if cache is not None and _USE_DIR_FD:
+        # The folder chain was checked when the handle was cached; the final
+        # component is checked and opened no-follow per read, as without the cache.
+        parent_fd = cache.folder_fd(root_real, parts[:-1])
+        _reject_link_or_other(os.lstat(parts[-1], dir_fd=parent_fd), final=True)
+        fd = os.open(parts[-1], _FILE_FLAGS, dir_fd=parent_fd)
+    else:
+        fd = (_open_dir_fd if _USE_DIR_FD else _open_by_path)(root_real, parts)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
@@ -588,6 +702,7 @@ def read_unless_hard_excluded(
     *,
     max_file_bytes: int | None = None,
     origin: PathOrigin,
+    cache: DirFdCache | None = None,
 ) -> bytes | AlwaysExcluded:
     """:func:`_read_worktree_file`, or :class:`AlwaysExcluded` without touching the
     filesystem if any component of the validated ``relpath`` is hard-excluded
@@ -602,7 +717,9 @@ def read_unless_hard_excluded(
     # AlwaysExcluded.note to the summary (I-13 scan-walk ruling 1).
     if has_hard_excluded_component(rel):
         return AlwaysExcluded(rel)
-    return _read_worktree_file(root, rel, kind, max_file_bytes=max_file_bytes, origin=origin)
+    return _read_worktree_file(
+        root, rel, kind, max_file_bytes=max_file_bytes, origin=origin, cache=cache
+    )
 
 
 def read_git_info_exclude(root: str | os.PathLike[str], max_bytes: int) -> bytes | None:

@@ -1,0 +1,68 @@
+{
+  "coverage_free": [
+    "tests/spec/test_edge_cases.py",
+    "tests/bench/test_gen_bench_repo.py",
+    "tests/fixtures/test_gitrepo.py",
+    "tests/fixtures/test_builders.py"
+  ],
+  "windows_traced": {
+    "a": [
+      "tests/unit/test_gitignore.py",
+      "tests/spec/test_cli_contract.py",
+      "tests/unit/test_gitread_pins.py",
+      "tests/unit/test_gitread.py"
+    ],
+    "b": []
+  },
+  "git_minimum": {
+    "a": [
+      "tests/spec/test_edge_cases.py",
+      "tests/unit/test_discover_worktree.py"
+    ],
+    "b": []
+  },
+  "skip_ledger": {
+    "ubuntu": {
+      "timing": 14,
+      "traced": 29,
+      "total": 43,
+      "junit": [
+        "junit-ubuntu-timing.xml",
+        "junit-ubuntu-traced-all.xml",
+        "junit-ubuntu-untraced.xml"
+      ],
+      "tests": 11034
+    },
+    "windows": {
+      "timing": 16,
+      "traced": 206,
+      "total": 222,
+      "junit": [
+        "junit-windows-timing.xml",
+        "junit-windows-traced-a.xml",
+        "junit-windows-traced-b.xml",
+        "junit-windows-untraced.xml"
+      ],
+      "tests": 11034
+    },
+    "macos": {
+      "timing": 14,
+      "traced": 36,
+      "total": 50,
+      "junit": [
+        "junit-macos-timing.xml",
+        "junit-macos-traced-all.xml",
+        "junit-macos-untraced.xml"
+      ],
+      "tests": 11034
+    },
+    "git-minimum": {
+      "total": 59,
+      "junit": [
+        "junit-git-minimum-a.xml",
+        "junit-git-minimum-b.xml"
+      ],
+      "tests": 11034
+    }
+  }
+}

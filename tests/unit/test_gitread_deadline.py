@@ -210,7 +210,14 @@ def test_real_slow_chunks_time_out_on_the_overall_deadline(
     with pytest.raises(ComponentError, match=r"git log timed out"):
         for chunk in GitReader(repo).patches(SHA, SHA2):
             got += chunk
-    assert armed and time.monotonic() - armed[0] < 1.7
+    assert armed
+    # CON-79: no tight wall-clock window here. The deadline guarantee is asserted by
+    # the mechanism, which no scheduling delay can fake: the "timed out" text comes
+    # only from the deadline paths, fewer than all 10 chunks proves the deadline cut
+    # the stream before its natural 2 s end (a missed deadline would end cleanly at
+    # EOF with no error and fail the raises), and returncode proves the kill and reap.
+    # The previous hard bound (raise within 1.7 s of arming) flaked at 2.12 s under
+    # coverage on a loaded macOS runner (post-merge ci, CON-79).
     assert 0 < got.count(b";") < 10
     assert started[0]._proc.returncode is not None  # killed and reaped
 
