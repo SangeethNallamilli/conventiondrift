@@ -338,6 +338,58 @@ def test_ac_f4_12_shallow_verdicts(tmp_path: Path) -> None:
         assert rule["head"]["verdict"] != "Migrating"
 
 
+# --- AC-E.19 ---------------------------------------------------------------------------------
+
+
+def test_ac_e_19_insufficient_no_comment_or_annotation(tmp_path: Path) -> None:
+    """SPEC AC-E.19: a 4-site Insufficient rule posts no comment entry and no annotation.
+
+    The same run has a Stale control rule, so the empty clauses cannot pass by the run
+    producing nothing: the comment holds exactly the control's one finding and the only
+    workflow warning is the control's text, while the summary lists both verdicts.
+    """
+    fixture = fx.e_19_four_sites(tmp_path)
+    facts = fixture.facts
+    insufficient = facts["rules"]["insufficient"]
+    stale = facts["rules"]["stale"]
+    code, summary, report, fake, stdout, _artifacts = _run(
+        tmp_path / "run",
+        fixture.repo.path,
+        payload=fixture.pr.event_payload(repo_full_name="octo/demo") if fixture.pr else None,
+    )
+
+    assert code == 0, summary
+    rules = _rules(report)
+    insufficient_rule = rules[insufficient["id"]]
+    stale_rule = rules[stale["id"]]
+    assert insufficient_rule["head"]["verdict"] == insufficient["verdict"]
+    assert (
+        insufficient_rule["head"]["overall"]["following"],
+        insufficient_rule["head"]["overall"]["relevant"],
+    ) == insufficient["overall"]
+    assert stale_rule["head"]["verdict"] == stale["verdict"]
+    assert (
+        stale_rule["head"]["overall"]["following"],
+        stale_rule["head"]["overall"]["relevant"],
+    ) == stale["overall"]
+
+    bodies = fake.comment_bodies()
+    assert len(bodies) == 1, bodies
+    comment = bodies[0]
+    assert insufficient["text"] not in comment
+    assert stale["text"] in comment
+    # Exactly one finding block, so the missing entry above is not a run with no findings.
+    assert comment.count("⚠️") == 1
+
+    assert _warnings(stdout) == [stale["text"]]
+
+    summary_lines = summary.splitlines()
+    insufficient_bullet = next(line for line in summary_lines if insufficient["text"] in line)
+    assert insufficient["verdict"] in insufficient_bullet, insufficient_bullet
+    stale_bullet = next(line for line in summary_lines if stale["text"] in line)
+    assert stale["verdict"] in stale_bullet, stale_bullet
+
+
 # --- AC-F4.13 --------------------------------------------------------------------------------
 
 
