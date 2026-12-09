@@ -274,34 +274,46 @@ jobs:
       - name: Confirm no PyPI PyYAML in this environment
         run: python scripts/ci/check_no_pypi_yaml.py
       - name: Report runner hardware
+        continue-on-error: true
         shell: bash
         run: |
           python - <<'PY'
           import os, platform, subprocess
+
+
+          def probe(*command: str) -> None:
+              try:
+                  subprocess.run(command, check=False)
+              except OSError as exc:
+                  print("unavailable:", command[0], exc)
+
+
           print("os:", platform.platform())
           print("arch:", platform.machine())
           print("cpu:", platform.processor() or "unknown")
           print("cores:", os.cpu_count())
-          if platform.system() == "Linux":
-              subprocess.run(["bash", "-lc", "lscpu | grep -m1 'Model name' || true"], check=False)
-              subprocess.run(["bash", "-lc", "free -h || true"], check=False)
-          elif platform.system() == "Darwin":
-              subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], check=False)
-              subprocess.run(["sysctl", "-n", "hw.memsize"], check=False)
+          system = platform.system()
+          if system == "Linux":
+              probe("bash", "-lc", "lscpu | grep -m1 'Model name' || true")
+              probe("bash", "-lc", "free -h || true")
+          elif system == "Darwin":
+              probe("sysctl", "-n", "machdep.cpu.brand_string")
+              probe("sysctl", "-n", "hw.memsize")
           else:
-              for command in (
-                  ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"],
-                  [
-                      "powershell",
-                      "-NoProfile",
-                      "-Command",
-                      "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
-                  ],
-              ):
-                  try:
-                      subprocess.run(command, check=False)
-                  except OSError as exc:
-                      print("hardware command unavailable:", exc)
+              probe(
+                  "powershell",
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-Command",
+                  "(Get-CimInstance Win32_Processor).Name",
+              )
+              probe(
+                  "powershell",
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-Command",
+                  "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
+              )
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
       - name: pytest timing-marked tests without coverage (D-TL-59b)
@@ -371,16 +383,46 @@ jobs:
       - name: Confirm no PyPI PyYAML in this environment
         run: python scripts/ci/check_no_pypi_yaml.py
       - name: Report runner hardware
+        continue-on-error: true
         shell: bash
         run: |
           python - <<'PY'
           import os, platform, subprocess
+
+
+          def probe(*command: str) -> None:
+              try:
+                  subprocess.run(command, check=False)
+              except OSError as exc:
+                  print("unavailable:", command[0], exc)
+
+
           print("os:", platform.platform())
           print("arch:", platform.machine())
           print("cpu:", platform.processor() or "unknown")
           print("cores:", os.cpu_count())
-          subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], check=False)
-          subprocess.run(["sysctl", "-n", "hw.memsize"], check=False)
+          system = platform.system()
+          if system == "Linux":
+              probe("bash", "-lc", "lscpu | grep -m1 'Model name' || true")
+              probe("bash", "-lc", "free -h || true")
+          elif system == "Darwin":
+              probe("sysctl", "-n", "machdep.cpu.brand_string")
+              probe("sysctl", "-n", "hw.memsize")
+          else:
+              probe(
+                  "powershell",
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-Command",
+                  "(Get-CimInstance Win32_Processor).Name",
+              )
+              probe(
+                  "powershell",
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-Command",
+                  "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
+              )
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
       - name: pytest timing-marked tests without coverage (D-TL-59b)
@@ -463,34 +505,46 @@ jobs:
         run: python scripts/ci/check_no_pypi_yaml.py
       - &pr_hardware
         name: Report runner hardware
+        continue-on-error: true
         shell: bash
         run: |
           python - <<'PY'
           import os, platform, subprocess
+
+
+          def probe(*command: str) -> None:
+              try:
+                  subprocess.run(command, check=False)
+              except OSError as exc:
+                  print("unavailable:", command[0], exc)
+
+
           print("os:", platform.platform())
           print("arch:", platform.machine())
           print("cpu:", platform.processor() or "unknown")
           print("cores:", os.cpu_count())
-          if platform.system() == "Linux":
-              subprocess.run(["bash", "-lc", "lscpu | grep -m1 'Model name' || true"], check=False)
-              subprocess.run(["bash", "-lc", "free -h || true"], check=False)
-          elif platform.system() == "Darwin":
-              subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], check=False)
-              subprocess.run(["sysctl", "-n", "hw.memsize"], check=False)
+          system = platform.system()
+          if system == "Linux":
+              probe("bash", "-lc", "lscpu | grep -m1 'Model name' || true")
+              probe("bash", "-lc", "free -h || true")
+          elif system == "Darwin":
+              probe("sysctl", "-n", "machdep.cpu.brand_string")
+              probe("sysctl", "-n", "hw.memsize")
           else:
-              for command in (
-                  ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"],
-                  [
-                      "powershell",
-                      "-NoProfile",
-                      "-Command",
-                      "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
-                  ],
-              ):
-                  try:
-                      subprocess.run(command, check=False)
-                  except OSError as exc:
-                      print("hardware command unavailable:", exc)
+              probe(
+                  "powershell",
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-Command",
+                  "(Get-CimInstance Win32_Processor).Name",
+              )
+              probe(
+                  "powershell",
+                  "-NoProfile",
+                  "-NonInteractive",
+                  "-Command",
+                  "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
+              )
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
       - name: pytest timing-marked tests without coverage (D-TL-59b)
