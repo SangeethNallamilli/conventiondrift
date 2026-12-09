@@ -1,6 +1,6 @@
 # TRACEABILITY.md: conventiondrift v1
 
-**Owner:** Test Engineer · **Status:** v0.2, 2026-11-12 (ET). Every row is **planned** except: AC-N2.1, AC-N2.2 and AC-E.12 (T-052; AC-E.12 findings are a strict xfail only while the T-001 skeleton marker is present, i.e. until T-031/T-033; a non-skeleton exit 2 fails); the §2.1 I-4 CLI contract rows (IC-I4.1 to IC-I4.8); the C9 verdict parts of AC-F4.3–F4.8, AC-F4.10, AC-F4.12, AC-F4.13 and AC-E.19 (`tests/spec/test_ac_f4_verdicts.py`, written, strict xfail on ImportError until T-021); the AC-F9.1 / SR F1-R cases (`tests/spec/test_sr_f1r_invalid_fail_on_usage.py`, written, strict xfail until T-031); and §2.1 IC-I14.1–IC-I14.3, IC-I10.1, IC-I13.1 (SR-015 invariance is written and should pass; T-028 set-once / clear-after-set are strict xfails).
+**Owner:** Test Engineer · **Status:** v0.2, 2026-11-12 (ET). Every row is **planned** except: AC-N2.1, AC-N2.2 and AC-E.12 (T-052); the §2.1 I-4 CLI contract rows (IC-I4.1 to IC-I4.8); the C9 verdict parts of AC-F4.3–F4.8, AC-F4.10, AC-F4.12, AC-F4.13 and AC-E.19 (`tests/spec/test_ac_f4_verdicts.py`, written, strict xfail on ImportError until T-021); the AC-F9.1 / SR F1-R cases (`tests/spec/test_sr_f1r_invalid_fail_on_usage.py`, written, strict xfail until T-031); and §2.1 IC-I14.1–IC-I14.3, IC-I10.1, IC-I13.1 (SR-015 invariance is written and should pass; T-028 set-once / clear-after-set are strict xfails).
 **Baseline:** SPEC.md rev 2 through SC-2.53 (spec gate D-TL-05, design gate D-TL-08). 144 ACs. AC-F4.10 follows the SC-2.53 fixture (4 relevant sites, all recent, 1 following).
 **Other inputs:** DECISIONS.md (D-PM-20, D-TL-01, D-TL-05), THREAT-MODEL.md v0.3 §4, SECURITY-RULES.md v0.1, INTERFACES.md 1.0 (locked; the I-2 in-process fault seam is used here), DESIGN.md 1.0 (locked), ADRs 0001–0005 (Accepted), PLAN.md v0.2 (D-TL-09), docs/adr/0002, GATES.md, QA-PLAN.md v0.3 §4, E2E-SANDBOX-PLAN.md rev 3, TEST-STRATEGY.md.
 
@@ -277,9 +277,9 @@ Other rules exercised by ACs (for completeness): R3 by AC-N3.10, N3.13 and N3.14
 2. Check that each row's REQ ID matches the AC's `[REQ-…]` tag in SPEC.md (or `REQ-6.R` for AC-R.x).
 3. Check that every `tests/…py::name` exists. The file must exist and define `def name` (pytest parameters in `[…]` are stripped). `tests/manual/CHECKLIST.md#anchor` must exist. `ci matrix job` and `ci-demo PR` entries must be named in `.github/workflows/` or RELEASING.md.
 4. Check that the status is one of `planned`, `written`, `passing`, `failing` or `blocked`. When the CI run is given, `passing` must match the junit XML from that run.
-5. Before code exists, `--planned` mode runs only checks 1 and 2. After that, the script runs in the fast stage and enforces merge gate #6.
+5. The `traceability` CI job runs `--planned` blocking, which is merge gate #6's structural half: an AC added or reordered without its row fails the PR. `--enforce` runs report-only with a tripwire comment in `ci.yml`, and becomes blocking when it exits 0, which is when the Phase 3 suites exist.
 
-**`--planned` result on 2026-11-12:** PASS (144 SPEC ACs, 144 §2 rows, 8 §3 rows, 311 planned test IDs). `--enforce` currently fails as expected: 306 of 311 test IDs don't exist yet, 3 `tests/manual/CHECKLIST.md` anchors and 3 `ci-demo`/`ci matrix job` names aren't present yet.
+**`--planned` result on 2026-12-08 (head `a398606`):** PASS (144 SPEC ACs, 144 §2 rows, 15 §2.1 interface rows, 8 §3 rows, 359 planned test IDs). `--enforce` fails as expected: 299 of 359 planned test IDs don't exist yet, 304 problems in total. Both numbers move as Phase 3 lands; re-measure rather than quote this line.
 
 **Earlier:** a one-off scratch script outside the repo checked that the §2 table has exactly the 144 AC IDs from SPEC.md, in the same order, with no extras, none missing and no duplicates. It also checked that every row has a QA-PLAN.md §4 scenario.
 

@@ -733,6 +733,36 @@ def test_cli_contract_previous_comment_file_produced(workdir: Path, tmp_path: Pa
     )
 
 
+def test_cli_contract_post_run_usage_error_writes_no_stats_file(
+    workdir: Path, tmp_path: Path
+) -> None:
+    """IC-I4.5 for a usage error raised after the analysis: ``--stats-out`` stays unwritten.
+
+    ``--previous-comment`` is validated while the comment is rendered, long after C7/C8/C10
+    have run, so this is the one usage error that could still leave a stats file behind.
+    """
+    stats_file = tmp_path / "post-run-stats.json"
+    proc = _run(
+        _python_m(),
+        [
+            "check",
+            "--repo",
+            str(workdir),
+            "--previous-comment",
+            str(tmp_path / "does-not-exist.md"),
+            "--stats-out",
+            str(stats_file),
+            "--head",
+            "HEAD",
+            "--base",
+            "HEAD",
+        ],
+        tmp_path,
+    )
+    assert proc.returncode == 2, f"expected exit 2, got {proc.returncode}: {proc.stderr}"
+    assert not stats_file.exists(), "I-4: a usage error writes no file, --stats-out included"
+
+
 def test_cli_contract_previous_comment_missing_is_usage_error(
     workdir: Path, tmp_path: Path
 ) -> None:

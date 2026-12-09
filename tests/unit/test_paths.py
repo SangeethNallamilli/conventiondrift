@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import builtins
 import contextlib
+import io
 import ntpath
 import os
 import sys
 import typing
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -34,25 +37,39 @@ AC_N3_8_VALUES = {
     "exclude /etc/**": "/etc/**",
 }
 
-_opened: list[object] | None = None
-
-
-def _audit(event: str, args: tuple[object, ...]) -> None:
-    if _opened is not None and event == "open":
-        _opened.append(args[0])
-
-
-sys.addaudithook(_audit)
-
 
 @pytest.fixture
-def opened() -> Iterator[list[object]]:
-    global _opened
-    _opened = []
-    try:
-        yield _opened
-    finally:
-        _opened = None
+def opened(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[object]]:
+    """Record every file open during the test, without a process-wide audit hook.
+
+    CON-78: the previous observation point was a permanent ``sys.addaudithook``
+    that could never be removed. Under CI's coverage run that hook executes
+    Python bytecode inside CPython's trace-function installation window
+    (``_PyEval_SetTrace``), which can kill any new thread's bootstrap with
+    ``RuntimeError: Cannot install a trace function ...`` — a gitread reader
+    thread died that way and turned a 0.5 s test into a 60 s timeout. The same
+    ``open`` events are observed here by wrapping the three entry points the
+    audit event covers: ``builtins.open`` (and its ``io.open`` alias) and
+    ``os.open``. The wrappers only record; everything still goes to the real
+    opener, and ``monkeypatch`` undoes them after the test.
+    """
+    opened_paths: list[object] = []
+    real_open: Any = builtins.open
+    real_io_open: Any = io.open
+    real_os_open: Any = os.open
+
+    def spy_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        opened_paths.append(file)
+        return real_open(file, *args, **kwargs)
+
+    def spy_os_open(path: Any, *args: Any, **kwargs: Any) -> Any:
+        opened_paths.append(path)
+        return real_os_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", spy_open)
+    monkeypatch.setattr(io, "open", spy_open)
+    monkeypatch.setattr(os, "open", spy_os_open)
+    yield opened_paths
 
 
 @pytest.mark.parametrize("value", list(AC_N3_8_VALUES.values()), ids=list(AC_N3_8_VALUES))
