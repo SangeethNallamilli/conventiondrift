@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -37,6 +38,9 @@ from hypothesis import strategies as st
 
 from conventiondrift.rules import extract as ex
 from conventiondrift.rules.extract import (
+    _BULLET,
+    _HEADING,
+    _UNDERSCORE_RUN,
     MARKER,
     Candidate,
     Marker,
@@ -731,10 +735,16 @@ def _class_intersect(left: _Class, right: _Class) -> _Class:
         return left
     chars = {char for char in left.chars if _char_in_class(char, right)}
     chars |= {char for char in right.chars if _char_in_class(char, left)}
+    # Digits are a subset of word characters, so ``\w`` and ``\d`` share every digit
+    # even though neither is the other. Treating that intersection as empty let
+    # ``\w*(\w\d)\w*x`` pass, which is quadratic on a run of digits.
+    digit = (
+        (left.digit and right.digit) or (left.digit and right.word) or (left.word and right.digit)
+    )
     return _Class(
         frozenset(chars),
         left.word and right.word,
-        left.digit and right.digit,
+        digit,
         left.space and right.space,
     )
 
@@ -1023,6 +1033,7 @@ _CATASTROPHIC = (
     r"(?>(a+)+b)",  # nested repeats inside an atomic group
     r"(a+)(?>a+)",  # atomic on the right does not help: the left repeat still backtracks
     r".*a.*a",  # same-class material between two greedy repeats
+    r"\w*(\w\d)\w*x",  # digits are word characters, so the group does not break the run
     r"(a*)b?(a*)b",  # adjacency across an empty-matching separator
     r"a*b?a*b",
     r"a+(?:x)?a+$",
@@ -1059,19 +1070,23 @@ def test_registered_regex_is_linear_on_adversarial_input(pattern: re.Pattern[str
     really recognises them, because every entry of the table below must be refused.
     What it does not prove: that a pattern is linear. This is a heuristic over
     quantifier adjacency and character classes, not a complexity argument. It has been
-    wrong five times: nested repeats and alternation under a repeat; adjacency reset by
+    wrong six times: nested repeats and alternation under a repeat; adjacency reset by
     a group, a backreference to an unbounded capture and an atomically grouped repeat;
     a nullable separator; same-class material between repeats (``a*aa*b``, ``\w*_\w*x``,
-    ``.*a.*a``); and the grouped forms of the same shapes. Each is now in the table, but
-    the next family will be one nobody wrote down. It also over-rejects: possessive and
-    atomic repeats are accepted only as the left boundary, an unnameable class counts as
-    overlapping, and an op it does not know (`_UnknownShape`) fails the pattern.
+    ``.*a.*a``); the grouped forms of the same shapes; and the word/digit subset
+    (``\w*(\w\d)\w*x``). Each is now in the table, but the next family will be one nobody
+    wrote down. It also over-rejects: possessive and atomic repeats are accepted only as
+    the left boundary, an unnameable class counts as overlapping, a same-class literal
+    separator such as ``\w*_[a-z]*`` is refused, and an op it does not know
+    (`_UnknownShape`) fails the pattern.
 
     So the walk is a fast gate, necessary and not sufficient. The guarantee is
-    ``test_registered_regex_matches_class_inputs_within_a_hard_timeout``, which matches
-    each registered pattern against class-representative 1 MiB inputs in a child process
-    with a hard timeout: it fails on a shape the walk misses, and it cannot be talked out
-    of a verdict by a busy runner.
+    ``test_registered_regex_matches_class_inputs_within_a_hard_timeout`` plus
+    ``test_extract_file_at_size_cap_finishes_within_a_hard_timeout``: the first matches
+    each registered pattern against its reviewed 1 MiB input in a child process with a
+    hard timeout, the second drives the same long inputs through ``extract_file``. They
+    fail on a shape the walk misses, and cannot be talked out of a verdict by a busy
+    runner.
 
     The walk reads private modules, so ``_analyzer_problem`` re-checks that
     re._constants still has every op this file names and that re._parser still shows
@@ -1126,7 +1141,9 @@ _SRC = str(Path(ex.__file__).resolve().parents[2])
 _MATCH_SCRIPT = (
     "import re,sys;"
     "pattern=re.compile(sys.argv[1]);"
-    "pattern.match(sys.stdin.buffer.read().decode('utf-8','replace'))"
+    "raw=sys.stdin.buffer.read();"
+    "text=raw.decode('utf-8','replace');"
+    "print(sum(1 for _ in pattern.finditer(text)), len(raw))"
 )
 _EXTRACT_SCRIPT = (
     "import sys;"
@@ -1148,7 +1165,57 @@ def _class_inputs(n: int) -> dict[str, str]:
     }
 
 
-def _run_in_child(script: str, args: list[str], text: str, timeout: float) -> None:
+def _prefixed(prefix: str, n: int) -> str:
+    return prefix + "a" * (n - len(prefix))
+
+
+def _sandwiched(prefix: str, suffix: str, n: int) -> str:
+    return prefix + "a" * (n - len(prefix) - len(suffix)) + suffix
+
+
+_SHAPE_PATTERNS = {shape.name: shape.pattern for shape in ex.SHAPES}
+
+
+def _pattern_input(pattern: re.Pattern[str], n: int) -> str:
+    """The reviewed 1 MiB input that makes ``pattern`` match at least once.
+
+    Keyed by the pattern's own source, one entry per registered pattern. A prefix that a
+    pattern requires is present, and the body is a long run of one character, so the
+    engine actually enters the quantifiers instead of rejecting the input on its first
+    literal. A new pattern with no entry fails by name rather than inheriting a harmless
+    input: a catastrophic body behind, say, ``prefer`` never runs unless the input
+    carries ``prefer`` and `` over ``, and a backstop that silently skips it is exactly
+    the silent pass this map prevents.
+    """
+    builders: dict[str, Callable[[int], str]] = {
+        _BULLET.pattern: lambda size: " " * (size - 3) + "- a",
+        _HEADING.pattern: lambda size: "   # " + "a" * (size - 5),
+        _UNDERSCORE_RUN.pattern: lambda size: "_" * size,
+        _SHAPE_PATTERNS["use X"].pattern: lambda size: _prefixed("use ", size),
+        _SHAPE_PATTERNS["prefer X over Y"].pattern: (
+            lambda size: _sandwiched("prefer ", " over b", size)
+        ),
+        _SHAPE_PATTERNS["always X"].pattern: lambda size: _prefixed("always ", size),
+        _SHAPE_PATTERNS["never X"].pattern: lambda size: _prefixed("never ", size),
+        _SHAPE_PATTERNS["do not / don't X"].pattern: lambda size: _prefixed("do not ", size),
+        _SHAPE_PATTERNS["X, not Y"].pattern: lambda size: _sandwiched("", ", not x", size),
+        _SHAPE_PATTERNS["avoid X"].pattern: lambda size: _prefixed("avoid ", size),
+        _SHAPE_PATTERNS["store / keep / represent X as Y"].pattern: (
+            lambda size: _sandwiched("store ", " as b", size)
+        ),
+    }
+    builder = builders.get(pattern.pattern)
+    assert builder is not None, (
+        f"no reviewed 1 MiB input for {pattern.pattern!r}; add one that makes it match"
+    )
+    text = builder(n)
+    assert len(text) == n, (pattern.pattern, len(text), n)
+    return text
+
+
+def _run_in_child(
+    script: str, args: list[str], text: str, timeout: float
+) -> subprocess.CompletedProcess[bytes]:
     """Run a match or extraction in a fresh interpreter under a hard wall-clock cap.
 
     The subprocess timeout is the verdict, so the caller is not a time-budget test: no
@@ -1164,17 +1231,54 @@ def _run_in_child(script: str, args: list[str], text: str, timeout: float) -> No
         check=False,
     )
     assert completed.returncode == 0, completed.stderr.decode(errors="replace")[-400:]
+    return completed
 
 
-def _match_seconds(pattern: re.Pattern[str], text: str, timeout: float) -> float:
+def _child_match(
+    script: str, pattern: re.Pattern[str], text: str, timeout: float
+) -> tuple[int, int]:
+    """Run ``script`` and return the ``(matches, scanned)`` it reports.
+
+    The child must print exactly two integers: its match count and the bytes it scanned.
+    The parent checks both, and requires at least one match, so a child that does
+    nothing (no output), reports zero matches, or lies about the input fails instead of
+    passing vacuously. Those two failure paths are pinned by the self-tests below.
+    """
+    completed = _run_in_child(script, [pattern.pattern], text, timeout)
+    fields = completed.stdout.decode(errors="replace").split()
+    assert len(fields) == 2, (
+        f"child must print '<matches> <scanned>', got {fields!r}: a child that does "
+        "nothing must not pass the backstop"
+    )
+    matches, scanned = int(fields[0]), int(fields[1])
+    assert scanned == len(text.encode()), (pattern.pattern, scanned, len(text.encode()))
+    assert matches >= 1, (
+        f"{pattern.pattern!r} matched {matches} times on its reviewed input; the input "
+        "does not exercise the pattern"
+    )
+    return matches, scanned
+
+
+def _match_seconds(pattern: re.Pattern[str], text: str, timeout: float) -> tuple[float, int]:
     """Match in a child process, so a catastrophic pattern is killed instead of waited on.
 
     The return value is the whole child run, interpreter start included, which is what a
-    linear pattern must keep well under the cap.
+    linear pattern must keep well under the cap, plus the child's match count.
     """
     start = time.perf_counter()
-    _run_in_child(_MATCH_SCRIPT, [pattern.pattern], text, timeout)
-    return time.perf_counter() - start
+    matches, _ = _child_match(_MATCH_SCRIPT, pattern, text, timeout)
+    return time.perf_counter() - start, matches
+
+
+def _run_extract(text: str, label: str) -> None:
+    """Run ``extract_file`` on a 1 MiB document in a child process under the hard cap."""
+    try:
+        _run_in_child(_EXTRACT_SCRIPT, [_SRC], text, _MATCH_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        pytest.fail(
+            f"extract_file did not finish {label} within {_MATCH_TIMEOUT_S} s: a "
+            "registered pattern backtracks super-linearly"
+        )
 
 
 def test_extract_file_with_many_short_lines_is_fast() -> None:
@@ -1190,17 +1294,11 @@ def test_extract_file_with_many_short_lines_is_fast() -> None:
     """
     blocks = ["- Use a.", "```", "Prose. " * 20, f"{MARKER}", "# H", "---", "Prefer x over y."]
     text = "\n".join(blocks * (_SIZE // 200))
-    try:
-        _run_in_child(_EXTRACT_SCRIPT, [_SRC], text, _MATCH_TIMEOUT_S)
-    except subprocess.TimeoutExpired:
-        pytest.fail(
-            f"extract_file did not finish a 1 MiB many-short-lines document within "
-            f"{_MATCH_TIMEOUT_S} s: a registered pattern backtracks super-linearly"
-        )
+    _run_extract(text, "a 1 MiB many-short-lines document")
 
 
 def test_extract_file_at_size_cap_finishes_within_a_hard_timeout() -> None:
-    r"""The production entry point finishes every class-representative 1 MiB file.
+    r"""The production entry point finishes every reviewed and class 1 MiB file.
 
     ``test_extract_file_at_size_cap_is_fast`` used to drive 18 hostile 1 MiB strings
     through ``extract_file`` in four wrappings and time each in-process against 3 s. That
@@ -1209,10 +1307,15 @@ def test_extract_file_at_size_cap_finishes_within_a_hard_timeout() -> None:
     entry point: each of the five class-representative inputs (a run of letters, digits,
     spaces and tabs, or underscores ending in a non-member, plus an all-one-class run) is
     fed to ``extract_file`` bare, as a bullet, after ``Use ``, and below the I-7 marker.
+    Each registered pattern's reviewed long input is also fed directly, with long runs of
+    ``#`` and ``-`` and the ``keep ... as`` alternative, so the phrase bodies behind
+    ``prefer``, ``store``, ``keep``, ``do not``, the heading prefix and the bullet marker
+    are exercised at 1 MiB through production and not only at short line lengths.
+
     Every run happens in a child process under the same hard ``_MATCH_TIMEOUT_S`` of 5 s
     as the pattern backstop; a hung extraction is killed and named, and the slowest of
-    the 20 runs takes about 0.14 s including interpreter start, so the cap leaves roughly
-    35x headroom and a busy runner cannot trip it.
+    the 34 runs takes about 0.13 s including interpreter start, so the cap leaves roughly
+    38x headroom and a busy runner cannot trip it.
 
     This is the production-path half of the guarantee. The pattern backstop below covers
     each registered regex directly; this covers segmentation, line splitting, marker
@@ -1227,13 +1330,14 @@ def test_extract_file_at_size_cap_finishes_within_a_hard_timeout() -> None:
             ("use", "Use " + text),
             ("marker", f"{MARKER}\n" + text),
         ):
-            try:
-                _run_in_child(_EXTRACT_SCRIPT, [_SRC], wrapped, _MATCH_TIMEOUT_S)
-            except subprocess.TimeoutExpired:
-                pytest.fail(
-                    f"extract_file did not finish {label} 1 MiB as {wrap} within "
-                    f"{_MATCH_TIMEOUT_S} s: a registered pattern backtracks super-linearly"
-                )
+            _run_extract(wrapped, f"{label} 1 MiB as {wrap}")
+
+    long_inputs = {f"pattern {p.pattern!r}": _pattern_input(p, _SIZE) for p in ex.REGEXES}
+    long_inputs["hashes"] = "#" * _SIZE
+    long_inputs["hyphens"] = "-" * _SIZE
+    long_inputs["keep"] = _sandwiched("keep ", " as b", _SIZE)
+    for label, text in long_inputs.items():
+        _run_extract(text, label)
 
 
 @pytest.mark.timing
@@ -1241,7 +1345,7 @@ def test_extract_file_at_size_cap_finishes_within_a_hard_timeout() -> None:
 def test_registered_regex_matches_class_inputs_within_a_hard_timeout(
     pattern: re.Pattern[str],
 ) -> None:
-    r"""The runtime guarantee: every registered pattern finishes 1 MiB inside one process.
+    r"""The runtime guarantee: each registered pattern does real work on 1 MiB in one process.
 
     The structural walk above is a fast gate: it reasons about adjacent quantifiers and
     the characters they cover, it over-rejects what it cannot name, and it has no general
@@ -1253,29 +1357,56 @@ def test_registered_regex_matches_class_inputs_within_a_hard_timeout(
     noticing it.
 
     What protects the product is this test plus
-    ``test_extract_file_at_size_cap_finishes_within_a_hard_timeout``. Every registered
-    pattern is matched against class-representative 1 MiB inputs (letters, digits, spaces
-    and tabs, underscores, and an all-one-class run, each ending in a character outside
-    its class) in a separate process with a hard ``_MATCH_TIMEOUT_S`` of 5 s; the measured
-    time includes the child's interpreter start. The slowest of these 55 runs takes
-    46.6 ms in this tree, so the cap leaves 107x headroom here and still about an order of
-    magnitude on a runner ten times slower, while a quadratic pattern at 1 MiB needs
-    minutes. The extraction test feeds the same five inputs through ``extract_file`` in a
-    child process, so the production path around the patterns is covered too. A hung
-    match is killed and named, so the job fails in seconds rather than hanging.
+    ``test_extract_file_at_size_cap_finishes_within_a_hard_timeout``. Each registered
+    pattern has one reviewed 1 MiB input in ``_pattern_input``, keyed by its own source,
+    that carries the literal prefix the pattern requires and a long run of one character
+    through its body; a pattern with no reviewed input fails by name. A pure class run
+    never reaches a body behind a literal such as ``prefer``, which made the old
+    class-only backstop vacuous for seven of the eleven patterns, so the input is now per
+    pattern. The child matches it and reports its match count and the bytes scanned; the
+    parent requires at least one match and the full byte count, so a child that does no
+    work, reports zero matches or lies about its input fails instead of passing. Those
+    two failure paths are pinned by
+    ``test_pattern_backstop_rejects_a_child_that_does_nothing`` and
+    ``test_pattern_backstop_rejects_a_child_that_reports_no_match``.
+
+    The slowest of the 11 runs takes about 22 ms in this tree including interpreter
+    start, so the 5 s ``_MATCH_TIMEOUT_S`` cap leaves about 220x headroom and still
+    about an order of magnitude on a runner ten times slower, while a quadratic
+    pattern at 1 MiB needs minutes. The extraction test feeds five class-representative
+    inputs through ``extract_file`` in a child process, so the production path around the
+    patterns is covered too. A hung match is killed and named, so the job fails in seconds
+    rather than hanging.
 
     If this fails, the pattern is the problem, not the runner: do not raise the timeout.
     """
-    for label, text in _class_inputs(_SIZE).items():
-        try:
-            elapsed = _match_seconds(pattern, text, _MATCH_TIMEOUT_S)
-        except subprocess.TimeoutExpired as expired:
-            pytest.fail(
-                f"{pattern.pattern!r} did not finish {label} 1 MiB within "
-                f"{_MATCH_TIMEOUT_S} s: the pattern backtracks super-linearly"
-            )
-            raise AssertionError("unreachable") from expired
-        assert elapsed < _MATCH_TIMEOUT_S, (pattern.pattern, label, elapsed)
+    text = _pattern_input(pattern, _SIZE)
+    try:
+        _elapsed, matches = _match_seconds(pattern, text, _MATCH_TIMEOUT_S)
+    except subprocess.TimeoutExpired as expired:
+        pytest.fail(
+            f"{pattern.pattern!r} did not finish its reviewed 1 MiB input within "
+            f"{_MATCH_TIMEOUT_S} s: the pattern backtracks super-linearly"
+        )
+        raise AssertionError("unreachable") from expired
+    assert matches >= 1, (pattern.pattern, matches)
+
+
+def test_pattern_backstop_rejects_a_child_that_does_nothing() -> None:
+    """A child that does no work must fail the backstop, not pass it silently."""
+    pattern = _BULLET
+    text = _pattern_input(pattern, _SIZE)
+    with pytest.raises(AssertionError, match="child must print"):
+        _child_match("pass", pattern, text, _MATCH_TIMEOUT_S)
+
+
+def test_pattern_backstop_rejects_a_child_that_reports_no_match() -> None:
+    """A child that reports zero matches must fail, even when it scans every byte."""
+    pattern = _BULLET
+    text = _pattern_input(pattern, _SIZE)
+    script = "import sys;print(0, len(sys.stdin.buffer.read()))"
+    with pytest.raises(AssertionError, match="matched 0 times"):
+        _child_match(script, pattern, text, _MATCH_TIMEOUT_S)
 
 
 def test_every_compiled_regex_in_the_module_is_registered() -> None:
