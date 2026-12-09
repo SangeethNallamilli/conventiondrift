@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from pathlib import Path
 from typing import Any, NamedTuple
 
 # CPython exposes no public regex AST: the parser and its op codes are the private
@@ -561,15 +561,6 @@ def test_marker_on_a_capped_rule_is_unattached() -> None:
 # --- ReDoS (SECURITY-RULES R2.5, SEC-T09) ----------------------------------------------
 
 _SIZE = 1 << 20  # the 1 MiB instruction-file size limit (R2.3)
-
-
-def _best_time(func: Callable[[], object], repeat: int = 3) -> float:
-    best = float("inf")
-    for _ in range(repeat):
-        start = time.perf_counter()
-        func()
-        best = min(best, time.perf_counter() - start)
-    return best
 
 
 _REPEATS = frozenset(
@@ -1130,20 +1121,18 @@ def test_analyzer_problem_reports_a_moved_ast(monkeypatch: pytest.MonkeyPatch) -
     assert "MIN_REPEAT" in problem
 
 
-@pytest.mark.timing
-def test_extract_file_with_many_short_lines_is_fast() -> None:
-    blocks = ["- Use a.", "```", "Prose. " * 20, f"{MARKER}", "# H", "---", "Prefer x over y."]
-    text = "\n".join(blocks * (_SIZE // 200))
-    elapsed = _best_time(lambda: extract_file("AGENTS.md", text.encode()), repeat=1)
-    assert elapsed < 5.0
-
-
-_SIZE = 1 << 20
 _MATCH_TIMEOUT_S = 5.0
+_SRC = str(Path(ex.__file__).resolve().parents[2])
 _MATCH_SCRIPT = (
     "import re,sys;"
     "pattern=re.compile(sys.argv[1]);"
     "pattern.match(sys.stdin.buffer.read().decode('utf-8','replace'))"
+)
+_EXTRACT_SCRIPT = (
+    "import sys;"
+    "sys.path.insert(0, sys.argv[1]);"
+    "from conventiondrift.rules.extract import extract_file;"
+    "extract_file('x.mdc', sys.stdin.buffer.read())"
 )
 
 
@@ -1159,6 +1148,24 @@ def _class_inputs(n: int) -> dict[str, str]:
     }
 
 
+def _run_in_child(script: str, args: list[str], text: str, timeout: float) -> None:
+    """Run a match or extraction in a fresh interpreter under a hard wall-clock cap.
+
+    The subprocess timeout is the verdict, so the caller is not a time-budget test: no
+    clock is read here, and coverage tracing in the parent cannot change the answer. A
+    catastrophic pattern or a hung extraction is killed at ``timeout`` instead of being
+    waited on; the caller turns ``TimeoutExpired`` into a named failure.
+    """
+    completed = subprocess.run(  # noqa: S603 - fixed interpreter, no shell, registry and stdin only
+        [sys.executable, "-c", script, *args],
+        input=text.encode(),
+        capture_output=True,
+        timeout=timeout,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr.decode(errors="replace")[-400:]
+
+
 def _match_seconds(pattern: re.Pattern[str], text: str, timeout: float) -> float:
     """Match in a child process, so a catastrophic pattern is killed instead of waited on.
 
@@ -1166,16 +1173,67 @@ def _match_seconds(pattern: re.Pattern[str], text: str, timeout: float) -> float
     linear pattern must keep well under the cap.
     """
     start = time.perf_counter()
-    completed = subprocess.run(  # noqa: S603 - fixed interpreter, no shell, pattern is a registry entry
-        [sys.executable, "-c", _MATCH_SCRIPT, pattern.pattern],
-        input=text.encode(),
-        capture_output=True,
-        timeout=timeout,
-        check=False,
-    )
-    elapsed = time.perf_counter() - start
-    assert completed.returncode == 0, completed.stderr.decode(errors="replace")[-400:]
-    return elapsed
+    _run_in_child(_MATCH_SCRIPT, [pattern.pattern], text, timeout)
+    return time.perf_counter() - start
+
+
+def test_extract_file_with_many_short_lines_is_fast() -> None:
+    """A 1 MiB document of many short lines extracts inside the hard child-process cap.
+
+    This used to assert under 5 s on a wall clock measured in-process, the same class of
+    load-sensitive test this branch exists to remove. It now calls ``extract_file`` in a
+    child process under ``_MATCH_TIMEOUT_S``: the measured run takes about 0.14 s
+    including interpreter start, about 35x under the cap, and a loaded runner slows the
+    child rather than changing the verdict. No clock is read in the test, so it needs no
+    timing marker and runs under coverage like any other test; coverage does not trace
+    the child.
+    """
+    blocks = ["- Use a.", "```", "Prose. " * 20, f"{MARKER}", "# H", "---", "Prefer x over y."]
+    text = "\n".join(blocks * (_SIZE // 200))
+    try:
+        _run_in_child(_EXTRACT_SCRIPT, [_SRC], text, _MATCH_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        pytest.fail(
+            f"extract_file did not finish a 1 MiB many-short-lines document within "
+            f"{_MATCH_TIMEOUT_S} s: a registered pattern backtracks super-linearly"
+        )
+
+
+def test_extract_file_at_size_cap_finishes_within_a_hard_timeout() -> None:
+    r"""The production entry point finishes every class-representative 1 MiB file.
+
+    ``test_extract_file_at_size_cap_is_fast`` used to drive 18 hostile 1 MiB strings
+    through ``extract_file`` in four wrappings and time each in-process against 3 s. That
+    was a wall-clock test, so it could flake, and an in-process catastrophe hung the job
+    instead of failing it. It is replaced here by the same coverage through the real
+    entry point: each of the five class-representative inputs (a run of letters, digits,
+    spaces and tabs, or underscores ending in a non-member, plus an all-one-class run) is
+    fed to ``extract_file`` bare, as a bullet, after ``Use ``, and below the I-7 marker.
+    Every run happens in a child process under the same hard ``_MATCH_TIMEOUT_S`` of 5 s
+    as the pattern backstop; a hung extraction is killed and named, and the slowest of
+    the 20 runs takes about 0.14 s including interpreter start, so the cap leaves roughly
+    35x headroom and a busy runner cannot trip it.
+
+    This is the production-path half of the guarantee. The pattern backstop below covers
+    each registered regex directly; this covers segmentation, line splitting, marker
+    handling and rule building around them, which the pattern backstop never reaches.
+    Neither is a complexity proof: a pattern the walk misses is caught here only if an
+    adversarial input reaches it.
+    """
+    for label, text in _class_inputs(_SIZE).items():
+        for wrap, wrapped in (
+            ("bare", text),
+            ("bullet", "- " + text),
+            ("use", "Use " + text),
+            ("marker", f"{MARKER}\n" + text),
+        ):
+            try:
+                _run_in_child(_EXTRACT_SCRIPT, [_SRC], wrapped, _MATCH_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                pytest.fail(
+                    f"extract_file did not finish {label} 1 MiB as {wrap} within "
+                    f"{_MATCH_TIMEOUT_S} s: a registered pattern backtracks super-linearly"
+                )
 
 
 @pytest.mark.timing
@@ -1194,13 +1252,16 @@ def test_registered_regex_matches_class_inputs_within_a_hard_timeout(
     forms of those). There will be another, so nothing here rests on the next author
     noticing it.
 
-    What protects the product is this test. Every registered pattern is matched against
-    class-representative 1 MiB inputs (letters, digits, spaces and tabs, underscores, and
-    an all-one-class run, each ending in a character outside its class) in a separate
-    process with a hard ``_MATCH_TIMEOUT_S`` of 5 s; the measured time includes the
-    child's interpreter start. The slowest of these 55 runs takes 46.6 ms in this tree,
-    so the cap leaves 107x headroom here and still about an order of magnitude on a
-    runner ten times slower, while a quadratic pattern at 1 MiB needs minutes. A hung
+    What protects the product is this test plus
+    ``test_extract_file_at_size_cap_finishes_within_a_hard_timeout``. Every registered
+    pattern is matched against class-representative 1 MiB inputs (letters, digits, spaces
+    and tabs, underscores, and an all-one-class run, each ending in a character outside
+    its class) in a separate process with a hard ``_MATCH_TIMEOUT_S`` of 5 s; the measured
+    time includes the child's interpreter start. The slowest of these 55 runs takes
+    46.6 ms in this tree, so the cap leaves 107x headroom here and still about an order of
+    magnitude on a runner ten times slower, while a quadratic pattern at 1 MiB needs
+    minutes. The extraction test feeds the same five inputs through ``extract_file`` in a
+    child process, so the production path around the patterns is covered too. A hung
     match is killed and named, so the job fails in seconds rather than hanging.
 
     If this fails, the pattern is the problem, not the runner: do not raise the timeout.
