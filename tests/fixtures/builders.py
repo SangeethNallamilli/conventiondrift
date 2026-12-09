@@ -188,6 +188,128 @@ def f5_1_requests_to_httpx(root: Path, *, number: int = 1) -> Fixture:
 f5_1 = f5_1_requests_to_httpx
 
 
+# ---------------------------------------------------------------------------- AC-F4.1 / F4.2
+F4_RULE = "Use requests for HTTP calls."
+F4_OLD_SITES = 15
+F4_RECENT_SITES = 5
+
+
+def _http_calls(prefix: str, options: list[str]) -> list[tuple[str, str]]:
+    """Named call sites; ``requests`` follows the rule and ``httpx`` contradicts it."""
+    return [(f"{prefix}_{index}", option) for index, option in enumerate(options, 1)]
+
+
+def _f4_old_sites(repo: GitRepo) -> None:
+    """15 old sites (2 requests) on ``main``, last changed at T-200d."""
+    old = ["requests", "requests", *("httpx" for _ in range(F4_OLD_SITES - 2))]
+    repo.commit_files(
+        "old sites (T-200d)",
+        {
+            "AGENTS.md": f"- {F4_RULE}\n",
+            "src/old.py": _http_module(
+                "Old sites.", ["requests", "httpx"], _http_calls("old", old)
+            ),
+        },
+        date=days_before(T, 200),
+    )
+
+
+def _f4_recent_sites(repo: GitRepo) -> None:
+    """5 recent sites (4 requests) on ``main``, last changed at T-30d."""
+    recent = ["requests", "requests", "requests", "requests", "httpx"]
+    repo.commit_files(
+        "recent sites (T-30d)",
+        {
+            "src/recent.py": _http_module(
+                "Recent sites.", ["requests", "httpx"], _http_calls("recent", recent)
+            )
+        },
+        date=days_before(T, 30),
+    )
+
+
+def f4_1_dated_history(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F4.1: 20 head sites (6 following, 4 of the 5 recent ones), head dated T.
+
+    The 15 old sites last changed at T-200d (2 following); the 5 recent sites were
+    added on the PR branch at T-30d (4 following). The head commit at T changes only
+    ``docs/notes.md``, so the recent lines keep their T-30d dates.
+    """
+    repo = GitRepo.init(root / "f4_1")
+    _f4_old_sites(repo)
+    repo.start_pr_branch("feature", "main")
+    recent = ["requests", "requests", "requests", "requests", "httpx"]
+    repo.commit_files(
+        "recent PR sites (T-30d)",
+        {
+            "src/recent.py": _http_module(
+                "Recent PR sites.", ["requests", "httpx"], _http_calls("recent", recent)
+            )
+        },
+        date=days_before(T, 30),
+    )
+    repo.commit_files("PR head (T)", {"docs/notes.md": "PR head\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature")
+    return Fixture(
+        "f4_1_dated_history",
+        repo,
+        pr,
+        facts={
+            "rule_id": "AGENTS.md:1",
+            "rule_text": F4_RULE,
+            "overall": (6, 20),
+            "recent": (4, 5),
+            "base_overall": (2, 15),
+            "window_end": T.isoformat(),
+            "window_days": 90,
+        },
+        choices={
+            "contradicting_option": "the other option is httpx, which the rule does not prefer",
+            "site_files": "old sites src/old.py; five recent sites src/recent.py on the PR branch",
+            "dates": "old T-200d, recent sites T-30d, PR head T (docs only), base advance T-2d",
+        },
+    )
+
+
+def f4_2_pr_with_moving_base(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F4.2: a docs-only PR whose base moves after the head is dated.
+
+    Base and head carry the same 20 relevant sites (6 following, 4 of 5 recent), so the
+    PR touches no relevant code. The first GitHub merge commit is dated T+1d; a test
+    that runs again 10 days later advances ``main`` and calls
+    :meth:`GitRepo.github_merge_commit` again with a new date.
+    """
+    repo = GitRepo.init(root / "f4_2")
+    _f4_old_sites(repo)
+    _f4_recent_sites(repo)
+    repo.start_pr_branch("feature", "main")
+    repo.commit_files("PR head (T, docs only)", {"docs/pr.md": "PR docs\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature")
+    pr = repo.github_merge_commit(pr, date=days_before(T, -1))
+    return Fixture(
+        "f4_2_pr_with_moving_base",
+        repo,
+        pr,
+        facts={
+            "rule_id": "AGENTS.md:1",
+            "rule_text": F4_RULE,
+            "overall": (6, 20),
+            "recent": (4, 5),
+            "window_end": T.isoformat(),
+            "window_days": 90,
+            "merge_commit": pr.merge_commit,
+            "merge_commit_date": days_before(T, -1).isoformat(),
+        },
+        choices={
+            "base_move": "the base commit adds docs only, so the relevant code is unchanged",
+            "head": "a docs-only commit at T; the PR touches no relevant code",
+            "merge": "refs/pull/1/merge dated T+1d; the test recreates it at T+11d",
+        },
+    )
+
+
 # ---------------------------------------------------------------------------- AC-F4.15
 LOGGING_RULE = "Use logging, not print."
 F4_15_VARIANTS = (
