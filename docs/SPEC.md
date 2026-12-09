@@ -297,6 +297,7 @@ All F4 fixtures have full history (`fetch-depth: 0`) and ≥5 relevant sites unl
 - **AC-F7.2** [REQ-7.7.2] (draft #8, part 2) **Given** `fail-on: new-stale`, **then** the step fails for the AC-F5.1 and AC-F5.2 fixtures, and succeeds for a fixture with only pre-existing stale rules.
 - **AC-F7.3** [REQ-7.7.3] **Given** `fail-on: any-stale`, **then** the step fails for a fixture with only pre-existing stale rules, and succeeds for a fixture with no Stale rule.
 - **AC-F7.4** [REQ-7.7.1] **Given** a test harness that injects an internal fault into one checker when it invokes the Action entrypoint (the mechanism is defined by the Architect in INTERFACES.md and must meet AC-N3.15), **when** `fail-on` is `none`, **then** the Action entrypoint exits with status 0 and the job summary contains an "Internal error" section naming the checker. **When** `fail-on` is `new-stale` (and separately `any-stale`), **then** the entrypoint exits with a non-zero status and the same "Internal error" section is present (D-PM-06 #2).
+  - **Amendment (CON-78):** an internal error now exits 3 under every `fail-on`, including `none`; the exit-0 sentence above is superseded. `fail-on` gates findings, never whether the run worked. A best-effort CLI run can restore exit 0 with `--allow-internal-errors`; the Action has no opt-out, so the Action always exits 3 on an internal error.
 
 ### F8: Optional precedence sentence (§7.8)
 
@@ -433,6 +434,7 @@ All F4 fixtures have full history (`fetch-depth: 0`) and ≥5 relevant sites unl
 
 - **AC-N4.1** [REQ-8.4.1] **Given** the same repository state, base, head and config, **when** the CLI runs 5 times (including in different working directories, at different wall-clock times, and with different file-system ordering) with `--format json`, and 5 times with the comment-body output option defined in INTERFACES.md, **then** the 5 JSON reports are byte-identical and the 5 comment bodies are byte-identical.
 - **AC-N4.2** [REQ-8.4.2] See AC-F7.4. Also: **given** a test harness that injects an internal fault during reporting when it invokes the Action entrypoint (mechanism per INTERFACES.md, subject to AC-N3.15), with `fail-on: none`, **then** the Action entrypoint exits with status 0, and the job summary contains an "Internal error" section with an error description, no stack trace, no file contents and no token value. With `fail-on: new-stale`, the entrypoint exits non-zero with the same section.
+  - **Amendment (CON-78):** an internal error now exits 3 under every `fail-on`, including `none`; the exit-0 sentence above is superseded. A best-effort CLI run can restore exit 0 with `--allow-internal-errors`; the Action has no opt-out. The reporting section still carries an error description and no stack trace, file contents or token value.
 
 ### N5: Compatibility (§8.5)
 
