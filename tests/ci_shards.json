@@ -1,0 +1,64 @@
+{
+  "coverage_free": [
+    "tests/spec/test_edge_cases.py",
+    "tests/bench/test_gen_bench_repo.py",
+    "tests/fixtures/test_gitrepo.py",
+    "tests/fixtures/test_builders.py"
+  ],
+  "windows_traced": {
+    "a": [
+      "tests/unit/test_gitignore.py",
+      "tests/spec/test_cli_contract.py",
+      "tests/unit/test_gitread_pins.py",
+      "tests/unit/test_gitread.py"
+    ],
+    "b": []
+  },
+  "git_minimum": {
+    "a": [
+      "tests/spec/test_edge_cases.py",
+      "tests/unit/test_discover_worktree.py"
+    ],
+    "b": []
+  },
+  "skip_ledger": {
+    "ubuntu": {
+      "timing": 14,
+      "traced": 28,
+      "total": 42,
+      "junit": [
+        "junit-ubuntu-timing.xml",
+        "junit-ubuntu-traced-all.xml",
+        "junit-ubuntu-untraced.xml"
+      ]
+    },
+    "windows": {
+      "timing": 16,
+      "traced": 198,
+      "total": 214,
+      "junit": [
+        "junit-windows-timing.xml",
+        "junit-windows-traced-a.xml",
+        "junit-windows-traced-b.xml",
+        "junit-windows-untraced.xml"
+      ]
+    },
+    "macos": {
+      "timing": 14,
+      "traced": 35,
+      "total": 49,
+      "junit": [
+        "junit-macos-timing.xml",
+        "junit-macos-traced-all.xml",
+        "junit-macos-untraced.xml"
+      ]
+    },
+    "git-minimum": {
+      "total": 58,
+      "junit": [
+        "junit-git-minimum-a.xml",
+        "junit-git-minimum-b.xml"
+      ]
+    }
+  }
+}
