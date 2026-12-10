@@ -60,7 +60,9 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   # No HYPOTHESIS_SEED here on purpose: the fixed seed belongs to ci.yml only,
   # and the seed is passed explicitly with --hypothesis-seed below.
-  PIP_CACHE_DIR: ${{ runner.temp }}/pip-cache
+  # No runner context here either: workflow- and job-level env allow only
+  # github, inputs, secrets and vars, so a runner.temp path is set at step
+  # level where it is needed (and the cache below uses pip's default dir).
 
 jobs:
   property:
@@ -94,7 +96,9 @@ jobs:
       - name: Restore the pip package cache
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ runner.temp }}/pip-cache
+          # pip's default cache dir; no PIP_CACHE_DIR override, because a
+          # runner.* path is not allowed in workflow-level env.
+          path: ~/.cache/pip
           key: pip-property-${{ runner.os }}-${{ matrix.python-version }}-${{ hashFiles('requirements/build.txt', 'requirements/dev.txt') }}
 
       - name: Install hash-pinned pip, then hashed locks
