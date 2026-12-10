@@ -1,17 +1,16 @@
 """AC-N4.1: creation-order and filesystem-order variations cannot change output.
 
 The permutation sweep creates four tracked files in all 24 orders and compares the
-raw compare-mode JSON and comment bytes. Compare mode discovers from the git tree,
-so those runs are a creation-order and working-directory check; they never list the
-worktree and therefore do not by themselves exercise AC-N4.1's "different
-file-system ordering" clause.
+raw compare-mode JSON and comment bytes, plus the structural worktree walk. Compare
+mode discovers from the git tree, so this covers creation order and working
+directory, not the filesystem listing itself.
 
-``test_ac_n4_1_scan_mode_reversed_scandir`` carries that clause. Scan mode is the
-one mode that lists the checkout through ``os.scandir``. A test-only
-``sitecustomize`` reverses every listing and logs each call, and the test asserts
-both that the shim really listed the checkout in reverse and that the JSON and
-summary bytes match a natural-order scan. Scan mode emits no PR comment by design
-(AC-F4.11, AC-E.8), so the summary is the second byte stream.
+``test_ac_n4_1_scan_mode_reversed_scandir`` carries the filesystem axis. Scan mode
+is the one mode that lists the checkout through ``os.scandir``. A test-only
+``sitecustomize`` reverses every listing and logs each call; the test asserts the
+shim really listed the checkout in reverse, that the scan did real work, and that
+the JSON and summary bytes match a natural-order scan. Scan mode emits no PR comment
+by design (AC-F4.11, AC-E.8), so the summary is the second byte stream.
 """
 
 from __future__ import annotations
@@ -22,17 +21,9 @@ import os
 from pathlib import Path
 from typing import Final
 
-import pytest
-
 from conventiondrift.discover import safefs
 from fixtures import builders as fx
-from fixtures.clirun import (
-    assert_reversed_scandir_active,
-    context,
-    first_difference,
-    run_check,
-    run_scan,
-)
+from fixtures.clirun import context, first_difference, run_check, run_scan
 from fixtures.fsorder import copy_tree_in_order
 
 #: One file from each top-level area of fx.f5_1, so directory-entry order varies in
@@ -56,46 +47,17 @@ def _paths(repo: Path) -> tuple[str, ...]:
     )
 
 
-@pytest.mark.parametrize("reverse_scandir", [False, True], ids=["natural", "reversed"])
-def test_ac_n4_1_fs_order_permutations(tmp_path: Path, reverse_scandir: bool) -> None:
+def test_ac_n4_1_fs_order_permutations(tmp_path: Path) -> None:
     """SPEC AC-N4.1: compare-mode output is independent of creation order and cwd.
 
-    Compare mode discovers from the git tree, so this does not vary the worktree
-    listing; the scan-mode case carries the filesystem-order clause. The reversed
-    variant still compares every order to a natural-order baseline of the same
-    fixture, never only to itself.
+    Compare mode discovers from the git tree, so this keeps the structural worktree
+    walk assertion and the byte comparison but does not claim to vary the listing.
+    The scan-mode case carries the filesystem-order clause.
     """
     fixture = fx.f5_1(tmp_path / "fixture")
     base, head = fixture.pr.base_tip, fixture.pr.head
     paths = _paths(fixture.repo.path)
     assert set(PERMUTED_FILES) <= set(paths)
-
-    natural_report: bytes | None = None
-    natural_comment: bytes | None = None
-    if reverse_scandir:
-        # The byte comparison alone cannot tell a shim that loaded from one that did
-        # not: both produce identical bytes. Pin the adversarial order positively.
-        assert_reversed_scandir_active(
-            tmp_path / "shim-probe-home",
-            tz="UTC",
-            probe_dir=tmp_path / "shim-probe",
-        )
-        # A natural-order baseline of the same fixture. Comparing reversed runs only
-        # to each other cannot detect an order leak (Tester finding on #167).
-        baseline_root = tmp_path / "natural-baseline"
-        baseline_checkout = baseline_root / "checkout"
-        baseline_order = [
-            *PERMUTED_FILES,
-            *(rel for rel in paths if rel not in PERMUTED_FILES),
-        ]
-        copy_tree_in_order(fixture.repo.path, baseline_checkout, baseline_order)
-        natural_report, natural_comment = run_check(
-            baseline_checkout,
-            baseline_root / "out",
-            base=base,
-            head=head,
-        )
-        assert natural_comment, "AC-N4.1: the natural baseline wrote no comment body"
 
     expected_report: bytes | None = None
     expected_comment: bytes | None = None
@@ -115,42 +77,23 @@ def test_ac_n4_1_fs_order_permutations(tmp_path: Path, reverse_scandir: bool) ->
         # git tree and discover/__init__, rules/mapping, assemble and render/jsonreport
         # each canonicalise order downstream. Keep both. A future reader should not
         # expect the safefs mutation to fail on bytes and then weaken either check.
-        if not reverse_scandir:
-            walk = safefs.walk_worktree(checkout).files
-            assert walk == tuple(sorted(walk, key=os.fsencode)), (
-                f"AC-N4.1: the worktree walk depends on filesystem order for {permutation}"
+        walk = safefs.walk_worktree(checkout).files
+        assert walk == tuple(sorted(walk, key=os.fsencode)), (
+            f"AC-N4.1: the worktree walk depends on filesystem order for {permutation}"
+        )
+        if expected_walk is not None:
+            assert walk == expected_walk, (
+                f"AC-N4.1: file order {permutation} changes the worktree walk order"
             )
-            if expected_walk is not None:
-                assert walk == expected_walk, (
-                    f"AC-N4.1: file order {permutation} changes the worktree walk order"
-                )
-            expected_walk = walk
+        expected_walk = walk
 
         report, comment = run_check(
             checkout,
             run_root / "out",
             base=base,
             head=head,
-            reverse_scandir=reverse_scandir,
         )
         assert comment, f"AC-N4.1: permutation {permutation} wrote no comment body"
-
-        if reverse_scandir:
-            assert natural_report is not None and natural_comment is not None
-            offset = first_difference(natural_report, report)
-            assert report == natural_report, (
-                f"AC-N4.1: reversed order {permutation} differs from the natural "
-                f"baseline at byte {offset}; natural: "
-                f"{context(natural_report, offset)!r}; current: {context(report, offset)!r}"
-            )
-            comment_offset = first_difference(natural_comment, comment)
-            assert comment == natural_comment, (
-                f"AC-N4.1: reversed order {permutation} changes the comment body from "
-                f"the natural baseline at byte {comment_offset}; natural: "
-                f"{context(natural_comment, comment_offset)!r}; "
-                f"current: {context(comment, comment_offset)!r}"
-            )
-            continue
 
         if expected_report is None:
             expected_report = report
@@ -191,10 +134,10 @@ def test_ac_n4_1_scan_mode_reversed_scandir(tmp_path: Path) -> None:
     copy_tree_in_order(fixture.repo.path, checkout, _paths(fixture.repo.path))
     repo_real = checkout.resolve()
 
-    natural_report, natural_summary = run_scan(checkout, tmp_path / "natural")
+    natural_report, natural_summary, natural_stats = run_scan(checkout, tmp_path / "natural")
 
     log = tmp_path / "scandir.jsonl"
-    reversed_report, reversed_summary = run_scan(
+    reversed_report, reversed_summary, _ = run_scan(
         checkout,
         tmp_path / "reversed",
         reverse_scandir=True,
@@ -204,6 +147,11 @@ def test_ac_n4_1_scan_mode_reversed_scandir(tmp_path: Path) -> None:
     document = json.loads(natural_report)
     assert document["mode"] == "scan", "AC-N4.1: the run is scan mode"
     assert document["internal_errors"] == [], "AC-N4.1: the scan must not be a fallback"
+    assert document["counts"]["stale"] >= 1, "AC-N4.1: the scan found nothing"
+    stats_document = json.loads(natural_stats)
+    stats_counts = stats_document["counts"]
+    assert stats_counts["scan_walk_entries"] > 0, "AC-N4.1: the scan listed no entries"
+    assert stats_counts["files_parsed"] > 0, "AC-N4.1: the scan parsed no files"
 
     offset = first_difference(natural_report, reversed_report)
     assert reversed_report == natural_report, (
@@ -218,6 +166,9 @@ def test_ac_n4_1_scan_mode_reversed_scandir(tmp_path: Path) -> None:
         f"reversed: {context(reversed_summary, summary_offset)!r}"
     )
 
+    assert log.exists() and log.stat().st_size > 0, (
+        "AC-N4.1: the reversed scandir shim did not load: no call log was written"
+    )
     records = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line]
     assert records, "AC-N4.1: the shim logged no os.scandir call"
     assert all(record["names"] == sorted(record["names"], reverse=True) for record in records), (

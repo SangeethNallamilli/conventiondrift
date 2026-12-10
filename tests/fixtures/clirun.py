@@ -8,11 +8,9 @@ working-directory leak changes the bytes rather than being masked.
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import sys
-from collections.abc import Sequence
 from pathlib import Path
 
 TIMEOUT_S = 180
@@ -68,60 +66,6 @@ def clean_env(
     return env
 
 
-def assert_reversed_scandir_active(
-    home: Path,
-    *,
-    tz: str,
-    probe_dir: Path,
-    probe_names: Sequence[str] = ("alpha", "bravo", "mike", "zulu"),
-) -> None:
-    """Prove the test-only shim wins import resolution in the CLI's own interpreter.
-
-    ``[reversed]`` would also pass if the shim never loaded, so this runs the same
-    ``sys.executable`` with the same ``clean_env`` and asserts that ``sitecustomize``
-    resolved to our file and that ``os.scandir`` really lists names in reverse order.
-    That is the positive identity check the byte comparison cannot give on its own:
-    ``PYTHONPATH`` entries precede ``site-packages``, including on Windows where the
-    separator and drive-letter casing differ.
-    """
-    probe_dir.mkdir(parents=True, exist_ok=True)
-    for name in probe_names:
-        (probe_dir / name).write_text("", encoding="utf-8")
-    script = (
-        "import json, os, sitecustomize;"
-        "print(json.dumps({"
-        "'file': sitecustomize.__file__,"
-        "'module': os.scandir.__module__,"
-        "'names': [entry.name for entry in os.scandir('.')],"
-        "}))"
-    )
-    completed = subprocess.run(  # noqa: S603 - argv list, no shell
-        [sys.executable, "-c", script],
-        cwd=probe_dir,
-        env=clean_env(home, tz=tz, reverse_scandir=True),
-        capture_output=True,
-        timeout=TIMEOUT_S,
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise AssertionError(
-            f"scandir shim probe exited {completed.returncode}: "
-            f"{completed.stderr.decode('utf-8', errors='replace')}"
-        )
-    payload = json.loads(completed.stdout)
-    expected_file = Path(__file__).resolve().parent / "reversed_scandir" / "sitecustomize.py"
-    assert Path(payload["file"]).resolve() == expected_file, (
-        f"sitecustomize resolved to {payload['file']!r}, not the test-only shim "
-        f"{str(expected_file)!r}; [reversed] would be vacuous"
-    )
-    assert payload["module"] == "sitecustomize", (
-        f"os.scandir came from module {payload['module']!r}, not the test-only shim"
-    )
-    assert payload["names"] == sorted(probe_names, reverse=True), (
-        f"the shim did not reverse os.scandir: {payload['names']!r}"
-    )
-
-
 def run_check(
     repo: Path,
     out_dir: Path,
@@ -129,7 +73,6 @@ def run_check(
     base: str,
     head: str,
     tz: str = "UTC",
-    reverse_scandir: bool = False,
 ) -> tuple[bytes, bytes]:
     """Run ``check --format json`` in ``repo`` and return ``(report, comment)`` bytes."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -155,7 +98,7 @@ def run_check(
             str(comment),
         ],
         cwd=repo,
-        env=clean_env(out_dir / "home", tz=tz, reverse_scandir=reverse_scandir),
+        env=clean_env(out_dir / "home", tz=tz),
         capture_output=True,
         timeout=TIMEOUT_S,
         check=False,
@@ -180,16 +123,18 @@ def run_scan(
     tz: str = "UTC",
     reverse_scandir: bool = False,
     scandir_log: Path | None = None,
-) -> tuple[bytes, bytes]:
-    """Run ``scan`` and return ``(report, summary)`` bytes.
+) -> tuple[bytes, bytes, bytes]:
+    """Run ``scan`` and return ``(report, summary, stats)`` bytes.
 
     Scan mode is the one mode that lists the worktree, so it is the only place the
     filesystem-ordering clause can reach discovery. It deliberately emits no PR
-    comment (AC-F4.11, AC-E.8), so the second byte stream is the summary.
+    comment (AC-F4.11, AC-E.8), so the second byte stream is the summary. Stats prove
+    the scan really walked and parsed the fixture rather than comparing emptiness.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     report = out_dir / "report.json"
     summary = out_dir / "summary.md"
+    stats = out_dir / "stats.json"
     comment = out_dir / "comment.md"
     completed = subprocess.run(  # noqa: S603 - argv list, no shell
         [
@@ -205,6 +150,8 @@ def run_scan(
             str(report),
             "--summary-out",
             str(summary),
+            "--stats-out",
+            str(stats),
             "--comment-out",
             str(comment),
         ],
@@ -230,7 +177,7 @@ def run_scan(
             f"{completed.stderr.decode('utf-8', errors='replace')}"
         )
     assert not comment.exists(), "scan mode must not emit a PR comment body"
-    return report.read_bytes(), summary.read_bytes()
+    return report.read_bytes(), summary.read_bytes(), stats.read_bytes()
 
 
 def first_difference(left: bytes, right: bytes) -> int:
