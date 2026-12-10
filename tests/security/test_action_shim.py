@@ -5,6 +5,9 @@ Every case runs the shipped ``entry/cd_action.py`` as a subprocess against a thr
 real ``python -I entry/cd_action.py`` does. The working directory, ``PYTHONPATH`` and a
 stdlib-shadowing module are all offered to it; SEC-SR004 / THREAT-MODEL T-24 say none of
 them may win.
+
+``_env`` strips inherited ``PYTHON*`` on purpose and does not re-pin ``PYTHONPATH``: these
+cases test the *shipped* Action tree, whose launcher must ignore the developer's checkout.
 """
 
 from __future__ import annotations

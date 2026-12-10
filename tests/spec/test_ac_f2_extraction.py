@@ -101,6 +101,8 @@ def _clean_env(home: Path) -> dict[str, str]:
         and "API_KEY" not in k
         and not k.endswith("_TOKEN")
     }
+    # See test_ac_f4_window._clean_env: pin the checkout, not an installed copy.
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
     home.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(home)
     env["PYTHONUTF8"] = "1"

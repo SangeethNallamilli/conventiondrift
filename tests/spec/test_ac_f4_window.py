@@ -37,6 +37,10 @@ def _clean_env(home: Path, *, tz: str = "UTC") -> dict[str, str]:
         for key, value in os.environ.items()
         if not key.startswith(("PYTHON", "GIT_", "GITHUB_", "CONVENTIONDRIFT", "COVERAGE"))
     }
+    # Stripping PYTHON* keeps the child hermetic, but without a replacement PYTHONPATH
+    # ``python -m conventiondrift`` resolves an installed copy, which may be stale. Pin
+    # this checkout so a local mutation reaches the subprocess.
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
     home.mkdir(parents=True, exist_ok=True)
     config = home / "isolated.gitconfig"
     config.write_text("", encoding="utf-8")
@@ -261,7 +265,10 @@ def test_ac_f4_15_1971_head_anchor(tmp_path: Path) -> None:
     assert "1971-01-01" in summary
 
 
-@pytest.mark.parametrize("variant", ["parent_newer_than_child", "merge_older_than_side"])
+@pytest.mark.parametrize(
+    "variant",
+    ["parent_newer_than_child", "out_of_order_overlapping", "merge_older_than_side"],
+)
 def test_ac_f4_15_out_of_order_dates_first_parent(tmp_path: Path, variant: str) -> None:
     """SPEC AC-F4.15 / CR S4: recent sites equal the first-parent oracle, not date order."""
     fixture = fx.f4_15_forged_dates(tmp_path, variant)
@@ -276,9 +283,27 @@ def test_ac_f4_15_out_of_order_dates_first_parent(tmp_path: Path, variant: str) 
     if variant == "parent_newer_than_child":
         # p1 (T-10d) is the parent of p2 (T-100d): the parent is newer than its child.
         assert fixture.repo.commit_date(chain[2]) > fixture.repo.commit_date(chain[1])
+    elif variant == "out_of_order_overlapping":
+        # p1 (T-10d) is the parent of p2 (T-100d), and p2 replaces the two lines p1
+        # added at first+1..first+2. Topology dates first, first+3, first+4 and
+        # first+5 recent; a date-ordered walk dates the whole p1 block from p1
+        # (T-10d), so first+1 and first+2 would also be recent. The facts record both
+        # sets so the fixture cannot silently stop distinguishing the two walks.
+        assert fixture.repo.commit_date(chain[2]) > fixture.repo.commit_date(chain[1])
+        assert set(fixture.facts["recent"]["src/feature.py"]) != set(
+            fixture.facts["date_order_recent"]["src/feature.py"]
+        )
     else:
         # The merge (T-120d) is older than the side commit it brings in (T-10d).
         assert fixture.repo.commit_date(chain[1]) < fixture.repo.commit_date(chain[2])
+
+    observed_recent = {
+        site["line"]
+        for rule in report["rules"]
+        for site in rule["head"]["sites"]
+        if site["file"] == "src/feature.py" and site["recent"]
+    }
+    assert observed_recent == set(fixture.facts["recent"].get("src/feature.py", [])), variant
 
     oracle = line_dates_first_parent(fixture.repo, fixture.pr.head)
     assert oracle, "the oracle must date the fixture files"
