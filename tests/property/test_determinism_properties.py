@@ -24,7 +24,12 @@ import pytest
 
 from conventiondrift.discover import safefs
 from fixtures import builders as fx
-from fixtures.clirun import context, first_difference, run_check
+from fixtures.clirun import (
+    assert_reversed_scandir_active,
+    context,
+    first_difference,
+    run_check,
+)
 from fixtures.fsorder import copy_tree_in_order
 
 #: One file from each top-level area of fx.f5_1, so directory-entry order varies in
@@ -56,6 +61,15 @@ def test_ac_n4_1_fs_order_permutations(tmp_path: Path, reverse_scandir: bool) ->
     paths = _paths(fixture.repo.path)
     assert set(PERMUTED_FILES) <= set(paths)
 
+    if reverse_scandir:
+        # The byte comparison alone cannot tell a shim that loaded from one that did
+        # not: both produce identical bytes. Pin the adversarial order positively.
+        assert_reversed_scandir_active(
+            tmp_path / "shim-probe-home",
+            tz="UTC",
+            probe_dir=tmp_path / "shim-probe",
+        )
+
     expected_report: bytes | None = None
     expected_comment: bytes | None = None
     expected_order: tuple[str, ...] | None = None
@@ -68,9 +82,12 @@ def test_ac_n4_1_fs_order_permutations(tmp_path: Path, reverse_scandir: bool) ->
         order = [*permutation, *(rel for rel in paths if rel not in permutation)]
         copy_tree_in_order(fixture.repo.path, checkout, order)
 
-        # Belt-and-braces on the host order; the reversed variant proves the same
-        # invariant from the bytes, so a mutation that breaks the walk order fails
-        # there on a byte difference instead of this structural assertion.
+        # The structural assertion is the direct pin on order. The byte comparison is
+        # a backstop, not a second independent detector of this layer: removing both
+        # ``safefs`` sorts alone cannot change output because compare mode reads the
+        # git tree and discover/__init__, rules/mapping, assemble and render/jsonreport
+        # each canonicalise order downstream. Keep both. A future reader should not
+        # expect the safefs mutation to fail on bytes and then weaken either check.
         if not reverse_scandir:
             walk = safefs.walk_worktree(checkout).files
             assert walk == tuple(sorted(walk, key=os.fsencode)), (

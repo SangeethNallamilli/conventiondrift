@@ -8,9 +8,11 @@ working-directory leak changes the bytes rather than being masked.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 TIMEOUT_S = 180
@@ -56,6 +58,60 @@ def clean_env(home: Path, *, tz: str, reverse_scandir: bool = False) -> dict[str
         }
     )
     return env
+
+
+def assert_reversed_scandir_active(
+    home: Path,
+    *,
+    tz: str,
+    probe_dir: Path,
+    probe_names: Sequence[str] = ("alpha", "bravo", "mike", "zulu"),
+) -> None:
+    """Prove the test-only shim wins import resolution in the CLI's own interpreter.
+
+    ``[reversed]`` would also pass if the shim never loaded, so this runs the same
+    ``sys.executable`` with the same ``clean_env`` and asserts that ``sitecustomize``
+    resolved to our file and that ``os.scandir`` really lists names in reverse order.
+    That is the positive identity check the byte comparison cannot give on its own:
+    ``PYTHONPATH`` entries precede ``site-packages``, including on Windows where the
+    separator and drive-letter casing differ.
+    """
+    probe_dir.mkdir(parents=True, exist_ok=True)
+    for name in probe_names:
+        (probe_dir / name).write_text("", encoding="utf-8")
+    script = (
+        "import json, os, sitecustomize;"
+        "print(json.dumps({"
+        "'file': sitecustomize.__file__,"
+        "'module': os.scandir.__module__,"
+        "'names': [entry.name for entry in os.scandir('.')],"
+        "}))"
+    )
+    completed = subprocess.run(  # noqa: S603 - argv list, no shell
+        [sys.executable, "-c", script],
+        cwd=probe_dir,
+        env=clean_env(home, tz=tz, reverse_scandir=True),
+        capture_output=True,
+        timeout=TIMEOUT_S,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(
+            f"scandir shim probe exited {completed.returncode}: "
+            f"{completed.stderr.decode('utf-8', errors='replace')}"
+        )
+    payload = json.loads(completed.stdout)
+    expected_file = Path(__file__).resolve().parent / "reversed_scandir" / "sitecustomize.py"
+    assert Path(payload["file"]).resolve() == expected_file, (
+        f"sitecustomize resolved to {payload['file']!r}, not the test-only shim "
+        f"{str(expected_file)!r}; [reversed] would be vacuous"
+    )
+    assert payload["module"] == "sitecustomize", (
+        f"os.scandir came from module {payload['module']!r}, not the test-only shim"
+    )
+    assert payload["names"] == sorted(probe_names, reverse=True), (
+        f"the shim did not reverse os.scandir: {payload['names']!r}"
+    )
 
 
 def run_check(
