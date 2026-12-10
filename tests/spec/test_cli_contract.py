@@ -14,6 +14,11 @@ I-4 says:
     usage error"; the synopsis also fixes the `--format` values and `--history-days N`.
   * On a usage error stdout stays empty, stderr gets the usage line then one line
     `conventiondrift: error: <message>`, and no file is written (`--stats-out` included).
+
+Both invocations deliberately exercise the *installed* distribution: `_clean_env` strips
+inherited ``PYTHON*`` and does not re-pin ``PYTHONPATH``, because the console-script
+contract is about what the wheel installs. Behaviour tests that must run the checkout use
+``tests/fixtures/clirun.py::clean_env``, which pins ``src``.
 """
 
 from __future__ import annotations

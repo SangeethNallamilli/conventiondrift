@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal, cast
@@ -109,12 +109,26 @@ def pipeline_run(
                 message="the argument is missing: --head must be specified", command=command
             )
         facts = _Facts.read(git, base_rev, head_rev)
+        analyzed_pr_head = facts.head_sha is not None
+        if entry == "action" and facts.shallow and facts.head_sha is None:
+            # AC-F4.11 / CON-92: `actions/checkout` with fetch-depth 1 may leave only the
+            # merge commit (refs/pull/N/merge), so the event's PR head is absent. The Action
+            # analyses the checked-out commit and says so; an explicit CLI revision that does
+            # not resolve still fails closed below, and the fallback never widens past the
+            # Action path.
+            try:
+                checkout_head = git.resolve("HEAD")
+            except UnresolvableRevision:
+                pass
+            else:
+                facts = replace(facts, head_sha=checkout_head)
+                analyzed_pr_head = False
         resolved = resolve_mode(
             argv=argv,
             entry=entry,
             base=facts.base_sha,
             head=facts.head_sha,
-            pr_head_present=facts.head_sha is not None,
+            pr_head_present=analyzed_pr_head,
             base_available=facts.base_sha is not None,
             shallow=facts.shallow,
             missing_object=facts.missing,
@@ -408,14 +422,10 @@ class _Run:
         )
         self._record_checker_failures(head.analysis)
         self._count_analysis(head.analysis)
-        window_end = self.git.commit_date(head_sha)
         history_started = mark(self.stats)
-        history = self._history(
-            window_end,
-            head.policy,
-            {"head": _site_lines(head.analysis)},
-            tips={"head": head_sha},
-        )
+        # AC-F4.11 / CON-92: head-only never computes recent adherence. A shallow clone's
+        # single checked-out commit cannot date the PR's lines, so every rule reports it
+        # unavailable and the verdict uses overall adherence only.
         add_stage(self.stats, "history", history_started)
         rows = compare_sides(
             None,
@@ -424,7 +434,7 @@ class _Run:
                 head.analysis,
                 head.policy,
                 checkers,
-                recent_lines=_recent_lines(history, "head"),
+                recent_lines=None,
             ),
             (),
             head_conflicts=head.extraction.conflict_lookup,
@@ -437,7 +447,7 @@ class _Run:
             head_only_reason=reason,
             head_kind="pr_head" if analyzed_pr_head else "checkout",
             read_only_reason=_read_only_reason(self.env),
-            window_end=window_end,
+            window_end=None,
             policy=head.policy,
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
@@ -446,7 +456,7 @@ class _Run:
             conflicts=head.extraction.conflicts,
             conflicts_incomplete=head.extraction.conflicts_dropped,
             python_files_found=bool(head.discovery.py_files),
-            notes=(*head.discovery.notes, *config_notes, *head.policy.notes, *_notes(history)),
+            notes=(*head.discovery.notes, *config_notes, *head.policy.notes),
             errors=self.context.internal_errors,
         )
         publish_result = self._publish(assembled, head_sha=head_sha)

@@ -12,7 +12,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
-from typing import Any, get_args
+from typing import Any, cast, get_args
 
 import pytest
 from render_support import (
@@ -54,6 +54,7 @@ from conventiondrift.render.jsonreport import (
     percent,
     render_json,
     report_object,
+    write_report_json,
 )
 
 TOP_KEYS = {
@@ -550,3 +551,80 @@ def test_percent_is_null_without_relevant_sites() -> None:
 def test_report_object_and_render_json_agree() -> None:
     res = result([item()])
     assert render_json(res) == dump_json(report_object(res))
+
+
+def test_streamed_report_is_byte_identical_to_render_json() -> None:
+    """The streaming writer and ``render_json`` are the same bytes, for every field shape."""
+    value = result(
+        [
+            item(
+                rule(HOSTILE_TEXT, line=3),
+                base=side(0, 0, verdict=Verdict.INSUFFICIENT),
+                head=side(
+                    1,
+                    3,
+                    sites=(
+                        site(HOSTILE_TEXT, 2, 0, "httpx", follows=True),
+                        site("src/a.py", 9, 4, "requests", follows=False),
+                    ),
+                ),
+                causing=(CausingFile("src/a.py", 1, -1),),
+                suggestion=Suggestion(
+                    kind="replace",
+                    named_option="httpx",
+                    alternatives=(Alternative("httpx", 2), Alternative("requests", 1)),
+                    new_text=HOSTILE_TEXT,
+                ),
+            ),
+            item(rule("x", line=4), omit_head=True),
+            item(rule("y", line=5), omit_base=True),
+        ],
+        skipped=(SkippedFile("bad.py", "not decodable"),),
+        conflicts=(Conflict(("a", "b"), "logging"),),
+        errors=(InternalError("git", "boom"),),
+        notes=(HOSTILE_TEXT,),
+    )
+    chunks: list[bytes] = []
+    write_report_json(value, chunks.append)
+
+    assert b"".join(chunks) == render_json(value).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, False, 0, 1, -7, None, 1.5, float("nan"), "5", "\ud800"],
+    ids=[
+        "true",
+        "false",
+        "zero",
+        "one",
+        "negative",
+        "none",
+        "float",
+        "nan",
+        "numeric-str",
+        "surrogate",
+    ],
+)
+def test_streamed_site_scalars_match_the_eager_encoder(value: object) -> None:
+    """Every site scalar follows ``json.dumps``, so no ``True`` or ``nan`` can reach I-9.
+
+    ``Site.col`` and ``Site.line`` are annotated ``int``, but Python accepts any value at
+    runtime and ``bool`` is type-valid as an ``int``. The streaming writer must emit the
+    eager bytes for every accepted value, or raise exactly where the eager path raises
+    (CON-87 review B1).
+    """
+    scalar = cast("Any", value)
+    res = result(
+        [item(head=side(1, 3, sites=(site("src/a.py", scalar, scalar, "requests", follows=True),)))]
+    )
+    chunks: list[bytes] = []
+    try:
+        expected = render_json(res).encode("utf-8")
+    except ValueError as exc:
+        with pytest.raises(type(exc)):
+            write_report_json(res, chunks.append)
+    else:
+        write_report_json(res, chunks.append)
+        assert b"".join(chunks) == expected
+        json.loads(expected)  # a bool or NaN would have produced invalid JSON

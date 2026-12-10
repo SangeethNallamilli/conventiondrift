@@ -1,0 +1,199 @@
+# Nightly random-seed property lane (CON-32, AC-N4.1 "property" row of
+# TEST-STRATEGY.md §1). The PR lane is fixed-seed on purpose (ci.yml sets
+# HYPOTHESIS_SEED=20261112 so a green PR is reproducible); this lane is the
+# other half of the strategy: it explores NEW hypothesis examples every night
+# with a seed this run has never used.
+#
+# What it explores: tests/property plus every unit test file that imports
+# hypothesis, offline, without coverage, on two Python versions.
+#
+# Reproducing a red run locally: the seed is printed in the step log, the job
+# summary and a ::notice annotation, and the "Property suites" step prints the
+# EXACT command it ran, including the discovered unit file list, with that
+# seed. Copy that line; do not hand-widen it to tests/unit, which runs a much
+# larger selection than this lane.
+#
+# The seed is derived from github.run_id (and run_attempt), so it is random
+# per run but deterministic given a run: the same run always means the same
+# seed and a failure can be replayed exactly. A workflow_dispatch run may pass
+# `seed` explicitly to replay a known value.
+#
+# Non-blocking by design: this workflow is not part of the required `ci`
+# aggregate and adds no check to PRs, so a red night is visible (Actions tab,
+# the red run, and the scheduled-workflow failure email to the repo owner) but
+# never blocks a PR or the nightly promotion gate. Do not add it to `ci` without
+# an owner decision.
+#
+# Schedule: 13:00 UTC (09:00 EDT / 08:00 EST). That is deliberately clear of
+# the three fixed windows on this repo: nightly-promote runs at 09:00 UTC
+# (it opens or refreshes the promotion PR and arms its auto-merge; the counted
+# ci run is fired separately by the standing close/reopen step), the weekly
+# mutation job runs Mondays 07:41 UTC, and bench runs at 09:17 UTC. Nothing
+# else is scheduled in this slot, so the run does not queue behind the
+# promotion. Like every schedule on GitHub Actions, the cron
+# fires only from the default branch (`main`), so it starts after this file is
+# promoted; `workflow_dispatch` works on any branch immediately.
+#
+# Every third-party uses: is pinned to a full 40-character SHA with a version
+# comment (R7.3, AC-N3.11); the SHAs are the ones already used by ci.yml and
+# bench.yml. This workflow never uses pull_request_target or workflow_run
+# (R5.2, AC-N3.5), and it never runs on pull_request, so it cannot affect a PR.
+name: nightly-property
+
+on:
+  schedule:
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "Hypothesis seed to replay (empty = derive a fresh one from the run id)"
+        required: false
+        default: ""
+
+concurrency:
+  group: nightly-property
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHONHASHSEED: "0"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  # No HYPOTHESIS_SEED here on purpose: the fixed seed belongs to ci.yml only,
+  # and the seed is passed explicitly with --hypothesis-seed below.
+  # No runner context here either: workflow- and job-level env allow only
+  # github, inputs, secrets and vars, so a runner.temp path is set at step
+  # level where it is needed (and the cache below uses pip's default dir).
+
+jobs:
+  property:
+    name: property (py${{ matrix.python-version }}, random seed)
+    # Cost choice: 3.11 is what every PR gates on (the supported floor), and
+    # 3.14 is the newest stable interpreter on GitHub runners. 3.12 and 3.13
+    # do not exercise any distinct hypothesis code path, so they are left out
+    # to keep this lane at two runners instead of five.
+    #
+    # 3.15 is excluded on purpose: hypothesis cannot import on 3.15.0a8
+    # (CON-94), so that leg would fail for a reason unrelated to the property
+    # suites. Add "3.15" to the matrix when CON-94 closes.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The nightly run explores release/develop; a manual run explores
+          # whichever branch it is dispatched on.
+          ref: ${{ github.event_name == 'schedule' && 'release/develop' || '' }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Restore the pip package cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          # pip's default cache dir; no PIP_CACHE_DIR override, because a
+          # runner.* path is not allowed in workflow-level env.
+          path: ~/.cache/pip
+          key: pip-property-${{ runner.os }}-${{ matrix.python-version }}-${{ hashFiles('requirements/build.txt', 'requirements/dev.txt') }}
+
+      - name: Install hash-pinned pip, then hashed locks
+        run: |
+          python3 scripts/ci/install_pinned_pip.py
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt -r requirements/dev.txt
+      - name: Install the package (no deps, no build isolation)
+        run: python -m pip install --no-deps --no-build-isolation -e .
+      - name: Confirm no PyPI PyYAML in this environment
+        run: python3 scripts/ci/check_no_pypi_yaml.py
+
+      - name: Derive the random seed
+        # Derived from the run identity, never from $RANDOM: the same run always
+        # reproduces the same seed, and the value is printed everywhere a human
+        # looks (step log, job summary, annotation).
+        env:
+          SEED_INPUT: ${{ inputs.seed }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ -n "${SEED_INPUT}" ]; then
+            seed="${SEED_INPUT}"
+            origin="workflow_dispatch input"
+          else
+            # (run_id * 31 + run_attempt) mod 2^31-1: hypothesis wants a
+            # positive int below 2^32; run_id alone differs only in the tail.
+            seed=$(( (RUN_ID * 31 + RUN_ATTEMPT) % 2147483647 ))
+            origin="github.run_id ${RUN_ID} attempt ${RUN_ATTEMPT}"
+          fi
+          case "${seed}" in
+            ''|*[!0-9]*)
+              echo "::error::derived seed is not a non-negative integer: ${seed}"
+              exit 1
+              ;;
+          esac
+          {
+            echo "### Nightly property run (py${{ matrix.python-version }})"
+            echo ""
+            echo "- seed: \`${seed}\` (from ${origin})"
+            echo "- the exact replay command is printed by the next step, once the file list is known"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Hypothesis seed (py${{ matrix.python-version }})::${seed}"
+          printf 'PROPERTY_SEED=%s\n' "${seed}" >> "$GITHUB_ENV"
+
+      - name: Property suites with the random seed, no coverage
+        # bash explicitly: the selection below relies on word splitting of the
+        # file list, which is bash behaviour (the default on Linux runners, but
+        # stated so a local run with bash matches it exactly).
+        shell: bash
+        # No coverage: the .pth that starts coverage is never written here, so
+        # measured time is the property work itself. The unit files are the
+        # ones that import hypothesis, discovered from the tree so a new
+        # property-based unit test joins this lane without editing it.
+        run: |
+          unit_files=$(grep -rlE '^(from|import) hypothesis' tests/unit --include='*.py' | sort)
+          if [ -z "${unit_files}" ]; then
+            echo "::error::no hypothesis-importing unit files found; the selection is broken"
+            exit 1
+          fi
+          # Vacuity guard: the unit files alone would still pass if the property
+          # suites disappeared, so require the directory to exist AND collect at
+          # least one test. Removing or emptying tests/property fails the lane
+          # instead of leaving it green.
+          if [ ! -d tests/property ]; then
+            echo "::error::tests/property is missing; the property lane would pass on unit files alone"
+            exit 1
+          fi
+          property_count=$(python -m pytest tests/property -m "not network and not timing" \
+            --collect-only -q -p no:cacheprovider 2>/dev/null | grep -c '::' || true)
+          if [ "${property_count}" -lt 1 ]; then
+            echo "::error::tests/property collected no tests; refusing to report a green property lane"
+            exit 1
+          fi
+          echo "property suites: tests/property (${property_count} tests collected)"
+          echo "property-based unit files:"
+          printf '%s\n' "${unit_files}"
+          # The exact command this lane runs, so a red run replays the same
+          # selection and not the much larger whole tests/unit.
+          file_args=$(printf '%s ' ${unit_files})
+          printf 'replay: python -m pytest tests/property %s-m "not network and not timing" -rs -q --hypothesis-seed=%s\n' \
+            "${file_args}" "${PROPERTY_SEED}"
+          {
+            echo "- property tests collected: ${property_count}"
+            echo "- exact replay command:"
+            echo ""
+            echo '  ```'
+            echo "  python -m pytest tests/property ${file_args}-m \"not network and not timing\" -rs -q --hypothesis-seed=${PROPERTY_SEED}"
+            echo '  ```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # -m replaces addopts' "not network", so restate it. The elapsed time
+          # is printed so the cost of this lane stays visible.
+          start=${SECONDS}
+          python -m pytest tests/property ${unit_files} \
+            -m "not network and not timing" -rs -q \
+            --hypothesis-seed="${PROPERTY_SEED}" -p no:cacheprovider
+          echo "property lane elapsed: $((SECONDS - start))s" | tee -a "$GITHUB_STEP_SUMMARY"
