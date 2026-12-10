@@ -30,7 +30,13 @@ CLOCK_OFFSETS: tuple[str, ...] = (
 )
 
 
-def clean_env(home: Path, *, tz: str, reverse_scandir: bool = False) -> dict[str, str]:
+def clean_env(
+    home: Path,
+    *,
+    tz: str,
+    reverse_scandir: bool = False,
+    scandir_log: Path | None = None,
+) -> dict[str, str]:
     """A subprocess environment with isolated git config and an explicit timezone."""
     home.mkdir(parents=True, exist_ok=True)
     config = home / "isolated.gitconfig"
@@ -57,6 +63,8 @@ def clean_env(home: Path, *, tz: str, reverse_scandir: bool = False) -> dict[str
             "TZ": tz,
         }
     )
+    if scandir_log is not None:
+        env["CONVENTIONDRIFT_SCANDIR_LOG"] = str(scandir_log)
     return env
 
 
@@ -163,6 +171,66 @@ def run_check(
             f"{completed.stderr.decode('utf-8', errors='replace')}"
         )
     return report.read_bytes(), comment.read_bytes()
+
+
+def run_scan(
+    repo: Path,
+    out_dir: Path,
+    *,
+    tz: str = "UTC",
+    reverse_scandir: bool = False,
+    scandir_log: Path | None = None,
+) -> tuple[bytes, bytes]:
+    """Run ``scan`` and return ``(report, summary)`` bytes.
+
+    Scan mode is the one mode that lists the worktree, so it is the only place the
+    filesystem-ordering clause can reach discovery. It deliberately emits no PR
+    comment (AC-F4.11, AC-E.8), so the second byte stream is the summary.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report = out_dir / "report.json"
+    summary = out_dir / "summary.md"
+    comment = out_dir / "comment.md"
+    completed = subprocess.run(  # noqa: S603 - argv list, no shell
+        [
+            sys.executable,
+            "-m",
+            "conventiondrift",
+            "scan",
+            "--repo",
+            ".",
+            "--format",
+            "json",
+            "--output",
+            str(report),
+            "--summary-out",
+            str(summary),
+            "--comment-out",
+            str(comment),
+        ],
+        cwd=repo,
+        env=clean_env(
+            out_dir / "home",
+            tz=tz,
+            reverse_scandir=reverse_scandir,
+            scandir_log=scandir_log,
+        ),
+        capture_output=True,
+        timeout=TIMEOUT_S,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise AssertionError(
+            f"conventiondrift scan exited {completed.returncode}: "
+            f"{completed.stderr.decode('utf-8', errors='replace')}"
+        )
+    if completed.stderr:
+        raise AssertionError(
+            f"conventiondrift scan wrote stderr: "
+            f"{completed.stderr.decode('utf-8', errors='replace')}"
+        )
+    assert not comment.exists(), "scan mode must not emit a PR comment body"
+    return report.read_bytes(), summary.read_bytes()
 
 
 def first_difference(left: bytes, right: bytes) -> int:
