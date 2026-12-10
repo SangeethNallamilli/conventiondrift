@@ -1,8 +1,9 @@
 """Run the real ``conventiondrift check`` CLI and return raw output bytes (AC-N4.1).
 
 The determinism tests compare bytes, so this helper never decodes or normalises a
-report or a comment body. Each run gets an isolated HOME and a fixed timezone offset
-so a host-config or local-clock leak changes the bytes rather than being masked.
+report or a comment body. Each run gets an isolated HOME and a distinct timezone
+offset; the host clock itself is not frozen, so a host-config, local-time or
+working-directory leak changes the bytes rather than being masked.
 """
 
 from __future__ import annotations
@@ -14,9 +15,10 @@ from pathlib import Path
 
 TIMEOUT_S = 180
 
-#: Fixed clock offsets (IANA zones) used by the five-run test. The product has no
-#: clock seam and may not gain a test-only one, so each run also happens at a
-#: genuinely different wall-clock time; the zone makes a local-time leak visible.
+#: Distinct timezone offsets (IANA zones) used by the five-run test. The host clock
+#: is not frozen: the product has no clock seam and may not gain a test-only one, so
+#: each run also happens at a genuinely different wall-clock time; the zone makes a
+#: local-time leak visible.
 CLOCK_OFFSETS: tuple[str, ...] = (
     "UTC",
     "Pacific/Kiritimati",  # +14:00
@@ -26,7 +28,7 @@ CLOCK_OFFSETS: tuple[str, ...] = (
 )
 
 
-def clean_env(home: Path, *, tz: str) -> dict[str, str]:
+def clean_env(home: Path, *, tz: str, reverse_scandir: bool = False) -> dict[str, str]:
     """A subprocess environment with isolated git config and an explicit timezone."""
     home.mkdir(parents=True, exist_ok=True)
     config = home / "isolated.gitconfig"
@@ -36,15 +38,19 @@ def clean_env(home: Path, *, tz: str) -> dict[str, str]:
         for key, value in os.environ.items()
         if not key.startswith(("PYTHON", "GIT_", "GITHUB_", "CONVENTIONDRIFT", "COVERAGE"))
     }
+    # Run the code under test from this checkout, not whatever editable install the
+    # developer's environment happens to point at. The optional first entry is the
+    # test-only sitecustomize that reverses os.scandir inside this subprocess only.
+    python_path = [str(Path(__file__).resolve().parents[2] / "src")]
+    if reverse_scandir:
+        python_path.insert(0, str(Path(__file__).resolve().parent / "reversed_scandir"))
     env.update(
         {
             "HOME": str(home),
             "USERPROFILE": str(home),
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": str(config),
-            # Run the code under test from this checkout, not whatever editable
-            # install the developer's environment happens to point at.
-            "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src"),
+            "PYTHONPATH": os.pathsep.join(python_path),
             "PYTHONUTF8": "1",
             "TZ": tz,
         }
@@ -59,6 +65,7 @@ def run_check(
     base: str,
     head: str,
     tz: str = "UTC",
+    reverse_scandir: bool = False,
 ) -> tuple[bytes, bytes]:
     """Run ``check --format json`` in ``repo`` and return ``(report, comment)`` bytes."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -84,7 +91,7 @@ def run_check(
             str(comment),
         ],
         cwd=repo,
-        env=clean_env(out_dir / "home", tz=tz),
+        env=clean_env(out_dir / "home", tz=tz, reverse_scandir=reverse_scandir),
         capture_output=True,
         timeout=TIMEOUT_S,
         check=False,

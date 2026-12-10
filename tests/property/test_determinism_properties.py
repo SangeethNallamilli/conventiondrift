@@ -1,9 +1,15 @@
-"""AC-N4.1: every file-creation order of the same tree gives the same JSON bytes.
+"""AC-N4.1: every file-creation order of the same tree gives the same output bytes.
 
 This is an explicit permutation sweep, not a random property library: four tracked
 files are created in all 24 orders, the rest follow deterministically. The set of
 files and their contents never change, so the git SHAs stay the same and any byte
 difference is a dependency on filesystem order.
+
+Two variants run the sweep: ``natural`` uses the host's directory order and also
+checks the worktree walk is byte-sorted; ``reversed`` injects a test-only
+``sitecustomize`` that lists every directory in reverse name order, so the CLI
+really sees a different filesystem order. Both compare the raw JSON report and the
+raw comment body, not the structural assertion, against every other order.
 """
 
 from __future__ import annotations
@@ -13,6 +19,8 @@ import json
 import os
 from pathlib import Path
 from typing import Final
+
+import pytest
 
 from conventiondrift.discover import safefs
 from fixtures import builders as fx
@@ -40,14 +48,16 @@ def _paths(repo: Path) -> tuple[str, ...]:
     )
 
 
-def test_ac_n4_1_fs_order_permutations(tmp_path: Path) -> None:
-    """SPEC AC-N4.1: different file-system ordering cannot change the report."""
+@pytest.mark.parametrize("reverse_scandir", [False, True], ids=["natural", "reversed"])
+def test_ac_n4_1_fs_order_permutations(tmp_path: Path, reverse_scandir: bool) -> None:
+    """SPEC AC-N4.1: different file-system ordering cannot change the output."""
     fixture = fx.f5_1(tmp_path / "fixture")
     base, head = fixture.pr.base_tip, fixture.pr.head
     paths = _paths(fixture.repo.path)
     assert set(PERMUTED_FILES) <= set(paths)
 
-    expected: bytes | None = None
+    expected_report: bytes | None = None
+    expected_comment: bytes | None = None
     expected_order: tuple[str, ...] | None = None
     expected_walk: tuple[str, ...] | None = None
     for index, permutation in enumerate(itertools.permutations(PERMUTED_FILES)):
@@ -57,21 +67,33 @@ def test_ac_n4_1_fs_order_permutations(tmp_path: Path) -> None:
         # every other file follows in sorted path order.
         order = [*permutation, *(rel for rel in paths if rel not in permutation)]
         copy_tree_in_order(fixture.repo.path, checkout, order)
-        walk = safefs.walk_worktree(checkout).files
-        assert walk == tuple(sorted(walk, key=os.fsencode)), (
-            f"AC-N4.1: the worktree walk depends on filesystem order for {permutation}"
-        )
-        if expected_walk is not None:
-            assert walk == expected_walk, (
-                f"AC-N4.1: file order {permutation} changes the worktree walk order"
-            )
-        expected_walk = walk
 
-        report, comment = run_check(checkout, run_root / "out", base=base, head=head)
+        # Belt-and-braces on the host order; the reversed variant proves the same
+        # invariant from the bytes, so a mutation that breaks the walk order fails
+        # there on a byte difference instead of this structural assertion.
+        if not reverse_scandir:
+            walk = safefs.walk_worktree(checkout).files
+            assert walk == tuple(sorted(walk, key=os.fsencode)), (
+                f"AC-N4.1: the worktree walk depends on filesystem order for {permutation}"
+            )
+            if expected_walk is not None:
+                assert walk == expected_walk, (
+                    f"AC-N4.1: file order {permutation} changes the worktree walk order"
+                )
+            expected_walk = walk
+
+        report, comment = run_check(
+            checkout,
+            run_root / "out",
+            base=base,
+            head=head,
+            reverse_scandir=reverse_scandir,
+        )
         assert comment, f"AC-N4.1: permutation {permutation} wrote no comment body"
 
-        if expected is None:
-            expected = report
+        if expected_report is None:
+            expected_report = report
+            expected_comment = comment
             expected_order = permutation
             document = json.loads(report)
             assert document["base"] == base
@@ -79,9 +101,16 @@ def test_ac_n4_1_fs_order_permutations(tmp_path: Path) -> None:
             assert document["counts"]["new_stale"] == 1
             continue
 
-        offset = first_difference(expected, report)
-        assert report == expected, (
+        offset = first_difference(expected_report, report)
+        assert report == expected_report, (
             f"AC-N4.1: file order {permutation} differs from order {expected_order} "
-            f"at byte {offset}; first: {context(expected, offset)!r}; "
+            f"at byte {offset}; first: {context(expected_report, offset)!r}; "
             f"current: {context(report, offset)!r}"
+        )
+        comment_offset = first_difference(expected_comment, comment)
+        assert comment == expected_comment, (
+            f"AC-N4.1: file order {permutation} changes the comment body from order "
+            f"{expected_order} at byte {comment_offset}; "
+            f"first: {context(expected_comment, comment_offset)!r}; "
+            f"current: {context(comment, comment_offset)!r}"
         )

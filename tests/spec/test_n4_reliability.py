@@ -1,8 +1,9 @@
 """AC-N4.1: five CLI runs are byte-identical for JSON and for the comment body.
 
 The five runs use different working directories (five copies of the same fixture),
-five fixed clock offsets, and five different file-creation orders. The fixture's
-base and head SHAs are unchanged, so any byte difference is a determinism defect.
+five distinct timezone offsets, and five different file-creation orders. The
+fixture's base and head SHAs are unchanged, so any byte difference is a determinism
+defect; the host clock itself is not frozen.
 Nothing is normalised: the assertion compares the raw files the CLI wrote.
 """
 
@@ -40,7 +41,7 @@ def _shuffled(paths: tuple[str, ...], seed: int) -> list[str]:
 
 @pytest.mark.parametrize("output", ["json", "comment"])
 def test_ac_n4_1_five_runs_byte_identical(tmp_path: Path, output: str) -> None:
-    """SPEC AC-N4.1: five runs, varying cwd, clock offset and filesystem order."""
+    """SPEC AC-N4.1: five runs, varying cwd, timezone offset and filesystem order."""
     fixture = fx.f5_1(tmp_path / "fixture")
     base, head = fixture.pr.base_tip, fixture.pr.head
     assert base != head
