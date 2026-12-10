@@ -68,7 +68,11 @@ def _repo(root: Path, name: str, files: dict[str, str | bytes]) -> GitRepo:
 
 
 def _clean_env(home: Path) -> dict[str, str]:
-    """Hermetic child environment: no PYTHON*/GIT_*/GITHUB_*/COVERAGE*/model-key vars."""
+    """Hermetic child environment: no inherited PYTHON*/GIT_*/GITHUB_*/COVERAGE*/model-key vars.
+
+    ``PYTHONPATH`` is re-pinned to this checkout so the child runs the code under test,
+    not an installed copy (see ``test_ac_f4_window._clean_env``).
+    """
     env = {
         k: v
         for k, v in os.environ.items()
@@ -76,6 +80,8 @@ def _clean_env(home: Path) -> dict[str, str]:
         and "API_KEY" not in k
         and not k.endswith("_TOKEN")
     }
+    # See test_ac_f4_window._clean_env: pin the checkout, not an installed copy.
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
     home.mkdir(parents=True, exist_ok=True)
     env["HOME"] = str(home)
     env["PYTHONUTF8"] = "1"
