@@ -37,6 +37,10 @@ def _clean_env(home: Path, *, tz: str = "UTC") -> dict[str, str]:
         for key, value in os.environ.items()
         if not key.startswith(("PYTHON", "GIT_", "GITHUB_", "CONVENTIONDRIFT", "COVERAGE"))
     }
+    # Stripping PYTHON* keeps the child hermetic, but without a replacement PYTHONPATH
+    # ``python -m conventiondrift`` resolves an installed copy, which may be stale. Pin
+    # this checkout so a local mutation reaches the subprocess.
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
     home.mkdir(parents=True, exist_ok=True)
     config = home / "isolated.gitconfig"
     config.write_text("", encoding="utf-8")

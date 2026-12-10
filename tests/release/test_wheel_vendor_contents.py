@@ -9,6 +9,9 @@ package, ``.so``/``.pyc``/``__pycache__``, ``.pyx``/``.pxd``/``.c``/``.h``).
 Builds offline with the repo's pinned backend in the current (hashed) venv:
 ``pip wheel --no-deps --no-build-isolation --no-index``. The source is copied to a temp
 directory first so the build leaves nothing in the checkout.
+
+The build environment strips inherited ``PYTHON*`` on purpose and does not re-pin
+``PYTHONPATH``: this test exercises the *built* wheel, not the working checkout.
 """
 
 from __future__ import annotations

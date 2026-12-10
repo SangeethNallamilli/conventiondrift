@@ -43,6 +43,8 @@ def _clean_env(home: Path) -> dict[str, str]:
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
             "PYTHONUTF8": "1",
+            # See test_ac_f4_window._clean_env: pin the checkout, not an installed copy.
+            "PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src"),
         }
     )
     return env
