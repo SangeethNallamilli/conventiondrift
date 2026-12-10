@@ -17,6 +17,8 @@ The historical spec-gate review lives in the team copy of this file.
 | security | Joint TE+SR tests under `tests/security/`, including PATH-hijack cases | every PR; also the required Windows leg |
 | benchmark | `tests/bench/` with `CD_BENCH=1`: AC-N2.x CLI runs on the seeded B10k/B500 repos, and the DESIGN A-3 #7 near-cap case (`test_bench_near_cap.py`: the B10k checkout plus the `gen_bench_repo --near-cap` overlay, 5 runs, each scan-mode discovery stage at most 125% of the 4 s B10k discovery budget, as DESIGN §5 says the benchmark job fails (D-TL-75); stock `Python.gitignore` near the 500k walk cap gives no note). Only stage time and found files are asserted, not match-budget internals (D-TL-73). | benchmark job (fresh ubuntu-latest) |
 
+Two property lanes, not two rules: the fast stage is fixed-seed (`HYPOTHESIS_SEED=20261112` in `ci.yml`, so a green PR reproduces exactly), and `nightly-property.yml` explores new examples with a per-run seed derived from the run id and printed in the log and job summary, so a red night is replayed with `--hypothesis-seed=<printed seed>`; the nightly lane is advisory and is never part of the required `ci` aggregate.
+
 ## 2. Coverage gates (GATES.md; do not lower)
 
 - Whole package, fast stage: **≥ 90% lines**, **≥ 85% branches**.

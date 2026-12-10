@@ -50,6 +50,29 @@ jobs:
           python-version: "3.11"
       - name: Lint action pins and forbidden triggers
         run: python3 scripts/ci/check_action_pins.py
+      - name: Lint the workflow files with actionlint
+        # Workflows with no pull_request trigger (nightly-promote.yml,
+        # nightly-property.yml) are never started by a PR, so a schema error in
+        # them stays invisible until the default branch runs them and they fail
+        # with zero jobs (PR #171: a workflow-level env used runner.temp, which
+        # is not an allowed context there). actionlint validates the files
+        # statically, offline, and this job runs on pull_request, so it gates
+        # that class of error before it can land.
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          # sha256 of actionlint_1.7.12_linux_amd64.tar.gz from the release's
+          # own checksums file. Bump both values together.
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL "${url}" -o "${RUNNER_TEMP}/actionlint.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/actionlint.tar.gz" -C "${RUNNER_TEMP}" actionlint
+          "${RUNNER_TEMP}/actionlint" -version
+          # -shellcheck= : actionlint otherwise asks shellcheck to lint the
+          # run: blocks, and shellcheck is not installed here. The yaml and
+          # expression checks are what catch this class of error.
+          "${RUNNER_TEMP}/actionlint" -shellcheck= .github/workflows/*.yml
 
   dco:
     # Runs on pull_request, on workflow_dispatch when the ref is not
