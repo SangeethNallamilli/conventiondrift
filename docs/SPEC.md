@@ -214,7 +214,7 @@ All F4 fixtures have full history (`fetch-depth: 0`) and ≥5 relevant sites unl
   - the job summary contains a head-only report (every rule with its head verdict and overall adherence), the literal text `fetch-depth: 0`, and a statement that no before/after comparison was made
   - recent adherence is shown as unavailable for every rule, and verdicts use overall adherence only
   - there is no PR comment and no annotation
-  - the step succeeds in **every** `fail-on` mode (`none`, `new-stale`, `any-stale`), even when head-only verdicts include Stale (D-PM-11). This doesn't apply to an internal error: under `new-stale` or `any-stale`, a head-only run with an internal error exits non-zero, as in AC-F7.4 (SC-2.50)
+  - the step succeeds in **every** `fail-on` mode (`none`, `new-stale`, `any-stale`), even when head-only verdicts include Stale (D-PM-11). This doesn't apply to an internal error: head-only verdicts never fail the run, but an internal error exits 3 under every `fail-on`, including `none` (**CON-78 amendment** to SC-2.50), as in AC-F7.4
   - the report analyzes the PR head commit if it is present in the clone, and otherwise the commit that is checked out (which may be GitHub's merge commit). The summary names the analyzed commit's SHA and says which of the two it is, and policy is read from that same commit. Because head-only never fails, this policy can't weaken a gate (D-PM-22, SC-2.38)
 - **AC-F4.12** [REQ-7.4.10] **Given** a shallow clone (as in AC-F4.11) and a rule with overall adherence 10% and ≥5 sites, the head-only summary shows **Stale** with no comment entry and no annotation. With 30%, it shows **Contested**. With any adherence, the verdict is never Migrating, because Migrating needs recent adherence.
 - **AC-F4.13** [REQ-7.4.1] **Empty recent window with full history** (D-PM-05 #2). **Given** full history and a rule with 10 relevant sites, all on lines last changed more than 90 days before the PR head commit, with overall adherence 10%, **then** recent adherence is shown as "not available (no relevant sites in the window)", the verdict uses overall adherence only (**Stale**), and the summary states for that rule that the recent window had no relevant sites. A same-fixture variant with 30% overall gives **Contested**.
@@ -297,6 +297,7 @@ All F4 fixtures have full history (`fetch-depth: 0`) and ≥5 relevant sites unl
 - **AC-F7.2** [REQ-7.7.2] (draft #8, part 2) **Given** `fail-on: new-stale`, **then** the step fails for the AC-F5.1 and AC-F5.2 fixtures, and succeeds for a fixture with only pre-existing stale rules.
 - **AC-F7.3** [REQ-7.7.3] **Given** `fail-on: any-stale`, **then** the step fails for a fixture with only pre-existing stale rules, and succeeds for a fixture with no Stale rule.
 - **AC-F7.4** [REQ-7.7.1] **Given** a test harness that injects an internal fault into one checker when it invokes the Action entrypoint (the mechanism is defined by the Architect in INTERFACES.md and must meet AC-N3.15), **when** `fail-on` is `none`, **then** the Action entrypoint exits with status 0 and the job summary contains an "Internal error" section naming the checker. **When** `fail-on` is `new-stale` (and separately `any-stale`), **then** the entrypoint exits with a non-zero status and the same "Internal error" section is present (D-PM-06 #2).
+  - **Amendment (CON-78):** an internal error now exits 3 under every `fail-on`, including `none`; the exit-0 sentence above is superseded. `fail-on` gates findings, never whether the run worked. A best-effort CLI run can restore exit 0 with `--allow-internal-errors`; the Action has no opt-out, so the Action always exits 3 on an internal error.
 
 ### F8: Optional precedence sentence (§7.8)
 
@@ -433,6 +434,7 @@ All F4 fixtures have full history (`fetch-depth: 0`) and ≥5 relevant sites unl
 
 - **AC-N4.1** [REQ-8.4.1] **Given** the same repository state, base, head and config, **when** the CLI runs 5 times (including in different working directories, at different wall-clock times, and with different file-system ordering) with `--format json`, and 5 times with the comment-body output option defined in INTERFACES.md, **then** the 5 JSON reports are byte-identical and the 5 comment bodies are byte-identical.
 - **AC-N4.2** [REQ-8.4.2] See AC-F7.4. Also: **given** a test harness that injects an internal fault during reporting when it invokes the Action entrypoint (mechanism per INTERFACES.md, subject to AC-N3.15), with `fail-on: none`, **then** the Action entrypoint exits with status 0, and the job summary contains an "Internal error" section with an error description, no stack trace, no file contents and no token value. With `fail-on: new-stale`, the entrypoint exits non-zero with the same section.
+  - **Amendment (CON-78):** an internal error now exits 3 under every `fail-on`, including `none`; the exit-0 sentence above is superseded. A best-effort CLI run can restore exit 0 with `--allow-internal-errors`; the Action has no opt-out. The reporting section still carries an error description and no stack trace, file contents or token value.
 
 ### N5: Compatibility (§8.5)
 
@@ -452,7 +454,7 @@ All F4 fixtures have full history (`fetch-depth: 0`) and ≥5 relevant sites unl
 - **AC-E.4** [REQ-9.3] **Given** root `AGENTS.md` "Use requests" and `services/billing/AGENTS.md` "Use httpx", **then** the pair is listed as a conflict in the summary and neither rule produces a warning (D-PM-05 #7).
 - **AC-E.5** [REQ-9.4] **Given** a monorepo with `services/a/CLAUDE.md` "Use httpx" (all httpx in `services/a`) and `services/b/CLAUDE.md` "Use pytest" (unittest everywhere in `services/b`, so Stale), **when** a PR touches only `services/a`, **then** no finding is reported for the `services/b` rule (pre-existing), and each rule's sites come only from its own folder.
 - **AC-E.6** [REQ-9.5] Fork PR: see AC-N3.6.
-- **AC-E.7** [REQ-9.6] Shallow clone: see AC-F4.11 (head-only report in the summary, no comment, no annotations, never fails in any `fail-on` mode because of its verdicts; an internal error still fails under `new-stale` or `any-stale`, SC-2.50) and AC-F4.12.
+- **AC-E.7** [REQ-9.6] Shallow clone: see AC-F4.11 (head-only report in the summary, no comment, no annotations, never fails in any `fail-on` mode because of its verdicts; an internal error exits 3 under every `fail-on`, including `none`, **CON-78 amendment** to SC-2.50) and AC-F4.12.
 - **AC-E.8** [REQ-9.7] **Given** a PR whose only changes are renames or moves of Python files, with identical content and within the same instruction-file scope, **then** there is no comment and every rule's counts are unchanged.
 - **AC-E.9** [REQ-9.7] **Given**:
   - `services/billing/CLAUDE.md` line 2 "Use httpx for HTTP calls"
@@ -503,7 +505,7 @@ The criteria are in §5 (N1–N5). The numbers below are copied from the brief a
 | Accuracy | Stale precision ≥95% on the evaluation set (≥30 real repos + synthetic fixtures); Stale recall ≥70% on synthetic fixtures; published with method | AC-N1.1–N1.5 |
 | Performance | <60 s on a 10,000-file repo; <15 s on a 500-file repo; benchmarks in CI; >20% slowdown fails the build | AC-N2.1–N2.3 |
 | Security | See §9 | AC-N3.1–N3.12 |
-| Reliability | Deterministic; internal errors reported; never fails the PR with `fail-on: none` | AC-N4.1–N4.2 |
+| Reliability | Deterministic; internal errors reported and exit 3 under every `fail-on`, including `none` (CON-78); findings never fail the PR with `fail-on: none` | AC-N4.1–N4.2 |
 | Compatibility | See §6.1 | AC-N5.1–N5.2 |
 
 ### 6.1 Supported platforms
@@ -609,7 +611,7 @@ The exact flags and exit codes go in INTERFACES.md.
 | REQ-7.6.7 | Job summary full report | AC-F6.9 |
 | REQ-7.6.8 | SARIF 2.1.0 valid and uploadable | AC-F6.10, AC-F6.11 |
 | REQ-7.6.9 | CLI readable report; `--format json`, `--format sarif` | AC-F6.12 |
-| REQ-7.7.1 | `fail-on: none` default, never fails | AC-F7.1, AC-F7.4 |
+| REQ-7.7.1 | `fail-on: none` default, never fails on findings; an internal error exits 3 (CON-78) | AC-F7.1, AC-F7.4 |
 | REQ-7.7.2 | `fail-on: new-stale` | AC-F7.2, AC-F9.15 |
 | REQ-7.7.3 | `fail-on: any-stale` | AC-F7.3 |
 | REQ-7.8.1 | `suggest-precedence` prints sentence, attribution, placement | AC-F8.1 |
@@ -646,7 +648,7 @@ The exact flags and exit codes go in INTERFACES.md.
 | REQ-8.3.11 | Dependencies pinned; third-party actions pinned to SHAs | AC-N3.11 |
 | REQ-8.3.12 | Signed releases with build provenance | AC-N3.12 |
 | REQ-8.4.1 | Same input → same output | AC-N4.1, AC-F2.2 |
-| REQ-8.4.2 | Internal error reported; never fails PR with `fail-on: none` | AC-N4.2, AC-F7.4, AC-N3.15 |
+| REQ-8.4.2 | Internal error reported and exits 3 under every `fail-on`, including `none` (CON-78); findings never fail the PR with `fail-on: none` | AC-N4.2, AC-F7.4, AC-N3.15 |
 | REQ-8.5.1 | Action runs on GitHub-hosted Linux runners | AC-N5.1 |
 | REQ-8.5.2 | CLI on supported Python versions, Linux/macOS/Windows | AC-N5.2 |
 | REQ-9.1 | No instruction file | AC-E.1 |
