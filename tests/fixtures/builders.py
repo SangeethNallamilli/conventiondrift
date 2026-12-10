@@ -316,6 +316,7 @@ F4_15_VARIANTS = (
     "future_dated_commit",
     "head_1971",
     "parent_newer_than_child",
+    "out_of_order_overlapping",
     "merge_older_than_side",
 )
 FORGED_FUTURE = _dt.datetime(2099, 1, 1, tzinfo=_dt.UTC)
@@ -412,6 +413,34 @@ def f4_15_forged_dates(
         )
         facts["recent"] = {"src/feature.py": [first, first + 1, first + 4, first + 5]}
         facts["not_recent"] = {"src/feature.py": [first + 2, first + 3]}
+    elif variant == "out_of_order_overlapping":
+        # p1 (T-10d) writes four sites; p2 (T-100d, older than its parent) replaces the
+        # two middle sites, so the hunks overlap on lines first+1..first+2. p3 (T) adds
+        # two normal-dated sites. Topology dates first, first+3, first+4 and first+5
+        # recent; date order dates the whole four-line p1 block from p1 (T-10d), so
+        # first+1 and first+2 would also be recent under that wrong walk.
+        p1_lines = _print_lines("a", 4)
+        p2_lines = [p1_lines[0], *_print_lines("b", 4)[1:3], p1_lines[3]]
+        repo.commit_files(
+            "p1 (T-10d) four overlapping sites",
+            {"src/feature.py": _py(p1_lines)},
+            date=days_before(T, 10),
+        )
+        repo.commit_files(
+            "p2 (T-100d, older than its parent) replaces the middle sites",
+            {"src/feature.py": _py(p2_lines)},
+            date=days_before(T, 100),
+        )
+        repo.commit_files(
+            "p3 head",
+            {"src/feature.py": _py([*p2_lines, *_logger_lines("c", 2)])},
+            date=T,
+        )
+        facts["recent"] = {"src/feature.py": [first, first + 3, first + 4, first + 5]}
+        facts["not_recent"] = {"src/feature.py": [first + 1, first + 2]}
+        facts["date_order_recent"] = {
+            "src/feature.py": [first, first + 1, first + 2, first + 3, first + 4, first + 5]
+        }
     else:  # merge_older_than_side
         repo.commit_files(
             "f1 (T-15d)", {"src/feature.py": _py(_logger_lines("f", 1))}, date=days_before(T, 15)
