@@ -1,0 +1,110 @@
+# Real-repository evaluation set (CON-33 B)
+
+Thirty real public Python repositories at pinned commit SHAs, plus blind labels.
+This slice proves the checkers against real-world convention drift; the
+synthetic set in `eval/synthetic/` proves each verdict cell.
+
+Nothing from these repositories is executed, built or installed. No repository
+is vendored into this tree: only the instruction-file path, its SHA-256, the
+pinned commit SHA and the labels are committed. Submodules are never
+initialised. Size and file caps are applied during selection, before any
+labelling, so a slow scan is not the thing that disqualifies a repository.
+
+## Selection rule B-v1
+
+The rule is fixed and a third party can re-run it against the committed
+snapshot.
+
+1. Query the GitHub REST repository search:
+
+   ```text
+   GET https://api.github.com/search/repositories
+       ?q=language:Python stars:>=1000 archived:false fork:false pushed:>=2026-06-11
+       &sort=stars&order=desc&per_page=100&page=1..10
+   ```
+
+   Snapshot date 2026-12-11. The ten raw responses are committed under
+   `eval/real/snapshot/` and their SHA-256 digests are recorded in
+   `selection.json` (`page_sha256`, `combined_sha256`).
+
+2. Walk the ranked list (stars descending) and keep the first 30 that pass
+   every gate, in order:
+
+   | Gate | Value |
+   |---|---|
+   | Primary language | Python |
+   | Archived, fork, own repo | excluded |
+   | Repository size | ≤ 80,000 KB |
+   | Licence (SPDX) | MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0 |
+   | Topics | none of `http-client`, `http`, `logging`, `testing`, `test-framework`, `packaging`, `formatter`, `code-formatter`, `type-checking`, `type-hints`, `money`, `exceptions`, `error-handling` |
+   | Instruction file | root `AGENTS.md` or `CLAUDE.md`, regular file, 512 B to 64 KiB, at least 10 non-blank lines |
+   | Python substance | at least 30 non-test `.py` files in the pinned tree |
+
+   The topic gate keeps out repositories whose product *is* one of the modelled
+   facilities (an HTTP client library, a logging library, a test framework), so
+   a clean result is not a tautology.
+
+   Language mix is Python only on purpose: the v1 extractor parses Python, and
+   a repository in another language would yield zero sites by construction, so
+   no label on it could be verified. Including a token non-Python repo would
+   overstate coverage.
+
+3. Stop at 30. A qualifying repository is never skipped to improve the mix.
+
+### Pool and fallback
+
+The first pass read the top 300 ranked repositories and produced 25 qualifiers.
+The pool was extended to the top 1,000 (the search API's ceiling) without
+relaxing any gate, and the 30th qualifier was found at rank 361. Every examined
+candidate and its exclusion reason is in `selection.json` (`excluded`) and
+`EXCLUSIONS.md`. No criterion was relaxed to reach 30; had the full pool
+produced fewer, the shortfall and exclusion counts would ship as the result.
+
+## Licence and redistribution
+
+Selection admits permissive licences only. The committed evaluation data is
+the pinned SHA, the instruction-file path and digest, and short rule sentences
+needed to score a match. Repository code is not copied into this tree, so the
+set does not redistribute third-party source. A clone script resolves each
+repository at the pinned SHA at run time.
+
+## Blind labelling discipline
+
+1. Labels are written from the instruction file and the code at the pinned SHA,
+   before the tool is run against that repository.
+2. The first commit containing the labels records the label revision and is
+   referenced in the PR that adds the labels.
+3. `label_revision` is required for any later change to a label. B plans zero
+   corrections: a revision in B means the first labelling was wrong and the
+   block must say so. The narrow correction rule in `eval/README.md` (a
+   `rule_text` that is not a rule the extractor recognises) is not a licence to
+   widen here.
+4. Developer 2 re-labels three randomly chosen repositories blind, from the
+   instruction file and code only, with no sight of the labels or the tool
+   output. Every disagreement is resolved in writing before the run: either
+   the label changes with a stated reason, or it is recorded as a judgement
+   call. The audit, and what it changed, is recorded in the label lock.
+
+## Pre-registered floors and failure policy
+
+Registered before the first label, not after the run:
+
+| Quantity | Floor |
+|---|---|
+| Labels in the real-repo set | ≥ 120 |
+| Stale-labelled rules | ≥ 20 |
+| Repositories carrying at least one Stale label | ≥ 10 |
+| Labels per repository | ≥ 2 |
+
+The run publishes Stale precision and recall for the real repos, for the
+synthetic set, and combined, each with the verdict count behind it. A missed
+floor is reported as a failed release gate, not explained away. If the set has
+no drift, or the labels show the tool is wrong, that number is published as
+found; labels are not adjusted to move it.
+
+## Reproducing
+
+Each repository is cloned at the SHA in `selection.json`; the branch is never
+used. Clones are throwaway and live outside this tree. `eval/output.json` is
+the only source quoted for published numbers, and each number names the file
+and field it came from.
