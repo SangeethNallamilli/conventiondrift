@@ -25,6 +25,7 @@ import os
 import shutil
 import stat
 import subprocess
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -348,7 +349,7 @@ def _force_rmtree(path: Path) -> None:
     shutil.rmtree(path, onerror=onerror)
 
 
-def _git_env() -> dict[str, str]:
+def _git_env(config: Path) -> dict[str, str]:
     env = {**os.environ}
     for name in (
         "GIT_DIR",
@@ -366,7 +367,7 @@ def _git_env() -> dict[str, str]:
             "GIT_COMMITTER_EMAIL": IDENT_EMAIL,
             "GIT_AUTHOR_DATE": FIXED_DATE,
             "GIT_COMMITTER_DATE": FIXED_DATE,
-            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_GLOBAL": str(config),
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_OPTIONAL_LOCKS": "0",
             "GIT_TERMINAL_PROMPT": "0",
@@ -403,8 +404,8 @@ def _git(repo: Path, args: list[str], env: Mapping[str, str]) -> None:
         raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
 
 
-def _commit_fixture(repo: Path, rel: str) -> None:
-    env = _git_env()
+def _commit_fixture(repo: Path, rel: str, config: Path) -> None:
+    env = _git_env(config)
     _git(repo, ["init", "-q", "-b", "main"], env)
     _git(repo, ["add", "-A"], env)
     _git(repo, ["commit", "-q", "--no-verify", "-m", f"eval fixture: {rel}"], env)
@@ -418,15 +419,18 @@ def generate(out: Path) -> None:
         _force_rmtree(synthetic)
     out.mkdir(parents=True, exist_ok=True)
     entries: list[dict[str, object]] = []
-    for fixture in FIXTURES:
-        dest = synthetic.joinpath(*fixture.rel.split("/"))
-        dest.mkdir(parents=True, exist_ok=True)
-        for name, data in _files(fixture).items():
-            path = dest.joinpath(*name.split("/"))
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        _commit_fixture(dest, fixture.rel)
-        entries.append(_entry(fixture))
+    with tempfile.TemporaryDirectory(prefix="cd-eval-git-") as temp:
+        config = Path(temp) / "gitconfig"
+        config.write_text("", encoding="utf-8")
+        for fixture in FIXTURES:
+            dest = synthetic.joinpath(*fixture.rel.split("/"))
+            dest.mkdir(parents=True, exist_ok=True)
+            for name, data in _files(fixture).items():
+                path = dest.joinpath(*name.split("/"))
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            _commit_fixture(dest, fixture.rel, config)
+            entries.append(_entry(fixture))
     manifest = {
         "schema_version": 1,
         "entries": sorted(entries, key=lambda entry: str(entry["id"])),
