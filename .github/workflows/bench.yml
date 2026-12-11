@@ -35,9 +35,21 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # Same shape as ci.yml: only pull_request runs cancel an older run.
-  group: bench-${{ github.event_name == 'schedule' && 'schedule' || (github.event.pull_request.number || github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # One bench at a time, across every branch and event (CON-93). The group used
+  # to be per PR/ref, like ci.yml, which let two branches bench at once. On
+  # 2026-12-11 the same discovery code passed at 05:39 solo (run 48722297055,
+  # cr-deep median 3.166 s against the 5.00 s limit, step 294 s) and failed at
+  # 05:42 while the 05:39 run overlapped (run 48722682433): that pair is the
+  # evidence that contention breaks this measurement. The 05:53 run is a
+  # different cause: run 48724034843 failed alone, with 8 of 9 sets failed and
+  # the failing set medians at 5.46 to 6.27 s (cr-k100 the 6.27), discovery
+  # runs spanning 5.41 to 6.30 s, and a bench step of 523 s against 294 s solo
+  # (ratio 1.78), so the host was roughly 1.8x slower end to end. That is host
+  # variance, not contention, and no concurrency group can prevent it. This
+  # serialises the measurement and does not fix host variance. The ceiling is
+  # unchanged and still 5.0 s; queued runs wait here instead of being cancelled.
+  group: bench
+  cancel-in-progress: false
 
 permissions:
   contents: read
