@@ -54,8 +54,18 @@ harness never guesses a checker id.
 
 Labels were written from each `AGENTS.md` and its fixture code before the tool
 was run on that fixture. The first commit SHA containing the labels is recorded
-in the PR. If a fixture later disagrees with its label, the label is not edited
-to fit the tool; the mismatch is reported instead.
+in the PR. The expected verdict is never changed to fit the tool; a fixture
+whose label disagrees with its verdict is reported, not relabelled.
+
+One narrow correction is allowed. A label's `rule_text` may be corrected when
+the sentence is not a rule the extractor recognises at all, because a fixture
+that produces no report rule proves nothing. In that correction the expected
+verdict must not change, and `checker: null` must stay null. The correction
+must be disclosed in the PR that makes it, with the reason. The named instance
+is `9c08cab`, which corrected the `rule_text` of the four `not-verifiable-01`
+fixtures for logging, http-client, test-framework and string-format; their
+expected verdict stayed `Not verifiable` and all other 44 new labels were
+unchanged.
 
 ## History
 
