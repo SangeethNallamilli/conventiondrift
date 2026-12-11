@@ -63,3 +63,49 @@ If the remaining twenty-five look like this, the pre-registered 20-Stale floor
 will fail on the real-repo set. That is a population finding about repositories
 that carry a root `AGENTS.md`, not a labelling problem, and the floors and
 selection stay unchanged.
+
+## Comparison with the first audit (non-blind)
+
+My labels for the three audit repositories were written after Developer 2's
+audit summary and table were in hand. They are in
+`eval/real/labels/audit-3.json`, 16 rules across the three repositories, and
+every one carries `label_provenance.blind: false`. **This is an adjudication,
+not an independent agreement.**
+
+| Measure | Result |
+|---|---|
+| Rules shared with Developer 2 | 13 |
+| Verdict disagreements on shared rules | 0 |
+| Rules I added | 3 |
+| Labels changed because of the audit | 0 |
+
+The three additions are all `checker: null` / Not verifiable: smolagents
+"new built-in tools ... belong on the Hub, not in this repository", Scrapegraph
+"never commit secrets", and Scrapegraph "prefer small, reviewable diffs; do not
+reformat ... untouched files". Developer 2 did not enumerate them; they are a
+coverage difference, not a verdict dispute.
+
+Developer 2's two mapping judgement calls hold against the checker contracts:
+`uv.lock` alone names no manager, but `uv lock` / `uv sync` are whole-word `uv`,
+so Scrapegraph line 50 maps to package-manager; and `pip` is a whole-word
+manager name in SuperClaude `CLAUDE.md` line 7. Both are Insufficient data, 2
+and 0 sites, below the minimum of 5.
+
+Because the harness requires `label_provenance.blind: true` for a manifest
+entry, these three repositories cannot enter the blind real-repo manifest. The
+blind set is therefore the other 27 unless the Manager rules otherwise; this is
+recorded rather than worked around.
+
+## Per-repository counts
+
+The three audit repositories, from `eval/real/labels/audit-3.json`:
+
+| Repository | Rule sentences | Checker-mappable | Mappable, no measurable sites | Not verifiable | Insufficient data | Other verdicts |
+|---|---:|---:|---:|---:|---:|---:|
+| huggingface/smolagents | 4 | 0 | 0 | 4 | 0 | 0 |
+| ScrapeGraphAI/Scrapegraph-ai | 7 | 1 | 1 | 6 | 1 | 0 |
+| SuperClaude-Org/SuperClaude_Framework | 5 | 1 | 1 | 4 | 1 | 0 |
+| **Total** | **16** | **2** | **2** | **14** | **2** | **0** |
+
+The rest of the 27 blind repositories are labelled next; this table grows with
+them and is repeated in `eval/real/README.md`.

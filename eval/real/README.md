@@ -126,3 +126,17 @@ Each repository is cloned at the SHA in `selection.json`; the branch is never
 used. Clones are throwaway and live outside this tree. `eval/output.json` is
 the only source quoted for published numbers, and each number names the file
 and field it came from.
+
+## Per-repository rule counts
+
+Labelling is in progress. The counts separate "the instruction file does not
+talk about code" from "it talks about code but the tool cannot see the sites".
+
+| Repository | Rule sentences | Checker-mappable | Mappable, no measurable sites | Not verifiable | Insufficient data | Other verdicts |
+|---|---:|---:|---:|---:|---:|---:|
+| huggingface/smolagents | 4 | 0 | 0 | 4 | 0 | 0 |
+| ScrapeGraphAI/Scrapegraph-ai | 7 | 1 | 1 | 6 | 1 | 0 |
+| SuperClaude-Org/SuperClaude_Framework | 5 | 1 | 1 | 4 | 1 | 0 |
+
+The frozen selection record is the tree at commit `89866f1`; no committed
+document cites the earlier, sign-off-only rewrite identity.
