@@ -1,21 +1,29 @@
-"""Guard the numbers published in ``eval/real/README.md`` against ``eval/output.json``.
+"""Guard the numbers published in ``docs/accuracy.md`` and ``eval/real/README.md``.
 
-The four CON-33 B floors are prose in the README. This test is what fails when
-the prose and the measured output drift apart, so the README's claim that
-``eval/output.json`` is the only source for a published number is checked, not
-asserted.
+AC-N1.4 (SC-2.36): the published page must quote the precision/recall figures,
+the Stale counts behind them, the evaluation-set commit and the rerun command,
+and every measured number must equal ``eval/output.json``. The page is prose,
+so these tests are what fail when the prose and the committed output drift
+apart. The earlier CON-33 B README checks stay here for the same reason.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
+import shlex
+import subprocess
+import sys
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 README = REPO_ROOT / "eval" / "real" / "README.md"
 OUTPUT = REPO_ROOT / "eval" / "output.json"
+ACCURACY = REPO_ROOT / "docs" / "accuracy.md"
+RUN_EVAL = REPO_ROOT / "tools" / "run_eval.py"
 
 
 def _load() -> tuple[str, dict[str, Any]]:
@@ -55,6 +63,40 @@ def _result(cell: str) -> str:
 
 def _expected(measured: int, required: int) -> str:
     return "PASS" if measured >= required else "FAIL"
+
+
+def _load_accuracy() -> tuple[str, dict[str, Any]]:
+    return (
+        ACCURACY.read_text(encoding="utf-8"),
+        json.loads(OUTPUT.read_text(encoding="utf-8")),
+    )
+
+
+def _accuracy_rows(text: str) -> dict[str, str]:
+    """The two-column "Measured numbers" table, lower-cased label -> value."""
+    section = text.split("## Measured numbers", 1)[1].split("\n## ", 1)[0]
+    rows: dict[str, str] = {}
+    for line in section.splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if len(cells) != 2:
+            continue
+        label, value = cells[0].lower(), cells[1]
+        if not label or label == "metric" or set(label) <= set("-: "):
+            continue
+        rows[label] = value
+    return rows
+
+
+def _run_eval_module() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("published_run_eval", RUN_EVAL)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_published_table_matches_output_json() -> None:
@@ -105,3 +147,87 @@ def test_not_computable_matches_a_zero_real_stale_denominator() -> None:
     stale = output["metrics"]["precision"]["real"]["stale_verdicts"]
 
     assert ("not computable" in section) == (stale == 0)
+
+
+def test_ac_n1_4_docs_match_eval_output() -> None:
+    """AC-N1.4: every measured number on docs/accuracy.md equals eval/output.json."""
+    text, output = _load_accuracy()
+    rows = _accuracy_rows(text)
+    precision = output["metrics"]["precision"]
+    recall = output["metrics"]["recall"]["synthetic"]
+    gate = output["gate"]
+    real_set = gate["real_set"]
+
+    expected = {
+        "entries": str(output["totals"]["entries"]),
+        "synthetic entries": str(output["totals"]["synthetic"]),
+        "real entries": str(output["totals"]["real"]),
+        "combined stale verdicts": str(precision["combined"]["stale_verdicts"]),
+        "combined correct stale verdicts": str(precision["combined"]["correct_stale_verdicts"]),
+        "combined stale precision": f"{precision['combined']['precision_percent']:.1f}%",
+        "synthetic stale verdicts": str(precision["synthetic"]["stale_verdicts"]),
+        "synthetic correct stale verdicts": str(precision["synthetic"]["correct_stale_verdicts"]),
+        "synthetic stale precision": f"{precision['synthetic']['precision_percent']:.1f}%",
+        "real stale verdicts": str(precision["real"]["stale_verdicts"]),
+        "real correct stale verdicts": str(precision["real"]["correct_stale_verdicts"]),
+        "real stale precision": "not computable (null)",
+        "synthetic stale fixtures": str(recall["stale_fixtures"]),
+        "synthetic stale labels": str(recall["stale_labels"]),
+        "synthetic stale recovered": str(recall["recovered"]),
+        "synthetic stale recall": f"{recall['recall_percent']:.1f}%",
+        "synthetic label recall": f"{recall['label_recall_percent']:.1f}%",
+        "gate passed": str(gate["passed"]).lower(),
+        "real labels total": str(real_set["labels_total"]),
+        "real stale labels": str(real_set["stale_labels_total"]),
+        "real stale repositories": str(real_set["stale_repos"]),
+        "real repositories meeting the labels-per-repo floor": str(
+            real_set["repos_meeting_labels_per_repo_floor"]
+        ),
+        "real repositories total": str(real_set["repos_total"]),
+    }
+    for label, value in expected.items():
+        assert rows[label] == value, f"docs/accuracy.md row {label!r} drifted from output.json"
+
+    prose = text.lower()
+    assert "all 24 correct stale verdicts are synthetic" in prose
+    assert "not computable (null)" in prose
+    assert "says nothing about real-world precision" in prose
+    assert "ac-n1.2 and ac-n1.3" in prose and "not met" in prose
+    for run_error in output["run_errors"]:
+        assert run_error["entry"] in text
+
+
+def test_ac_n1_4_docs_give_rerun_command_and_set_commit() -> None:
+    """AC-N1.4: the rerun command is real and the published commit resolves here."""
+    text, output = _load_accuracy()
+    match = re.search(r"python3 tools/run_eval\.py [^\n`]+", text)
+    assert match is not None, "docs/accuracy.md has no rerun command"
+    command = match.group(0).strip()
+    assert command == (
+        "python3 tools/run_eval.py --manifest eval/manifest.json --allow-clone --json"
+    )
+
+    args = shlex.split(command)
+    assert args[:2] == ["python3", "tools/run_eval.py"]
+    parsed = _run_eval_module()._parser().parse_args(args[2:])
+    assert parsed.manifest == "eval/manifest.json"
+    assert parsed.allow_clone is True
+    assert parsed.json is True
+    assert parsed.out is None
+
+    assert "eval/output.json" in text
+    assert "--out" in text
+
+    commit = output["eval_set"]["commit"]
+    assert commit in text
+    completed = subprocess.run(  # noqa: S603 - argv list, no shell
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"],  # noqa: S607 - git from PATH
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, (
+        f"the published evaluation-set commit {commit} does not resolve in this repository"
+    )
+    assert output["eval_set"]["manifest_sha256"] in text
