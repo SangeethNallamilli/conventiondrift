@@ -37,7 +37,7 @@ snapshot.
    | Repository size | ≤ 80,000 KB |
    | Licence (SPDX) | MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0 |
    | Topics | none of `http-client`, `http`, `logging`, `testing`, `test-framework`, `packaging`, `formatter`, `code-formatter`, `type-checking`, `type-hints`, `money`, `exceptions`, `error-handling` |
-   | Instruction file | root `AGENTS.md` or `CLAUDE.md`, regular file, 512 B to 64 KiB, at least 10 non-blank lines |
+   | Instruction file | every root `AGENTS.md` and `CLAUDE.md`, regular file, 512 B to 64 KiB, at least 10 non-blank lines (pointer stubs under 512 B excepted) |
    | Python substance | at least 30 non-test `.py` files in the pinned tree |
 
    The topic gate keeps out repositories whose product *is* one of the modelled
@@ -59,6 +59,24 @@ relaxing any gate, and the 30th qualifier was found at rank 361. Every examined
 candidate and its exclusion reason is in `selection.json` (`excluded`) and
 `EXCLUSIONS.md`. No criterion was relaxed to reach 30; had the full pool
 produced fewer, the shortfall and exclusion counts would ship as the result.
+
+## Limitations of this set
+
+Two limits must travel with the published numbers:
+
+1. The topic gate removes repositories whose product is one of the modelled
+   facilities. That avoids tautological Holds, but precision and recall on this
+   set say nothing about HTTP-client, logging, test-framework, money,
+   exceptions, type-hints, formatter or packaging libraries themselves.
+2. The query is `language:Python` and the licence gate admits six permissive
+   licences only, so the set is permissively licensed, Python-primary
+   repositories. Polyglot repositories with Python as a second language never
+   entered the pool. This is narrower than the 20-plus-10 split the plan
+   described; it is a limitation of B, not a defect, and the snapshot is not
+   re-queried to widen it.
+
+The instruction-file addendum in `instruction-file-audit.md` records that 18
+repositories carry a second root instruction file, which the tool also reads.
 
 ## Licence and redistribution
 
