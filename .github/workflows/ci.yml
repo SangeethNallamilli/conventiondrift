@@ -910,6 +910,7 @@ jobs:
       # The eval ran on the pre-squash branch, so fetch that one object.
       - name: Fetch the published eval-set commit
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           sha=$(python3 -c "import json; print(json.load(open('eval/output.json'))['eval_set']['commit'])")
           git fetch --quiet --no-tags --depth=1 origin "$sha"
       - name: Install Git build dependencies
