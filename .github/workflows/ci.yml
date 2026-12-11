@@ -677,7 +677,12 @@ jobs:
       run:
         shell: bash
     steps:
-      - *pr_checkout
+      # AC-N1.4 resolves the published eval-set commit with git cat-file -e,
+      # so this lane needs the history, not a depth-1 checkout.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - *pr_python
       - *pr_uv
       - *pr_windows_install
@@ -899,6 +904,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # AC-N1.4 resolves the published eval-set commit with git cat-file -e.
+          fetch-depth: 0
       - name: Install Git build dependencies
         run: |
           apt-get update
