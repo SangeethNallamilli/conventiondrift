@@ -1,0 +1,4 @@
+# Fixed commit dates age out of the default 90-day history window; 3650 days
+# keeps them inside it for about ten years without generation-time data.
+version: 1
+history-days: 3650
