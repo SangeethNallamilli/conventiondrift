@@ -195,7 +195,7 @@ publishes the counts under `gate.real_set`. The denominator is
 selected repository that carries no label counted as 0 rather than dropped.
 The failure codes are `real_labels_total_floor`, `real_stale_labels_floor`,
 `real_stale_repos_floor` and `real_labels_per_repo_floor`. The check is not
-part of the required `ci` job because the full run needs the 30 clones; the
+part of the required `ci` job because the full run needs the 25 clones; the
 command is:
 
 ```sh

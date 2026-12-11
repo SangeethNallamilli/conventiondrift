@@ -185,6 +185,12 @@ def test_ac_n1_4_docs_match_eval_output() -> None:
         ),
         "real repositories total": str(real_set["repos_total"]),
     }
+    unpinned = sorted(set(rows) - set(expected))
+    missing = sorted(set(expected) - set(rows))
+    assert not unpinned and not missing, (
+        "docs/accuracy.md has rows this test does not pin, so they can publish an "
+        f"unchecked number: {unpinned}; expected rows missing from the page: {missing}"
+    )
     for label, value in expected.items():
         assert rows[label] == value, f"docs/accuracy.md row {label!r} drifted from output.json"
 
