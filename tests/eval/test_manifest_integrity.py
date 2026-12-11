@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EVAL = REPO_ROOT / "eval"
 GENERATOR = REPO_ROOT / "tools" / "gen_eval_fixtures.py"
-FIXED_DATE = "2026-12-01T00:00:00Z"
+FIXED_INSTANT = datetime(2026, 12, 1, tzinfo=UTC)
 CHECKERS = {
     "logging",
     "http-client",
@@ -163,8 +164,8 @@ def test_regeneration_is_byte_identical(regenerated: Path) -> None:
         generated = regenerated / "synthetic" / rel
         assert _tree(committed) == _tree(generated), entry["id"]
         assert _git(generated, "rev-parse", "--is-inside-work-tree") == "true"
-        assert _git(generated, "log", "-1", "--format=%aI") == FIXED_DATE
-        assert _git(generated, "log", "-1", "--format=%cI") == FIXED_DATE
+        assert datetime.fromisoformat(_git(generated, "log", "-1", "--format=%aI")) == FIXED_INSTANT
+        assert datetime.fromisoformat(_git(generated, "log", "-1", "--format=%cI")) == FIXED_INSTANT
 
 
 @pytest.mark.parametrize("entry", ENTRIES, ids=[str(entry["id"]) for entry in ENTRIES])
