@@ -1,13 +1,15 @@
-# Evaluation fixtures (CON-33 A1)
+# Evaluation fixtures (CON-33 A1 + A2)
 
-This directory holds the synthetic evaluation set: one `Holds` and one `Stale`
-fixture for each of the eight checkers, plus the four AC-N1.5 doubtful-evidence
+This directory holds the synthetic evaluation set. Every checker has one
+`Holds`, three `Stale`, one `Migrating`, one `Contested`, one `Insufficient
+data` and one `Not verifiable` cell, plus the four AC-N1.5 doubtful-evidence
 shapes under `n1-5/`. Real repositories arrive in a later slice.
 
 ## Layout
 
-- `eval/manifest.json` — `schema_version: 1` and one entry per fixture.
-- `eval/synthetic/<checker>/<holds-01|stale-01>/` — the 16 checker cells.
+- `eval/manifest.json` — `schema_version: 1` and one entry per fixture (68).
+- `eval/synthetic/<checker>/<holds-01|stale-01|stale-02|stale-03|migrating-01|contested-01|insufficient-01|not-verifiable-01>/`
+  — the eight cells for each checker.
 - `eval/synthetic/n1-5/{ambiguous,conflict,insufficient,non-stale}/` — the four
   shapes that must not warn.
 
@@ -41,8 +43,12 @@ Each manifest entry is a `scan` entry with `kind: synthetic`, `url: null`,
 
 Matching is exact on `(checker, instruction file path, whitespace-normalised
 rule sentence)`. The test fails when a report rule has no label, a label has no
-report rule, or the expected verdict differs. `checker` is `null` only for the
-ambiguous AC-N1.5 shape, where the tool maps the sentence to no single checker.
+report rule, or the expected verdict differs.
+
+`checker` is `null` for a rule the tool cannot map to one checker: the AC-N1.5
+ambiguous shape and the eight per-checker `Not verifiable` cells. Those labels
+match on file and normalised sentence only, as the contract addendum says; the
+harness never guesses a checker id.
 
 ## Blind labelling
 
@@ -56,3 +62,8 @@ to fit the tool; the mismatch is reported instead.
 Every fixture carries `history-days: 3650` in `.conventiondrift.yml`. The fixed
 commit date is `2026-12-01T00:00:00+00:00`, so the sites stay inside the recent
 window for about ten years without generation reading the clock.
+
+Migrating fixtures have a second, older commit dated `2010-01-01T00:00:00Z`.
+Its sites stay outside the 3650-day window, while the 2026 commit adds the three
+recent following sites, so recent adherence differs from overall adherence and
+the fixture cannot reach `Migrating` by accident of a missing window.
