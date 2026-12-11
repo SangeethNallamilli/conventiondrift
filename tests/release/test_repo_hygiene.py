@@ -63,13 +63,25 @@ def _template_intent_text(document: dict[str, Any]) -> str:
 
 
 def _field_blob(document: dict[str, Any]) -> str:
-    """The lowercased id and label of every form field, for structural assertions."""
+    """The lowercased id and label of every form field, for structural assertions.
+
+    GitHub issue forms carry the field id on the item itself (``- type: input`` then ``id:``),
+    not under ``attributes``; a form whose ids sit in the wrong place is invalid on GitHub even
+    though it parses as YAML, so every non-markdown item must have one.
+    """
     blob: list[str] = []
     for item in document.get("body") or []:
-        attributes = item.get("attributes") if isinstance(item, dict) else None
+        if not isinstance(item, dict):
+            continue
+        field_id = item.get("id")
+        blob.append(str(field_id or ""))
+        attributes = item.get("attributes")
         if isinstance(attributes, dict):
-            blob.append(str(attributes.get("id", "")))
             blob.append(str(attributes.get("label", "")))
+        if item.get("type") != "markdown":
+            assert isinstance(field_id, str) and field_id, (
+                f"form field without an item-level id: {item.get('type')!r}"
+            )
     return " ".join(blob).lower()
 
 
