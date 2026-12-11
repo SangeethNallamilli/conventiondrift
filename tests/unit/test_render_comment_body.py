@@ -499,13 +499,54 @@ def test_a_base_stale_rule_that_does_not_hold_is_not_a_fix(verdict: Verdict) -> 
 
 
 def test_ignored_disabled_and_conflicting_fixed_rules_have_no_confirmation() -> None:
+    # The head Holds in every case, so only the ignored/disabled/conflicting guard can reject it.
+    head = _side(18, 20, Verdict.HOLDS)
     cases = [
-        _finding(case="fixed", rule=_rule(ignored=True)),
-        _finding(case="fixed", rule=_rule(disabled=True)),
-        _finding(case="fixed", conflict_with=("CLAUDE.md:9",), conflict_total=1),
+        _finding(case="fixed", rule=_rule(ignored=True), head=head),
+        _finding(case="fixed", rule=_rule(disabled=True), head=head),
+        _finding(case="fixed", conflict_with=("CLAUDE.md:9",), conflict_total=1, head=head),
     ]
     for item in cases:
         assert render_comment(_result([item]), previous_comment=False) is None
+
+
+TEXT_FIX_VERDICTS = (
+    (Verdict.HOLDS, True),
+    (Verdict.CONTESTED, False),
+    (Verdict.MIGRATING, False),
+    (Verdict.INSUFFICIENT, False),
+    (Verdict.NOT_VERIFIABLE, False),
+)
+
+
+@pytest.mark.parametrize(("verdict", "confirms"), TEXT_FIX_VERDICTS)
+def test_a_text_fix_confirms_only_when_the_replacement_holds(
+    verdict: Verdict, confirms: bool
+) -> None:
+    # The old identity has no head side; the same file+line rule is its replacement.
+    old_rule = _rule("Use requests for HTTP calls", preferred=("requests",))
+    new_rule = _rule("Use httpx for HTTP calls", preferred=("httpx",))
+    old = replace(
+        _finding(rule=old_rule, case="fixed", base=_side(2, 20)),
+        head=None,
+        head_rule=None,
+    )
+    replacement = replace(
+        _finding(rule=new_rule, case=None, head=_side(18, 20, verdict)),
+        base=None,
+        base_rule=None,
+    )
+    result = _result([old, replacement])
+    body = render_comment(result, previous_comment=False)
+    if confirms:
+        assert body is not None
+        assert "fixed 1 stale agent rule" in body
+        assert "⚠️" not in body
+    else:
+        assert body is None
+        resolved = _body(result, previous=True)
+        assert "fixed" not in resolved.lower()
+        assert "⚠️" not in resolved
 
 
 def test_count_line_is_last_for_confirmation_only_and_mixed_bodies() -> None:
