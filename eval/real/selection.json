@@ -1,0 +1,3921 @@
+{
+ "snapshot_utc": "2026-12-11T07:46:47+00:00",
+ "query": "language:Python stars:>=1000 archived:false fork:false pushed:>=2026-06-11",
+ "pages": 10,
+ "per_page": 100,
+ "total_count": 6198,
+ "page_sha256": [
+  "c2c22a20cf5fdc40e968415cdaf800b5532954d9235332157e857038e9444f6c",
+  "0a08ef6d1de84f92a643258eaf849decb6c6d0cbf828252c599abb766ad6b224",
+  "c12d848b9b4dd4a0d43431099818eceedb5011ec31fd13f2a5f30a4c853bb036",
+  "0ac33cfe217e0bc20580d78efa8bb4f5cdc181232c2f68783c80ea410d9681f8",
+  "546b8208c5224952181e8981d0cf0cccbbb7e7e08d0c8bc6f54265046b8da564",
+  "f5f6df87a1774d1cbd7aced6600629188ee6336951f0502a7462bce4b822b624",
+  "ed154ea88cc7c25b651e09596097828df75703f272412422e0159e074428de03",
+  "4572020ad0eec2441ba450e79774b7530fdea0c0222d8fc00feaad0e877ccab6",
+  "726545f37ad32228cb15679de10aeac80ea9af30f547c3cc13788d8be16cead1",
+  "d91b54d131a55285778d60608b9ded9bd1089a864bab2fd4360d0f91eeb0d262"
+ ],
+ "combined_sha256": "1b2c0083f65ce004eb53d511138baa2e2ac9102f4f05dd6ea49c58cb53abf63d",
+ "rule_version": "B-v1",
+ "gates": {
+  "topics_blocked": [
+   "code-formatter",
+   "error-handling",
+   "exceptions",
+   "formatter",
+   "http",
+   "http-client",
+   "logging",
+   "money",
+   "packaging",
+   "test-framework",
+   "testing",
+   "type-checking",
+   "type-hints"
+  ],
+  "size_cap_kb": 80000,
+  "licenses": [
+   "Apache-2.0",
+   "BSD-2-Clause",
+   "BSD-3-Clause",
+   "ISC",
+   "MIT",
+   "MPL-2.0"
+  ],
+  "min_python_files": 30,
+  "instruction_file": "root AGENTS.md or CLAUDE.md, regular, 512B..64KiB, >=10 non-blank lines"
+ },
+ "selected": [
+  {
+   "rank": 7,
+   "full_name": "TheAlgorithms/Python",
+   "stars": 226753,
+   "size_kb": 18343,
+   "license": "MIT",
+   "default_branch": "master",
+   "url": "https://github.com/TheAlgorithms/Python",
+   "sha": "9059f70e80e3be3c987b9e7c20d63f5053b0d440",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "e3b0f4d586aff6de2246aead58874b6253d1ede57cd947058c4d76138a27f77a",
+    "bytes": 2902,
+    "nonblank_lines": 49
+   },
+   "python_files": 1574,
+   "topics": [
+    "algorithm",
+    "algorithm-competitions",
+    "algorithms-implemented",
+    "algos",
+    "community-driven",
+    "education",
+    "hacktoberfest",
+    "interview",
+    "learn",
+    "practice",
+    "python",
+    "searches",
+    "sorting-algorithms",
+    "sorts"
+   ]
+  },
+  {
+   "rank": 15,
+   "full_name": "nextlevelbuilder/ui-ux-pro-max-skill",
+   "stars": 162318,
+   "size_kb": 9385,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill",
+   "sha": "95b29e8302d486bb41278b3e0d3602637d7e059a",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "19365fe29cde7953c1271ef382eed864907bb6dcc0b2ba8c25b03781d328cc14",
+    "bytes": 4871,
+    "nonblank_lines": 64
+   },
+   "python_files": 57,
+   "topics": [
+    "ai-skills",
+    "antigravity",
+    "claude",
+    "claude-code",
+    "codex",
+    "command-line",
+    "copilot",
+    "cursor-ai",
+    "html5",
+    "kiro",
+    "landing-page",
+    "mobile-ui",
+    "qoder",
+    "react",
+    "tailwindcss",
+    "trae",
+    "ui-design",
+    "uikit",
+    "windsurf-ai"
+   ]
+  },
+  {
+   "rank": 18,
+   "full_name": "github/spec-kit",
+   "stars": 155026,
+   "size_kb": 25078,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/github/spec-kit",
+   "sha": "b10918fb7769002c678cfdd1c0f18de8b5f4b26e",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "db38e20a3cbd6413bf20433ca19c250a7a9b6ce1ba3e51013c327f3770f215c9",
+    "bytes": 3976,
+    "nonblank_lines": 58
+   },
+   "python_files": 331,
+   "topics": [
+    "ai",
+    "copilot",
+    "development",
+    "engineering",
+    "prd",
+    "spec",
+    "spec-driven"
+   ]
+  },
+  {
+   "rank": 26,
+   "full_name": "browser-use/browser-use",
+   "stars": 123220,
+   "size_kb": 44204,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/browser-use/browser-use",
+   "sha": "8e6a1c11b8f869f066a8331f6c53975480946aee",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "0916062033999ba26678332708115f2e64c4768a32f97a543a36c1b963790b6e",
+    "bytes": 3296,
+    "nonblank_lines": 41
+   },
+   "python_files": 50,
+   "topics": [
+    "ai-agents",
+    "ai-tools",
+    "browser-agent",
+    "browser-automation",
+    "browser-infrastructure",
+    "browser-use",
+    "cdp",
+    "cloud-browser",
+    "computer-use",
+    "headless-browser",
+    "llm",
+    "mcp",
+    "playwright",
+    "python",
+    "remote-browser",
+    "stealth-browser",
+    "web-automation",
+    "web-scraping"
+   ]
+  },
+  {
+   "rank": 48,
+   "full_name": "mvanhorn/last30days-skill",
+   "stars": 83340,
+   "size_kb": 60437,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/mvanhorn/last30days-skill",
+   "sha": "46bf714b8518c62d0b34a63a703e332022dc89e2",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "97e158c3795f476037f2c28c5b4d02a9f7aaa1b31349f88c296ec5957806983d",
+    "bytes": 19186,
+    "nonblank_lines": 92
+   },
+   "python_files": 170,
+   "topics": [
+    "agent-skills",
+    "artificial-intelligence",
+    "automation",
+    "bot",
+    "command-line",
+    "data-science",
+    "dsh",
+    "dsh-plugin",
+    "golang",
+    "instagram",
+    "llms",
+    "nlp",
+    "osint",
+    "polymarket",
+    "python3",
+    "reddit",
+    "terminal",
+    "tiktok",
+    "twitter",
+    "youtube"
+   ]
+  },
+  {
+   "rank": 53,
+   "full_name": "abi/screenshot-to-code",
+   "stars": 81738,
+   "size_kb": 11072,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/abi/screenshot-to-code",
+   "sha": "f2e5bbdd1dd5d93c259548d9bccf54e2a5f06a30",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "0d44a766fe4e9e2c78fae984b867cd7f38a213b523430cea0c02a2165ad13e4a",
+    "bytes": 3383,
+    "nonblank_lines": 32
+   },
+   "python_files": 94,
+   "topics": []
+  },
+  {
+   "rank": 57,
+   "full_name": "usestrix/strix",
+   "stars": 79959,
+   "size_kb": 19990,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/usestrix/strix",
+   "sha": "826bd575af73700d822b5cf33ebd58c8807aede5",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "aea10df14e48bf4ce937a813fabca947cbdfa48a211f5939375e9e6cb3d06584",
+    "bytes": 7328,
+    "nonblank_lines": 56
+   },
+   "python_files": 144,
+   "topics": [
+    "agents",
+    "ai-hacking",
+    "ai-penetration-testing",
+    "ai-pentesting",
+    "ai-security",
+    "artificial-intelligence",
+    "bug-bounty",
+    "code-quality",
+    "ctf-tools",
+    "cybersecurity",
+    "cybersecurity-tools",
+    "ethical-hacking",
+    "hacking",
+    "llm-security",
+    "offensive-security",
+    "penetration-testing",
+    "pentesting-tools",
+    "red-teaming",
+    "security",
+    "security-automation"
+   ]
+  },
+  {
+   "rank": 74,
+   "full_name": "mem0ai/mem0",
+   "stars": 70337,
+   "size_kb": 69902,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/mem0ai/mem0",
+   "sha": "50d6f4435b39a94fcc410fc25b45e237849d3bc5",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "b2a7dada23c7cd7299c1ff729e67691879a911e51d87d6b0f84010e444637e23",
+    "bytes": 11997,
+    "nonblank_lines": 132
+   },
+   "python_files": 280,
+   "topics": [
+    "agentic-memory",
+    "agentic-memory-system",
+    "agents",
+    "ai",
+    "ai-agents",
+    "chatgpt",
+    "genai",
+    "llm",
+    "long-term-memory",
+    "memory",
+    "memory-management",
+    "python",
+    "rag",
+    "state-management"
+   ]
+  },
+  {
+   "rank": 81,
+   "full_name": "scrapy/scrapy",
+   "stars": 65864,
+   "size_kb": 34032,
+   "license": "BSD-3-Clause",
+   "default_branch": "master",
+   "url": "https://github.com/scrapy/scrapy",
+   "sha": "d890731bd74d2da560df5d1e77e7004400fc1e82",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "d5095d3f5eab6825b8dea2cbbc475658c2949a50c5a7018d9b7410c686bd5c38",
+    "bytes": 4920,
+    "nonblank_lines": 88
+   },
+   "python_files": 220,
+   "topics": [
+    "crawler",
+    "crawling",
+    "framework",
+    "hacktoberfest",
+    "python",
+    "scraping",
+    "web-scraping",
+    "web-scraping-python"
+   ]
+  },
+  {
+   "rank": 122,
+   "full_name": "exo-explore/exo",
+   "stars": 48767,
+   "size_kb": 43669,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/exo-explore/exo",
+   "sha": "a60b95698ca81737d367443674dd5563cbc9559b",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "9388cca9dfec71eea603277d2a1a3290c8cfeddc1a63043144fee80f6937e2e4",
+    "bytes": 6925,
+    "nonblank_lines": 153
+   },
+   "python_files": 304,
+   "topics": []
+  },
+  {
+   "rank": 144,
+   "full_name": "wshobson/agents",
+   "stars": 43444,
+   "size_kb": 6987,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/wshobson/agents",
+   "sha": "31c8c6b062bfdd68486c5af0792d050ea0157213",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "84f84b269ed80e32238cd447140416a49fff6bae59437a49c2b5bb7aea78e940",
+    "bytes": 7035,
+    "nonblank_lines": 62
+   },
+   "python_files": 64,
+   "topics": [
+    "agent-skills",
+    "agentic-ai",
+    "ai-agents",
+    "anthropic",
+    "antigravity",
+    "claude",
+    "claude-code",
+    "claude-code-marketplace",
+    "claude-code-plugin",
+    "claude-skills",
+    "codex",
+    "coding-agents",
+    "cursor",
+    "cursor-rules",
+    "github-copilot",
+    "mcp",
+    "multi-agent",
+    "opencode",
+    "pi-coding-agent",
+    "subagents"
+   ]
+  },
+  {
+   "rank": 162,
+   "full_name": "virgiliojr94/book-to-skill",
+   "stars": 40175,
+   "size_kb": 3080,
+   "license": "MIT",
+   "default_branch": "master",
+   "url": "https://github.com/virgiliojr94/book-to-skill",
+   "sha": "9b81bceb3ea9637e1aaadc600957753a462c0054",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "1a120765b38a28178126f25adf68e16ea5969be520aa2e34837d66dbee7fa3f5",
+    "bytes": 5693,
+    "nonblank_lines": 78
+   },
+   "python_files": 37,
+   "topics": [
+    "agent-skills",
+    "ai-agents",
+    "book-to-skill",
+    "context-engineering",
+    "document-processing",
+    "edtech",
+    "knowledge-base",
+    "knowledge-management",
+    "llm",
+    "pdf-to-markdown",
+    "rag",
+    "self-study",
+    "study-tools"
+   ]
+  },
+  {
+   "rank": 179,
+   "full_name": "mukul975/Anthropic-Cybersecurity-Skills",
+   "stars": 37403,
+   "size_kb": 9136,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/mukul975/Anthropic-Cybersecurity-Skills",
+   "sha": "87435c9b130524649ac81fbc06a886d074600ba5",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "851e17c2effb5fadafd27316e6139d22f08290d316bd87c7611bc90ad135d2bd",
+    "bytes": 2472,
+    "nonblank_lines": 34
+   },
+   "python_files": 1103,
+   "topics": [
+    "ai-agents",
+    "claude-code",
+    "cloud-security",
+    "cybersecurity",
+    "devsecops",
+    "ethical-hacking",
+    "incident-response",
+    "infosec",
+    "llm",
+    "malware-analysis",
+    "mcp",
+    "mitre-attack",
+    "nist-csf",
+    "osint",
+    "penetration-testing",
+    "red-team",
+    "security",
+    "security-automation",
+    "threat-hunting",
+    "threat-intelligence"
+   ]
+  },
+  {
+   "rank": 180,
+   "full_name": "huggingface/pytorch-image-models",
+   "stars": 37343,
+   "size_kb": 33786,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/huggingface/pytorch-image-models",
+   "sha": "5930020463d00f7b209d2a577bb31e86badb2889",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "b2f3e301d68cba7775f3d893942305ccfb0bf0a20d34925aa3e31861831f770a",
+    "bytes": 3493,
+    "nonblank_lines": 33
+   },
+   "python_files": 324,
+   "topics": [
+    "augmix",
+    "convnext",
+    "distributed-training",
+    "efficientnet",
+    "image-classification",
+    "imagenet",
+    "maxvit",
+    "mixnet",
+    "mobile-deep-learning",
+    "mobilenet-v2",
+    "mobilenetv3",
+    "nfnets",
+    "normalization-free-training",
+    "optimizer",
+    "pretrained-models",
+    "pretrained-weights",
+    "pytorch",
+    "randaugment",
+    "resnet",
+    "vision-transformer-models"
+   ]
+  },
+  {
+   "rank": 186,
+   "full_name": "NandhaKishorM/laya",
+   "stars": 36300,
+   "size_kb": 24751,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/NandhaKishorM/laya",
+   "sha": "a3f64e75e727179cb1ea330ccc73d1ce7325c174",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "e5937e8d434525534590afe8a881feff23f2b0e25cb509c6de785dae495e3183",
+    "bytes": 2782,
+    "nonblank_lines": 29
+   },
+   "python_files": 242,
+   "topics": [
+    "calibration",
+    "classification",
+    "decision-model",
+    "huggingface",
+    "jev",
+    "modernbert",
+    "multilingual",
+    "nlp",
+    "python",
+    "pytorch",
+    "routing",
+    "typed-decisions",
+    "zero-shot"
+   ]
+  },
+  {
+   "rank": 188,
+   "full_name": "google-research/timesfm",
+   "stars": 36128,
+   "size_kb": 4283,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "url": "https://github.com/google-research/timesfm",
+   "sha": "918df02c9d366b2145bc5876135fa2131d3ed2a6",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "96ef2f94ddda5471eec31288efa3d3775b65af77c6b1b8f08c5d56a223d1e636",
+    "bytes": 1261,
+    "nonblank_lines": 31
+   },
+   "python_files": 93,
+   "topics": []
+  },
+  {
+   "rank": 192,
+   "full_name": "AgriciDaniel/claude-seo",
+   "stars": 35421,
+   "size_kb": 11593,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/AgriciDaniel/claude-seo",
+   "sha": "b209a0976b2bf5b1363c537c2505a53c2680316f",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "11dd8447681e4a56c100ea840f4bd9e09e6a38b82b05b10bca97703ccb9b40c7",
+    "bytes": 10239,
+    "nonblank_lines": 160
+   },
+   "python_files": 83,
+   "topics": [
+    "ai",
+    "ai-seo",
+    "claude-code",
+    "claude-code-skill",
+    "marketing-automation",
+    "open-source",
+    "seo"
+   ]
+  },
+  {
+   "rank": 208,
+   "full_name": "getzep/graphiti",
+   "stars": 33466,
+   "size_kb": 18546,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/getzep/graphiti",
+   "sha": "73499b82056de97cb3359e1bd84c98696c7ef39b",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "abe1fe8aae0f7b668f101241c2bda7e803a13168e743aad66d8611fa3b08be2d",
+    "bytes": 7423,
+    "nonblank_lines": 35
+   },
+   "python_files": 225,
+   "topics": [
+    "agents",
+    "graph",
+    "llms",
+    "rag"
+   ]
+  },
+  {
+   "rank": 212,
+   "full_name": "tirth8205/code-review-graph",
+   "stars": 33125,
+   "size_kb": 27372,
+   "license": "MIT",
+   "default_branch": "staging",
+   "url": "https://github.com/tirth8205/code-review-graph",
+   "sha": "bbdda4b9e4b4818a9f04d7ef96ac0e50da13f208",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "5a39cd6b48f8c18dab268408623219735d74b31ed7d745eb88737a7430935139",
+    "bytes": 2958,
+    "nonblank_lines": 48
+   },
+   "python_files": 103,
+   "topics": [
+    "ai-coding",
+    "claude",
+    "claude-code",
+    "code-review",
+    "graphrag",
+    "incremental",
+    "knowledge-graph",
+    "llm",
+    "mcp",
+    "python",
+    "static-analysis",
+    "tree-sitter"
+   ]
+  },
+  {
+   "rank": 213,
+   "full_name": "ScrapeGraphAI/Scrapegraph-ai",
+   "stars": 33123,
+   "size_kb": 17331,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/ScrapeGraphAI/Scrapegraph-ai",
+   "sha": "194055e203afce41ed4e70365dbc416bad756115",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "dbbe4eda0e8044b10a5aba48bbaa07fed9d5e46ab3330aef83443f9ed2a26756",
+    "bytes": 5217,
+    "nonblank_lines": 105
+   },
+   "python_files": 211,
+   "topics": [
+    "ai-crawler",
+    "ai-scraping",
+    "ai-search",
+    "crawler",
+    "data-extraction",
+    "firecrawl-alternative",
+    "large-language-model",
+    "llm",
+    "markdown",
+    "rag",
+    "scraping",
+    "scraping-python",
+    "web-crawler",
+    "web-crawlers",
+    "web-data",
+    "web-data-extraction",
+    "web-scraper",
+    "web-scraping",
+    "web-search",
+    "webscraping"
+   ]
+  },
+  {
+   "rank": 216,
+   "full_name": "openai/openai-python",
+   "stars": 32345,
+   "size_kb": 32874,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/openai/openai-python",
+   "sha": "cdf455a50c579c4a5ee279d627a138828e1db2b3",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "552ac1f77a0c0804e1d64e268df6cde0136d692bae7502d322a3addcafbf1c74",
+    "bytes": 4470,
+    "nonblank_lines": 39
+   },
+   "python_files": 2206,
+   "topics": [
+    "openai",
+    "python"
+   ]
+  },
+  {
+   "rank": 231,
+   "full_name": "huggingface/smolagents",
+   "stars": 30761,
+   "size_kb": 7566,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/huggingface/smolagents",
+   "sha": "d4b50abb3d5a1d3aff391876276d145c36418370",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "bd23032da6393801df15e94507a82b5f4bdf15545f62c30384b44590930c0524",
+    "bytes": 1226,
+    "nonblank_lines": 12
+   },
+   "python_files": 45,
+   "topics": []
+  },
+  {
+   "rank": 251,
+   "full_name": "PrefectHQ/fastmcp",
+   "stars": 28943,
+   "size_kb": 76141,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/PrefectHQ/fastmcp",
+   "sha": "b141a8d256f62dd42b6b5a2944dfed362f9fec5a",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "021148e069ebec983e537e14eb0e654841e4a033126cd904f4ff14ca8d7a0d26",
+    "bytes": 22298,
+    "nonblank_lines": 168
+   },
+   "python_files": 537,
+   "topics": [
+    "agents",
+    "fastmcp",
+    "llms",
+    "mcp",
+    "mcp-clients",
+    "mcp-servers",
+    "mcp-tools",
+    "model-context-protocol",
+    "python"
+   ]
+  },
+  {
+   "rank": 292,
+   "full_name": "modelcontextprotocol/python-sdk",
+   "stars": 25123,
+   "size_kb": 18453,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/modelcontextprotocol/python-sdk",
+   "sha": "77001c96f9507be0f4d009b83210a384a5e08bda",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "cbcf162fd2b31a465d1a4a94fa43ef866022c8a6018b548bb5ae4dfb35aa7f4f",
+    "bytes": 8714,
+    "nonblank_lines": 141
+   },
+   "python_files": 587,
+   "topics": [
+    "mcp",
+    "mcp-client",
+    "mcp-server",
+    "python"
+   ]
+  },
+  {
+   "rank": 297,
+   "full_name": "verl-project/verl",
+   "stars": 24540,
+   "size_kb": 38842,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/verl-project/verl",
+   "sha": "bb7ae42ac4a935d43973ac60b1470db97e08dc49",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "5fdec7a5182a29335088b200caf43c59a8fb5226de228915126a54bfbaa8739f",
+    "bytes": 2883,
+    "nonblank_lines": 57
+   },
+   "python_files": 374,
+   "topics": []
+  },
+  {
+   "rank": 304,
+   "full_name": "SuperClaude-Org/SuperClaude_Framework",
+   "stars": 23997,
+   "size_kb": 4575,
+   "license": "MIT",
+   "default_branch": "master",
+   "url": "https://github.com/SuperClaude-Org/SuperClaude_Framework",
+   "sha": "ad307ed7640ea8a70a973a97343a766afe711154",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "d4d74c0ba3a0c67bbcd6e9c3c0fb043d457291a3c871c8167443d6f7d2eedb23",
+    "bytes": 2860,
+    "nonblank_lines": 32
+   },
+   "python_files": 45,
+   "topics": []
+  },
+  {
+   "rank": 321,
+   "full_name": "img2threejs/img2threejs",
+   "stars": 22984,
+   "size_kb": 46450,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "url": "https://github.com/img2threejs/img2threejs",
+   "sha": "fe2b55080d5413cfd7adfa46168e8afca69e493a",
+   "instruction_file": {
+    "path": "CLAUDE.md",
+    "sha256": "a882b579c9712d0dbe3d3d67ef12370e5b6dac7bdc423583fa455c557007ac83",
+    "bytes": 3413,
+    "nonblank_lines": 45
+   },
+   "python_files": 201,
+   "topics": [
+    "3d",
+    "ai-agents",
+    "claude-code",
+    "computer-graphics",
+    "generative",
+    "image-to-3d",
+    "procedural-generation",
+    "threejs",
+    "typescript",
+    "webgl"
+   ]
+  },
+  {
+   "rank": 327,
+   "full_name": "anthropics/claude-quickstarts",
+   "stars": 22353,
+   "size_kb": 8533,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/anthropics/claude-quickstarts",
+   "sha": "e8af19b80b483eb805b54e1559a3498a32006535",
+   "instruction_file": {
+    "path": "CLAUDE.md",
+    "sha256": "d1b5c560ddcdeaf7d82b8548ef37010491a520a0eb871ebd06d7c9f60882ca76",
+    "bytes": 3132,
+    "nonblank_lines": 47
+   },
+   "python_files": 159,
+   "topics": []
+  },
+  {
+   "rank": 336,
+   "full_name": "Usagi-org/ai-goofish-monitor",
+   "stars": 22079,
+   "size_kb": 9642,
+   "license": "MIT",
+   "default_branch": "master",
+   "url": "https://github.com/Usagi-org/ai-goofish-monitor",
+   "sha": "b1e30162da05870cf4d89a7598703b2f0b11f9b0",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "6c99c8370c89ef5c12fb045d7ec95c0ec4fb0c9a1fdb332c8efee9eba50757d4",
+    "bytes": 3085,
+    "nonblank_lines": 32
+   },
+   "python_files": 79,
+   "topics": [
+    "ai",
+    "ai-assistant",
+    "ai-tools",
+    "automation",
+    "gemini",
+    "goofish",
+    "open-source",
+    "openai",
+    "playwright",
+    "tool",
+    "xian-yu",
+    "xianyu",
+    "xianyu-bot"
+   ]
+  },
+  {
+   "rank": 361,
+   "full_name": "teng-lin/notebooklm-py",
+   "stars": 20556,
+   "size_kb": 57453,
+   "license": "MIT",
+   "default_branch": "main",
+   "url": "https://github.com/teng-lin/notebooklm-py",
+   "sha": "f72b808af26004b34bf2e350470bdb48450c4535",
+   "instruction_file": {
+    "path": "AGENTS.md",
+    "sha256": "64636404cadfe3930ba60034eee20c0564d2db574550797464437a8e3311c594",
+    "bytes": 2114,
+    "nonblank_lines": 30
+   },
+   "python_files": 614,
+   "topics": [
+    "agentic-skill",
+    "claude-skills",
+    "gemini-notebook",
+    "gemini-notebook-api",
+    "gemini-notebook-skill",
+    "google-notebooklm",
+    "notebooklm",
+    "notebooklm-api",
+    "notebooklm-skill",
+    "openclaw-skills",
+    "python",
+    "python-api",
+    "sdk",
+    "skills"
+   ]
+  }
+ ],
+ "excluded": [
+  {
+   "rank": 1,
+   "full_name": "public-apis/public-apis",
+   "stars": 504211,
+   "size_kb": 25077,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 2,
+   "full_name": "EbookFoundation/free-programming-books",
+   "stars": 403613,
+   "size_kb": 22727,
+   "license": "CC-BY-4.0",
+   "default_branch": "main",
+   "reason": "license:CC-BY-4.0"
+  },
+  {
+   "rank": 3,
+   "full_name": "donnemartin/system-design-primer",
+   "stars": 379999,
+   "size_kb": 11273,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 4,
+   "full_name": "vinta/awesome-python",
+   "stars": 339310,
+   "size_kb": 7344,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 5,
+   "full_name": "practical-tutorials/project-based-learning",
+   "stars": 291351,
+   "size_kb": 475,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 6,
+   "full_name": "NousResearch/hermes-agent",
+   "stars": 270436,
+   "size_kb": 1691503,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 8,
+   "full_name": "yt-dlp/yt-dlp",
+   "stars": 214568,
+   "size_kb": 65554,
+   "license": "Unlicense",
+   "default_branch": "master",
+   "reason": "license:Unlicense"
+  },
+  {
+   "rank": 9,
+   "full_name": "anthropics/skills",
+   "stars": 206895,
+   "size_kb": 6003,
+   "license": null,
+   "default_branch": "main",
+   "reason": "license:None"
+  },
+  {
+   "rank": 10,
+   "full_name": "microsoft/markitdown",
+   "stars": 200860,
+   "size_kb": 6139,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 11,
+   "full_name": "521xueweihan/HelloGitHub",
+   "stars": 194375,
+   "size_kb": 12839,
+   "license": null,
+   "default_branch": "master",
+   "reason": "license:None"
+  },
+  {
+   "rank": 12,
+   "full_name": "Significant-Gravitas/AutoGPT",
+   "stars": 188439,
+   "size_kb": 739954,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 13,
+   "full_name": "huggingface/transformers",
+   "stars": 169781,
+   "size_kb": 593180,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 14,
+   "full_name": "langgenius/dify",
+   "stars": 162830,
+   "size_kb": 783954,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 16,
+   "full_name": "Graphify-Labs/graphify",
+   "stars": 159635,
+   "size_kb": 39670,
+   "license": "Apache-2.0",
+   "default_branch": "v8",
+   "reason": "instruction-file-6-nonblank-lines<10"
+  },
+  {
+   "rank": 17,
+   "full_name": "langflow-ai/langflow",
+   "stars": 157227,
+   "size_kb": 1802688,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 19,
+   "full_name": "Comfy-Org/ComfyUI",
+   "stars": 150845,
+   "size_kb": 110186,
+   "license": "GPL-3.0",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 20,
+   "full_name": "langchain-ai/langchain",
+   "stars": 150634,
+   "size_kb": 648469,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 21,
+   "full_name": "harry0703/MoneyPrinterTurbo",
+   "stars": 148756,
+   "size_kb": 543087,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 22,
+   "full_name": "Shubhamsaboo/awesome-llm-apps",
+   "stars": 147604,
+   "size_kb": 224659,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 23,
+   "full_name": "ytdl-org/youtube-dl",
+   "stars": 141749,
+   "size_kb": 65522,
+   "license": "Unlicense",
+   "default_branch": "master",
+   "reason": "license:Unlicense"
+  },
+  {
+   "rank": 24,
+   "full_name": "krahets/hello-algo",
+   "stars": 133259,
+   "size_kb": 1160879,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 25,
+   "full_name": "debpalash/VoiceStudio",
+   "stars": 125804,
+   "size_kb": 235006,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:AGPL-3.0"
+  },
+  {
+   "rank": 27,
+   "full_name": "sherlock-project/sherlock",
+   "stars": 122334,
+   "size_kb": 19123,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 28,
+   "full_name": "Panniantong/Agent-Reach",
+   "stars": 119474,
+   "size_kb": 3351,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 29,
+   "full_name": "openai/whisper",
+   "stars": 114511,
+   "size_kb": 12797,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 30,
+   "full_name": "D4Vinci/Scrapling",
+   "stars": 108976,
+   "size_kb": 18525,
+   "license": "BSD-3-Clause",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 31,
+   "full_name": "pytorch/pytorch",
+   "stars": 105988,
+   "size_kb": 1786432,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 32,
+   "full_name": "fastapi/fastapi",
+   "stars": 105341,
+   "size_kb": 59734,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 33,
+   "full_name": "hacksider/Deep-Live-Cam",
+   "stars": 99433,
+   "size_kb": 156325,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:AGPL-3.0"
+  },
+  {
+   "rank": 34,
+   "full_name": "vllm-project/vllm",
+   "stars": 98638,
+   "size_kb": 423104,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 35,
+   "full_name": "3b1b/manim",
+   "stars": 97586,
+   "size_kb": 77331,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 36,
+   "full_name": "odysseus-dev/odysseus",
+   "stars": 96303,
+   "size_kb": 53863,
+   "license": "AGPL-3.0",
+   "default_branch": "dev",
+   "reason": "license:AGPL-3.0"
+  },
+  {
+   "rank": 37,
+   "full_name": "PaddlePaddle/PaddleOCR",
+   "stars": 94179,
+   "size_kb": 1956427,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 38,
+   "full_name": "home-assistant/core",
+   "stars": 92775,
+   "size_kb": 970548,
+   "license": "Apache-2.0",
+   "default_branch": "dev",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 39,
+   "full_name": "django/django",
+   "stars": 91307,
+   "size_kb": 285387,
+   "license": "BSD-3-Clause",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 40,
+   "full_name": "datawhalechina/hello-agents",
+   "stars": 89716,
+   "size_kb": 313705,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 41,
+   "full_name": "unclecode/crawl4ai",
+   "stars": 88843,
+   "size_kb": 152304,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 42,
+   "full_name": "666ghj/MiroFish",
+   "stars": 88071,
+   "size_kb": 16817,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "license:AGPL-3.0"
+  },
+  {
+   "rank": 43,
+   "full_name": "OpenMontageInc/OpenMontage",
+   "stars": 86941,
+   "size_kb": 78399,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "license:AGPL-3.0"
+  },
+  {
+   "rank": 44,
+   "full_name": "bytedance/deer-flow",
+   "stars": 86361,
+   "size_kb": 120495,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 45,
+   "full_name": "opendatalab/MinerU",
+   "stars": 85064,
+   "size_kb": 202047,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 46,
+   "full_name": "hugohe3/ppt-master",
+   "stars": 83872,
+   "size_kb": 141623,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 47,
+   "full_name": "swisskyrepo/PayloadsAllTheThings",
+   "stars": 83403,
+   "size_kb": 23461,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 49,
+   "full_name": "unslothai/unsloth",
+   "stars": 83231,
+   "size_kb": 923863,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 50,
+   "full_name": "rohitg00/ai-engineering-from-scratch",
+   "stars": 82990,
+   "size_kb": 206312,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 51,
+   "full_name": "Z4nzu/hackingtool",
+   "stars": 82576,
+   "size_kb": 6645,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 52,
+   "full_name": "headroomlabs-ai/headroom",
+   "stars": 81880,
+   "size_kb": 116104,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 54,
+   "full_name": "shareAI-lab/learn-claude-code",
+   "stars": 81569,
+   "size_kb": 6669,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 55,
+   "full_name": "ComposioHQ/awesome-claude-skills",
+   "stars": 81418,
+   "size_kb": 3663,
+   "license": null,
+   "default_branch": "master",
+   "reason": "license:None"
+  },
+  {
+   "rank": 56,
+   "full_name": "Asabeneh/30-Days-Of-Python",
+   "stars": 80488,
+   "size_kb": 31550,
+   "license": null,
+   "default_branch": "master",
+   "reason": "license:None"
+  },
+  {
+   "rank": 58,
+   "full_name": "blader/humanizer",
+   "stars": 79328,
+   "size_kb": 276,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "python-files:1<30",
+   "python_files": 1
+  },
+  {
+   "rank": 59,
+   "full_name": "Alishahryar1/free-claude-code",
+   "stars": 78750,
+   "size_kb": 19919,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 60,
+   "full_name": "python/cpython",
+   "stars": 78018,
+   "size_kb": 927227,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 61,
+   "full_name": "tensorflow/models",
+   "stars": 77629,
+   "size_kb": 660113,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 62,
+   "full_name": "ZhuLinsen/daily_stock_analysis",
+   "stars": 77130,
+   "size_kb": 129549,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 63,
+   "full_name": "jingyaogong/minimind",
+   "stars": 76499,
+   "size_kb": 39574,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 64,
+   "full_name": "hiyouga/LlamaFactory",
+   "stars": 76492,
+   "size_kb": 14404,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "instruction-file-13B<512B"
+  },
+  {
+   "rank": 65,
+   "full_name": "openbq-org/OpenBB",
+   "stars": 76257,
+   "size_kb": 2440424,
+   "license": "NOASSERTION",
+   "default_branch": "develop",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 66,
+   "full_name": "apache/superset",
+   "stars": 75882,
+   "size_kb": 1623583,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 67,
+   "full_name": "ai-job-search-dev/ai-job-search",
+   "stars": 75456,
+   "size_kb": 6256,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "python-files:19<30",
+   "python_files": 19
+  },
+  {
+   "rank": 68,
+   "full_name": "josephmisiti/awesome-machine-learning",
+   "stars": 75001,
+   "size_kb": 2820,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 69,
+   "full_name": "pallets/flask",
+   "stars": 74702,
+   "size_kb": 12227,
+   "license": "BSD-3-Clause",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 70,
+   "full_name": "asgeirtj/system_prompts_leaks",
+   "stars": 74420,
+   "size_kb": 28630,
+   "license": "CC0-1.0",
+   "default_branch": "main",
+   "reason": "license:CC0-1.0"
+  },
+  {
+   "rank": 71,
+   "full_name": "HKUDS/CLI-Anything",
+   "stars": 72607,
+   "size_kb": 42161,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 72,
+   "full_name": "docling-project/docling",
+   "stars": 71815,
+   "size_kb": 527341,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 73,
+   "full_name": "ansible/ansible",
+   "stars": 71779,
+   "size_kb": 267335,
+   "license": "GPL-3.0",
+   "default_branch": "devel",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 75,
+   "full_name": "hindsightai/hindsight",
+   "stars": 69950,
+   "size_kb": 879828,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 76,
+   "full_name": "scikit-learn/scikit-learn",
+   "stars": 68551,
+   "size_kb": 188730,
+   "license": "BSD-3-Clause",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 77,
+   "full_name": "labmlai/annotated_deep_learning_paper_implementations",
+   "stars": 67850,
+   "size_kb": 156337,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 78,
+   "full_name": "xtekky/gpt4free",
+   "stars": 67179,
+   "size_kb": 316584,
+   "license": "GPL-3.0",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 79,
+   "full_name": "HKUDS/DeepTutor",
+   "stars": 66852,
+   "size_kb": 307059,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 80,
+   "full_name": "ayghri/i-have-adhd",
+   "stars": 66007,
+   "size_kb": 948,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "python-files:5<30",
+   "python_files": 5
+  },
+  {
+   "rank": 82,
+   "full_name": "virattt/ai-hedge-fund",
+   "stars": 65077,
+   "size_kb": 4529,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 83,
+   "full_name": "BerriAI/litellm",
+   "stars": 64946,
+   "size_kb": 3545475,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 84,
+   "full_name": "bilibili/GPT-SoVITS",
+   "stars": 64512,
+   "size_kb": 14906,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 85,
+   "full_name": "keras-team/keras",
+   "stars": 64476,
+   "size_kb": 60201,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 86,
+   "full_name": "commaai/openpilot",
+   "stars": 64374,
+   "size_kb": 1621428,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 87,
+   "full_name": "Gathin23/cleanyourtv",
+   "stars": 64235,
+   "size_kb": 110075,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 88,
+   "full_name": "ultralytics/ultralytics",
+   "stars": 64182,
+   "size_kb": 70035,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "license:AGPL-3.0"
+  },
+  {
+   "rank": 89,
+   "full_name": "jamiepine/voicebox",
+   "stars": 62574,
+   "size_kb": 107707,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 90,
+   "full_name": "pathwaycom/pathway",
+   "stars": 61901,
+   "size_kb": 183383,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 91,
+   "full_name": "crewAIInc/crewAI",
+   "stars": 61726,
+   "size_kb": 313012,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 92,
+   "full_name": "bojieli/ai-agent-book",
+   "stars": 61295,
+   "size_kb": 847291,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 93,
+   "full_name": "karpathy/nanochat",
+   "stars": 61253,
+   "size_kb": 2520,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 94,
+   "full_name": "MemPalace/mempalace",
+   "stars": 60905,
+   "size_kb": 35234,
+   "license": "MIT",
+   "default_branch": "develop",
+   "reason": "instruction-file-9B<512B"
+  },
+  {
+   "rank": 95,
+   "full_name": "Imbad0202/academic-research-skills",
+   "stars": 60407,
+   "size_kb": 27404,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 96,
+   "full_name": "K-Dense-AI/scientific-agent-skills",
+   "stars": 60216,
+   "size_kb": 471865,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 97,
+   "full_name": "hesreallyhim/awesome-claude-code",
+   "stars": 59817,
+   "size_kb": 37255,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 98,
+   "full_name": "FoundationAgents/OpenManus",
+   "stars": 59103,
+   "size_kb": 4665,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 99,
+   "full_name": "pathwaycom/serviette",
+   "stars": 58612,
+   "size_kb": 67886,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 100,
+   "full_name": "ultralytics/yolov5",
+   "stars": 58377,
+   "size_kb": 18189,
+   "license": "AGPL-3.0",
+   "default_branch": "master",
+   "reason": "license:AGPL-3.0"
+  },
+  {
+   "rank": 101,
+   "full_name": "Textualize/rich",
+   "stars": 58117,
+   "size_kb": 50673,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 102,
+   "full_name": "freqtrade/freqtrade",
+   "stars": 57824,
+   "size_kb": 834197,
+   "license": "GPL-3.0",
+   "default_branch": "develop",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 103,
+   "full_name": "microsoft/VibeVoice",
+   "stars": 57779,
+   "size_kb": 216545,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 104,
+   "full_name": "zylon-ai/private-gpt",
+   "stars": 57680,
+   "size_kb": 227040,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 105,
+   "full_name": "deepfakes/faceswap",
+   "stars": 57653,
+   "size_kb": 205378,
+   "license": "GPL-3.0",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 106,
+   "full_name": "Zie619/n8n-workflows",
+   "stars": 57443,
+   "size_kb": 52547,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "python-files:13<30",
+   "python_files": 13
+  },
+  {
+   "rank": 107,
+   "full_name": "ageitgey/face_recognition",
+   "stars": 56928,
+   "size_kb": 103973,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 108,
+   "full_name": "Yuan1z0825/nature-skills",
+   "stars": 56886,
+   "size_kb": 45702,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 109,
+   "full_name": "soimort/you-get",
+   "stars": 56843,
+   "size_kb": 3576,
+   "license": "NOASSERTION",
+   "default_branch": "develop",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 110,
+   "full_name": "bmad-code-org/BMAD-METHOD",
+   "stars": 56508,
+   "size_kb": 62550,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 111,
+   "full_name": "odoo/odoo",
+   "stars": 56435,
+   "size_kb": 18855232,
+   "license": "NOASSERTION",
+   "default_branch": "20.0",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 112,
+   "full_name": "psf/requests",
+   "stars": 54893,
+   "size_kb": 13504,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "topic-models-checker:http"
+  },
+  {
+   "rank": 113,
+   "full_name": "run-llama/llama_index",
+   "stars": 53213,
+   "size_kb": 564386,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 114,
+   "full_name": "roboflow/supervision",
+   "stars": 52003,
+   "size_kb": 5541386,
+   "license": "MIT",
+   "default_branch": "develop",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 115,
+   "full_name": "charlax/professional-programming",
+   "stars": 51734,
+   "size_kb": 5097,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 116,
+   "full_name": "sickn33/agentic-awesome-skills",
+   "stars": 51327,
+   "size_kb": 513724,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 117,
+   "full_name": "microsoft/qlib",
+   "stars": 50984,
+   "size_kb": 18524,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 118,
+   "full_name": "pandas-dev/pandas",
+   "stars": 50831,
+   "size_kb": 433469,
+   "license": "BSD-3-Clause",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 119,
+   "full_name": "HKUDS/nanobot",
+   "stars": 50688,
+   "size_kb": 106986,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 120,
+   "full_name": "anthropics/claude-plugins-official",
+   "stars": 49616,
+   "size_kb": 22342,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 121,
+   "full_name": "paperless-ngx/paperless-ngx",
+   "stars": 49148,
+   "size_kb": 240544,
+   "license": "GPL-3.0",
+   "default_branch": "dev",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 123,
+   "full_name": "SimplifyJobs/Summer2027-Internships",
+   "stars": 48599,
+   "size_kb": 5172402,
+   "license": null,
+   "default_branch": "dev",
+   "reason": "size>80000KB; license:None"
+  },
+  {
+   "rank": 124,
+   "full_name": "zhayujie/CowAgent",
+   "stars": 48308,
+   "size_kb": 30743,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 125,
+   "full_name": "AstrBotDevs/AstrBot",
+   "stars": 48272,
+   "size_kb": 89292,
+   "license": "AGPL-3.0",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:AGPL-3.0"
+  },
+  {
+   "rank": 126,
+   "full_name": "luongnv89/claude-howto",
+   "stars": 47980,
+   "size_kb": 15388,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "python-files:29<30",
+   "python_files": 29
+  },
+  {
+   "rank": 127,
+   "full_name": "apache/airflow",
+   "stars": 47888,
+   "size_kb": 856938,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 128,
+   "full_name": "oobabooga/textgen",
+   "stars": 47762,
+   "size_kb": 32098,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "license:AGPL-3.0"
+  },
+  {
+   "rank": 129,
+   "full_name": "9001/copyparty",
+   "stars": 47600,
+   "size_kb": 9882,
+   "license": "MIT",
+   "default_branch": "hovudstraum",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 130,
+   "full_name": "ifixai-ai/iFixAi",
+   "stars": 47517,
+   "size_kb": 30805,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 131,
+   "full_name": "mitmproxy/mitmproxy",
+   "stars": 47493,
+   "size_kb": 70081,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "topic-models-checker:http"
+  },
+  {
+   "rank": 132,
+   "full_name": "streamlit/streamlit",
+   "stars": 46720,
+   "size_kb": 1299180,
+   "license": "Apache-2.0",
+   "default_branch": "develop",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 133,
+   "full_name": "vnpy/vnpy",
+   "stars": 46708,
+   "size_kb": 334536,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 134,
+   "full_name": "langchain-ai/langgraph",
+   "stars": 46147,
+   "size_kb": 537292,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 135,
+   "full_name": "ziishaned/learn-regex",
+   "stars": 46024,
+   "size_kb": 1119,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 136,
+   "full_name": "getsentry/sentry",
+   "stars": 45978,
+   "size_kb": 1043858,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 137,
+   "full_name": "ccxt/ccxt",
+   "stars": 45186,
+   "size_kb": 9091942,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 138,
+   "full_name": "ray-project/ray",
+   "stars": 44504,
+   "size_kb": 891727,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 139,
+   "full_name": "gradio-app/gradio",
+   "stars": 44281,
+   "size_kb": 143905,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 140,
+   "full_name": "OpenBMB/VoxCPM",
+   "stars": 43922,
+   "size_kb": 4267,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 141,
+   "full_name": "ManimCommunity/manim",
+   "stars": 43870,
+   "size_kb": 51725,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 142,
+   "full_name": "volcengine/OpenViking",
+   "stars": 43525,
+   "size_kb": 474612,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:AGPL-3.0"
+  },
+  {
+   "rank": 143,
+   "full_name": "agno-agi/agno",
+   "stars": 43462,
+   "size_kb": 351803,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 145,
+   "full_name": "deepspeedai/DeepSpeed",
+   "stars": 43413,
+   "size_kb": 255412,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 146,
+   "full_name": "faif/python-patterns",
+   "stars": 43135,
+   "size_kb": 4141,
+   "license": null,
+   "default_branch": "master",
+   "reason": "license:None"
+  },
+  {
+   "rank": 147,
+   "full_name": "666ghj/BettaFish",
+   "stars": 42912,
+   "size_kb": 1,
+   "license": null,
+   "default_branch": "announcement",
+   "reason": "license:None"
+  },
+  {
+   "rank": 148,
+   "full_name": "mingrammer/diagrams",
+   "stars": 42853,
+   "size_kb": 78543,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 149,
+   "full_name": "psf/black",
+   "stars": 42281,
+   "size_kb": 9179,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "topic-models-checker:formatter"
+  },
+  {
+   "rank": 150,
+   "full_name": "frappe/erpnext",
+   "stars": 42065,
+   "size_kb": 2130376,
+   "license": "GPL-3.0",
+   "default_branch": "develop",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 151,
+   "full_name": "chubin/cheat.sh",
+   "stars": 41914,
+   "size_kb": 4715,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 152,
+   "full_name": "soxoj/maigret",
+   "stars": 41807,
+   "size_kb": 40964,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 153,
+   "full_name": "anthropics/financial-services",
+   "stars": 41787,
+   "size_kb": 936,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "python-files:17<30",
+   "python_files": 17
+  },
+  {
+   "rank": 154,
+   "full_name": "PostHog/posthog",
+   "stars": 41486,
+   "size_kb": 7969733,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 155,
+   "full_name": "hpcaitech/ColossalAI",
+   "stars": 41429,
+   "size_kb": 69191,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 156,
+   "full_name": "ashishpatel26/500-AI-Agents-Projects",
+   "stars": 41267,
+   "size_kb": 1941,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 157,
+   "full_name": "datalab-to/marker",
+   "stars": 41233,
+   "size_kb": 24130,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 158,
+   "full_name": "HKUDS/LightRAG",
+   "stars": 41109,
+   "size_kb": 118737,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 159,
+   "full_name": "VectifyAI/PageIndex",
+   "stars": 40950,
+   "size_kb": 35139,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 160,
+   "full_name": "searxng/searxng",
+   "stars": 40423,
+   "size_kb": 133279,
+   "license": "AGPL-3.0",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:AGPL-3.0"
+  },
+  {
+   "rank": 161,
+   "full_name": "alchaincyf/nuwa-skill",
+   "stars": 40202,
+   "size_kb": 50626,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 163,
+   "full_name": "HKUDS/Vibe-Trading",
+   "stars": 39945,
+   "size_kb": 105381,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 164,
+   "full_name": "sgl-project/sglang",
+   "stars": 39680,
+   "size_kb": 612841,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 165,
+   "full_name": "google/langextract",
+   "stars": 39593,
+   "size_kb": 13335,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 166,
+   "full_name": "RVC-Project/Retrieval-based-Voice-Conversion-WebUI",
+   "stars": 39567,
+   "size_kb": 15453,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 167,
+   "full_name": "stanfordnlp/dspy",
+   "stars": 39486,
+   "size_kb": 188939,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 168,
+   "full_name": "sqlmapproject/sqlmap",
+   "stars": 39208,
+   "size_kb": 99458,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 169,
+   "full_name": "gto76/python-cheatsheet",
+   "stars": 39095,
+   "size_kb": 13872,
+   "license": null,
+   "default_branch": "main",
+   "reason": "license:None"
+  },
+  {
+   "rank": 170,
+   "full_name": "PDFMathTranslate/PDFMathTranslate",
+   "stars": 38976,
+   "size_kb": 226479,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:AGPL-3.0"
+  },
+  {
+   "rank": 171,
+   "full_name": "agentscope-ai/QwenPaw",
+   "stars": 38697,
+   "size_kb": 154931,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 172,
+   "full_name": "blakeblackshear/frigate",
+   "stars": 38475,
+   "size_kb": 136933,
+   "license": "MIT",
+   "default_branch": "dev",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 173,
+   "full_name": "khoj-ai/khoj",
+   "stars": 38420,
+   "size_kb": 117280,
+   "license": "AGPL-3.0",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:AGPL-3.0"
+  },
+  {
+   "rank": 174,
+   "full_name": "ahujasid/mcp-for-blender",
+   "stars": 38281,
+   "size_kb": 3470,
+   "license": "GPL-3.0",
+   "default_branch": "main",
+   "reason": "license:GPL-3.0"
+  },
+  {
+   "rank": 175,
+   "full_name": "Textualize/textual",
+   "stars": 37955,
+   "size_kb": 496687,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 176,
+   "full_name": "anthropics/knowledge-work-plugins",
+   "stars": 37868,
+   "size_kb": 6962,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 177,
+   "full_name": "elementalsouls/Claude-BugHunter",
+   "stars": 37444,
+   "size_kb": 7078,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 178,
+   "full_name": "agentscope-ai/agentscope",
+   "stars": 37425,
+   "size_kb": 70686,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 181,
+   "full_name": "microsoft/graphrag",
+   "stars": 36999,
+   "size_kb": 209771,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 182,
+   "full_name": "jax-ml/jax",
+   "stars": 36757,
+   "size_kb": 208944,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 183,
+   "full_name": "hankcs/HanLP",
+   "stars": 36558,
+   "size_kb": 72897,
+   "license": "Apache-2.0",
+   "default_branch": "doc-zh",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 184,
+   "full_name": "MetaCubeX/mihomo",
+   "stars": 36525,
+   "size_kb": 14498,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 185,
+   "full_name": "dgtlmoon/changedetection.io",
+   "stars": 36327,
+   "size_kb": 148797,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 187,
+   "full_name": "kovidgoyal/kitty",
+   "stars": 36128,
+   "size_kb": 83332,
+   "license": "GPL-3.0",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 189,
+   "full_name": "CloakHQ/CloakBrowser",
+   "stars": 35798,
+   "size_kb": 8209,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 190,
+   "full_name": "geekcomputers/Python",
+   "stars": 35545,
+   "size_kb": 50127,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 191,
+   "full_name": "ocrmypdf/OCRmyPDF",
+   "stars": 35544,
+   "size_kb": 72701,
+   "license": "MPL-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 193,
+   "full_name": "huggingface/diffusers",
+   "stars": 35085,
+   "size_kb": 121230,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 194,
+   "full_name": "facebookresearch/detectron2",
+   "stars": 35029,
+   "size_kb": 6996,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 195,
+   "full_name": "davila7/claude-code-templates",
+   "stars": 34961,
+   "size_kb": 340295,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 196,
+   "full_name": "OpenBMB/ChatDev",
+   "stars": 34959,
+   "size_kb": 391601,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 197,
+   "full_name": "python-poetry/poetry",
+   "stars": 34302,
+   "size_kb": 26454,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "topic-models-checker:packaging"
+  },
+  {
+   "rank": 198,
+   "full_name": "tinygrad/tinygrad",
+   "stars": 34195,
+   "size_kb": 142890,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 199,
+   "full_name": "explosion/spaCy",
+   "stars": 34136,
+   "size_kb": 204479,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 200,
+   "full_name": "fishaudio/fish-speech",
+   "stars": 34112,
+   "size_kb": 33236,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 201,
+   "full_name": "nicolargo/glances",
+   "stars": 34089,
+   "size_kb": 70509,
+   "license": "NOASSERTION",
+   "default_branch": "develop",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 202,
+   "full_name": "topoteretes/cognee",
+   "stars": 33947,
+   "size_kb": 312406,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 203,
+   "full_name": "0xAX/linux-insides",
+   "stars": 33816,
+   "size_kb": 17785,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 204,
+   "full_name": "onyx-dot-app/onyx",
+   "stars": 33753,
+   "size_kb": 537299,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 205,
+   "full_name": "numpy/numpy",
+   "stars": 33699,
+   "size_kb": 188924,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 206,
+   "full_name": "Pythagora-io/gpt-pilot",
+   "stars": 33623,
+   "size_kb": 359925,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 207,
+   "full_name": "XX-net/XX-Net",
+   "stars": 33488,
+   "size_kb": 60524,
+   "license": null,
+   "default_branch": "master",
+   "reason": "license:None"
+  },
+  {
+   "rank": 209,
+   "full_name": "certbot/certbot",
+   "stars": 33380,
+   "size_kb": 78899,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 210,
+   "full_name": "baidu/Unlimited-OCR",
+   "stars": 33337,
+   "size_kb": 80279,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 211,
+   "full_name": "hsliuping/TradingAgents-CN",
+   "stars": 33272,
+   "size_kb": 102327,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 214,
+   "full_name": "feder-cr/Jobs_Applier_AI_Agent",
+   "stars": 32816,
+   "size_kb": 141077,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 215,
+   "full_name": "FujiwaraChoki/MoneyPrinterV2",
+   "stars": 32704,
+   "size_kb": 447,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "license:AGPL-3.0; topic-models-checker:money"
+  },
+  {
+   "rank": 217,
+   "full_name": "browser-use/video-use",
+   "stars": 32209,
+   "size_kb": 923,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 218,
+   "full_name": "jumpserver/jumpserver",
+   "stars": 32124,
+   "size_kb": 203837,
+   "license": "GPL-3.0",
+   "default_branch": "dev",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 219,
+   "full_name": "oraios/serena",
+   "stars": 32116,
+   "size_kb": 13342,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 220,
+   "full_name": "langchain-ai/deepagents",
+   "stars": 31947,
+   "size_kb": 424234,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 221,
+   "full_name": "StevenBlack/hosts",
+   "stars": 31590,
+   "size_kb": 1919250,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 222,
+   "full_name": "Lightning-AI/pytorch-lightning",
+   "stars": 31502,
+   "size_kb": 134519,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 223,
+   "full_name": "tqdm/tqdm",
+   "stars": 31406,
+   "size_kb": 6224,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 224,
+   "full_name": "wilsonfreitas/awesome-quant",
+   "stars": 31196,
+   "size_kb": 12934,
+   "license": null,
+   "default_branch": "main",
+   "reason": "license:None"
+  },
+  {
+   "rank": 225,
+   "full_name": "alirezarezvani/claude-skills",
+   "stars": 31166,
+   "size_kb": 30496,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "instruction-file>64KiB"
+  },
+  {
+   "rank": 226,
+   "full_name": "openai/openai-agents-python",
+   "stars": 31152,
+   "size_kb": 166117,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 227,
+   "full_name": "assafelovic/gpt-researcher",
+   "stars": 31142,
+   "size_kb": 59259,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 228,
+   "full_name": "AtsushiSakai/PythonRobotics",
+   "stars": 31087,
+   "size_kb": 304100,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 229,
+   "full_name": "facefusion/facefusion",
+   "stars": 31073,
+   "size_kb": 32434,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 230,
+   "full_name": "ATH-MaaS/Pixelle-Video",
+   "stars": 30859,
+   "size_kb": 28868,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 232,
+   "full_name": "521xueweihan/GitHub520",
+   "stars": 30542,
+   "size_kb": 18269,
+   "license": null,
+   "default_branch": "main",
+   "reason": "license:None"
+  },
+  {
+   "rank": 233,
+   "full_name": "trailofbits/algo",
+   "stars": 30507,
+   "size_kb": 5421,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "license:AGPL-3.0"
+  },
+  {
+   "rank": 234,
+   "full_name": "harvard-edge/cs249r_book",
+   "stars": 30445,
+   "size_kb": 5199279,
+   "license": "NOASSERTION",
+   "default_branch": "dev",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 235,
+   "full_name": "deepinsight/insightface",
+   "stars": 30413,
+   "size_kb": 64180,
+   "license": null,
+   "default_branch": "master",
+   "reason": "license:None"
+  },
+  {
+   "rank": 236,
+   "full_name": "Genesis-Embodied-AI/genesis-world",
+   "stars": 30406,
+   "size_kb": 147845,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 237,
+   "full_name": "encode/django-rest-framework",
+   "stars": 30342,
+   "size_kb": 67098,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 238,
+   "full_name": "subframe7536/maple-font",
+   "stars": 30213,
+   "size_kb": 142258,
+   "license": "OFL-1.1",
+   "default_branch": "variable",
+   "reason": "size>80000KB; license:OFL-1.1"
+  },
+  {
+   "rank": 239,
+   "full_name": "JaidedAI/EasyOCR",
+   "stars": 30204,
+   "size_kb": 161637,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 240,
+   "full_name": "guillaumemeyer/watermarks-remover",
+   "stars": 30193,
+   "size_kb": 1889,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 241,
+   "full_name": "pydantic/pydantic",
+   "stars": 29945,
+   "size_kb": 475322,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 242,
+   "full_name": "python-telegram-bot/python-telegram-bot",
+   "stars": 29645,
+   "size_kb": 20571,
+   "license": "GPL-3.0",
+   "default_branch": "master",
+   "reason": "license:GPL-3.0"
+  },
+  {
+   "rank": 243,
+   "full_name": "srbhr/Resume-Matcher",
+   "stars": 29569,
+   "size_kb": 179972,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 244,
+   "full_name": "openai/skills",
+   "stars": 29441,
+   "size_kb": 2525,
+   "license": null,
+   "default_branch": "main",
+   "reason": "license:None"
+  },
+  {
+   "rank": 245,
+   "full_name": "NVIDIA/SkillSpector",
+   "stars": 29431,
+   "size_kb": 17961,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 246,
+   "full_name": "huggingface/lerobot",
+   "stars": 29390,
+   "size_kb": 275565,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 247,
+   "full_name": "celery/celery",
+   "stars": 29348,
+   "size_kb": 39180,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 248,
+   "full_name": "ArchiveBox/ArchiveBox",
+   "stars": 29195,
+   "size_kb": 174059,
+   "license": "MIT",
+   "default_branch": "dev",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 249,
+   "full_name": "mlflow/mlflow",
+   "stars": 29185,
+   "size_kb": 1530113,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 250,
+   "full_name": "reflex-dev/reflex",
+   "stars": 29090,
+   "size_kb": 140453,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 252,
+   "full_name": "Ebazhanov/linkedin-skill-assessments-quizzes",
+   "stars": 28890,
+   "size_kb": 155880,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:AGPL-3.0"
+  },
+  {
+   "rank": 253,
+   "full_name": "walter201230/Python",
+   "stars": 28799,
+   "size_kb": 3173,
+   "license": "CC-BY-4.0",
+   "default_branch": "master",
+   "reason": "license:CC-BY-4.0"
+  },
+  {
+   "rank": 254,
+   "full_name": "resemble-ai/chatterbox",
+   "stars": 28660,
+   "size_kb": 1557,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 255,
+   "full_name": "deezer/spleeter",
+   "stars": 28557,
+   "size_kb": 9633,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 256,
+   "full_name": "ungoogled-software/ungoogled-chromium",
+   "stars": 28479,
+   "size_kb": 19078,
+   "license": "BSD-3-Clause",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 257,
+   "full_name": "earthtojake/text-to-cad",
+   "stars": 28479,
+   "size_kb": 423022,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 258,
+   "full_name": "locustio/locust",
+   "stars": 28336,
+   "size_kb": 40610,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "topic-models-checker:http"
+  },
+  {
+   "rank": 259,
+   "full_name": "google/python-fire",
+   "stars": 28239,
+   "size_kb": 6264,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 260,
+   "full_name": "agentskills/agentskills",
+   "stars": 28063,
+   "size_kb": 765,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "python-files:7<30",
+   "python_files": 7
+  },
+  {
+   "rank": 261,
+   "full_name": "deepseek-ai/DeepInfer",
+   "stars": 27981,
+   "size_kb": 3306,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 262,
+   "full_name": "emmabostian/developer-portfolios",
+   "stars": 27981,
+   "size_kb": 17682,
+   "license": null,
+   "default_branch": "master",
+   "reason": "license:None"
+  },
+  {
+   "rank": 263,
+   "full_name": "google-research/harness2",
+   "stars": 27962,
+   "size_kb": 7254,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 264,
+   "full_name": "Fosowl/agenticSeek",
+   "stars": 27739,
+   "size_kb": 26794,
+   "license": "GPL-3.0",
+   "default_branch": "main",
+   "reason": "license:GPL-3.0"
+  },
+  {
+   "rank": 265,
+   "full_name": "squidfunk/mkdocs-material",
+   "stars": 27671,
+   "size_kb": 148566,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 266,
+   "full_name": "Anjok07/ultimatevocalremovergui",
+   "stars": 27633,
+   "size_kb": 560939,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 267,
+   "full_name": "lxgw/LxgwWenKai",
+   "stars": 27477,
+   "size_kb": 2053212,
+   "license": "OFL-1.1",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:OFL-1.1"
+  },
+  {
+   "rank": 268,
+   "full_name": "SYSTRAN/faster-whisper",
+   "stars": 27420,
+   "size_kb": 40569,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 269,
+   "full_name": "OpenBMB/MiniCPM-V",
+   "stars": 27243,
+   "size_kb": 815162,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 270,
+   "full_name": "deepset-ai/haystack",
+   "stars": 27204,
+   "size_kb": 550877,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 271,
+   "full_name": "spotDL/spotify-downloader",
+   "stars": 27124,
+   "size_kb": 167974,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 272,
+   "full_name": "titanwings/distilly",
+   "stars": 27111,
+   "size_kb": 21310,
+   "license": "MIT",
+   "default_branch": "dot-skill",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 273,
+   "full_name": "kovidgoyal/calibre",
+   "stars": 26690,
+   "size_kb": 342670,
+   "license": "GPL-3.0",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 274,
+   "full_name": "m-bain/whisperX",
+   "stars": 26662,
+   "size_kb": 42007,
+   "license": "BSD-2-Clause",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 275,
+   "full_name": "google/elephant-goldfish-model",
+   "stars": 26661,
+   "size_kb": 13712,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "python-files:5<30",
+   "python_files": 5
+  },
+  {
+   "rank": 276,
+   "full_name": "goauthentik/authentik",
+   "stars": 26638,
+   "size_kb": 815020,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 277,
+   "full_name": "Guovin/iptv-api",
+   "stars": 26561,
+   "size_kb": 1353644,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 278,
+   "full_name": "huggingface/open-r1",
+   "stars": 26498,
+   "size_kb": 6867,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 279,
+   "full_name": "zulip/zulip",
+   "stars": 26427,
+   "size_kb": 669258,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 280,
+   "full_name": "ranaroussi/yfinance",
+   "stars": 26143,
+   "size_kb": 11285,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 281,
+   "full_name": "danielgatis/rembg",
+   "stars": 26099,
+   "size_kb": 90010,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 282,
+   "full_name": "Cinnamon/kotaemon",
+   "stars": 25956,
+   "size_kb": 45738,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 283,
+   "full_name": "google/skills",
+   "stars": 25935,
+   "size_kb": 10142,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 284,
+   "full_name": "ycm-core/YouCompleteMe",
+   "stars": 25875,
+   "size_kb": 36558,
+   "license": "GPL-3.0",
+   "default_branch": "master",
+   "reason": "license:GPL-3.0"
+  },
+  {
+   "rank": 285,
+   "full_name": "HKUDS/RAG-Anything",
+   "stars": 25614,
+   "size_kb": 6757,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 286,
+   "full_name": "keon/algorithms",
+   "stars": 25599,
+   "size_kb": 2043,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 287,
+   "full_name": "lucidrains/vit-pytorch",
+   "stars": 25597,
+   "size_kb": 11251,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 288,
+   "full_name": "index-tts/index-tts",
+   "stars": 25533,
+   "size_kb": 37656,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 289,
+   "full_name": "jundot/omlx",
+   "stars": 25416,
+   "size_kb": 106692,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 290,
+   "full_name": "Dao-AILab/flash-attention",
+   "stars": 25416,
+   "size_kb": 24882,
+   "license": "BSD-3-Clause",
+   "default_branch": "main",
+   "reason": "instruction-file-9B<512B"
+  },
+  {
+   "rank": 291,
+   "full_name": "XiaoYouChR/Ghost-Downloader-3",
+   "stars": 25380,
+   "size_kb": 115076,
+   "license": "GPL-3.0",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 293,
+   "full_name": "pypa/pipenv",
+   "stars": 25016,
+   "size_kb": 242033,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB; topic-models-checker:packaging"
+  },
+  {
+   "rank": 294,
+   "full_name": "browser-use/jev-ultrafast",
+   "stars": 25005,
+   "size_kb": 4566,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "python-files:14<30",
+   "python_files": 14
+  },
+  {
+   "rank": 295,
+   "full_name": "op7418/Humanizer-zh",
+   "stars": 24789,
+   "size_kb": 27,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 296,
+   "full_name": "QwenAudio/CosyVoice",
+   "stars": 24706,
+   "size_kb": 2797,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 298,
+   "full_name": "plotly/dash",
+   "stars": 24528,
+   "size_kb": 239279,
+   "license": "MIT",
+   "default_branch": "dev",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 299,
+   "full_name": "PrefectHQ/prefect",
+   "stars": 24313,
+   "size_kb": 259543,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 300,
+   "full_name": "Delgan/loguru",
+   "stars": 24190,
+   "size_kb": 2581,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "topic-models-checker:logging"
+  },
+  {
+   "rank": 301,
+   "full_name": "pyg-team/pytorch_geometric",
+   "stars": 24179,
+   "size_kb": 25066,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 302,
+   "full_name": "Vonng/ddia",
+   "stars": 24043,
+   "size_kb": 72237,
+   "license": "CC-BY-4.0",
+   "default_branch": "main",
+   "reason": "license:CC-BY-4.0"
+  },
+  {
+   "rank": 303,
+   "full_name": "marimo-team/marimo",
+   "stars": 24013,
+   "size_kb": 280172,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 305,
+   "full_name": "latent-spaces/brag",
+   "stars": 23951,
+   "size_kb": 50282,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 306,
+   "full_name": "jhao104/proxy_pool",
+   "stars": 23821,
+   "size_kb": 1322,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "topic-models-checker:http"
+  },
+  {
+   "rank": 307,
+   "full_name": "zhouxiaoka/autoclip",
+   "stars": 23790,
+   "size_kb": 121023,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 308,
+   "full_name": "serengil/deepface",
+   "stars": 23789,
+   "size_kb": 59217,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 309,
+   "full_name": "akfamily/akshare",
+   "stars": 23676,
+   "size_kb": 11440,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 310,
+   "full_name": "Skyvern-AI/skyvern",
+   "stars": 23658,
+   "size_kb": 701374,
+   "license": "AGPL-3.0",
+   "default_branch": "main",
+   "reason": "size>80000KB; license:AGPL-3.0"
+  },
+  {
+   "rank": 311,
+   "full_name": "saleor/saleor",
+   "stars": 23651,
+   "size_kb": 252265,
+   "license": "BSD-3-Clause",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 312,
+   "full_name": "matplotlib/matplotlib",
+   "stars": 23630,
+   "size_kb": 493841,
+   "license": null,
+   "default_branch": "main",
+   "reason": "size>80000KB; license:None"
+  },
+  {
+   "rank": 313,
+   "full_name": "HKUDS/AI-Trader",
+   "stars": 23555,
+   "size_kb": 20915,
+   "license": null,
+   "default_branch": "main",
+   "reason": "license:None"
+  },
+  {
+   "rank": 314,
+   "full_name": "mlc-ai/mlc-llm",
+   "stars": 23437,
+   "size_kb": 37357,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 315,
+   "full_name": "chidiwilliams/buzz",
+   "stars": 23423,
+   "size_kb": 50741,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "instruction-file-37B<512B"
+  },
+  {
+   "rank": 316,
+   "full_name": "bradautomates/claude-video",
+   "stars": 23335,
+   "size_kb": 366,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "python-files:10<30",
+   "python_files": 10
+  },
+  {
+   "rank": 317,
+   "full_name": "1Panel-dev/MaxKB",
+   "stars": 23300,
+   "size_kb": 98885,
+   "license": "GPL-3.0",
+   "default_branch": "v3",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 318,
+   "full_name": "KKKKhazix/khazix-skills",
+   "stars": 23283,
+   "size_kb": 521,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "python-files:6<30",
+   "python_files": 6
+  },
+  {
+   "rank": 319,
+   "full_name": "magic-wormhole/magic-wormhole",
+   "stars": 23155,
+   "size_kb": 4198,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 320,
+   "full_name": "andrewyng/openworker",
+   "stars": 22990,
+   "size_kb": 50030,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 322,
+   "full_name": "google/adk-python",
+   "stars": 22624,
+   "size_kb": 101606,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 323,
+   "full_name": "Free-TV/IPTV",
+   "stars": 22595,
+   "size_kb": 133461,
+   "license": null,
+   "default_branch": "master",
+   "reason": "size>80000KB; license:None"
+  },
+  {
+   "rank": 324,
+   "full_name": "airbytehq/airbyte",
+   "stars": 22510,
+   "size_kb": 718265,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 325,
+   "full_name": "MobSF/Mobile-Security-Framework-MobSF",
+   "stars": 22499,
+   "size_kb": 1550094,
+   "license": "GPL-3.0",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:GPL-3.0"
+  },
+  {
+   "rank": 326,
+   "full_name": "XiaoMi/ha_xiaomi_home",
+   "stars": 22426,
+   "size_kb": 1060,
+   "license": "NOASSERTION",
+   "default_branch": "main",
+   "reason": "license:NOASSERTION"
+  },
+  {
+   "rank": 328,
+   "full_name": "wistbean/learn_python3_spider",
+   "stars": 22348,
+   "size_kb": 23015,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 329,
+   "full_name": "langbot-app/LangBot",
+   "stars": 22344,
+   "size_kb": 173204,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 330,
+   "full_name": "microsoft/unilm",
+   "stars": 22256,
+   "size_kb": 77223,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 331,
+   "full_name": "MLEveryday/100-Days-Of-ML-Code",
+   "stars": 22241,
+   "size_kb": 45125,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 332,
+   "full_name": "huggingface/datasets",
+   "stars": 22236,
+   "size_kb": 116921,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 333,
+   "full_name": "PromtEngineer/localGPT",
+   "stars": 22187,
+   "size_kb": 6218,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 334,
+   "full_name": "tornadoweb/tornado",
+   "stars": 22181,
+   "size_kb": 12849,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 335,
+   "full_name": "anderspitman/awesome-tunneling",
+   "stars": 22125,
+   "size_kb": 375,
+   "license": null,
+   "default_branch": "master",
+   "reason": "license:None"
+  },
+  {
+   "rank": 337,
+   "full_name": "netbox-community/netbox",
+   "stars": 22067,
+   "size_kb": 244512,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 338,
+   "full_name": "experientiallabs/experiential",
+   "stars": 22059,
+   "size_kb": 127073,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 339,
+   "full_name": "recommenders-team/recommenders",
+   "stars": 22034,
+   "size_kb": 234563,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 340,
+   "full_name": "huggingface/peft",
+   "stars": 21985,
+   "size_kb": 34869,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "instruction-file-13B<512B"
+  },
+  {
+   "rank": 341,
+   "full_name": "chriskiehl/Gooey",
+   "stars": 21899,
+   "size_kb": 4322,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 342,
+   "full_name": "Evil0ctal/Douyin_TikTok_Download_API",
+   "stars": 21862,
+   "size_kb": 25386,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 343,
+   "full_name": "Zeyi-Lin/HivisionIDPhotos",
+   "stars": 21840,
+   "size_kb": 48948,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 344,
+   "full_name": "onnx/onnx",
+   "stars": 21837,
+   "size_kb": 80591,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 345,
+   "full_name": "hummingbot/hummingbot",
+   "stars": 21694,
+   "size_kb": 570066,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 346,
+   "full_name": "datalab-to/surya",
+   "stars": 21670,
+   "size_kb": 81986,
+   "license": "Apache-2.0",
+   "default_branch": "master",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 347,
+   "full_name": "pydantic/pydantic-ai",
+   "stars": 21643,
+   "size_kb": 545306,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 348,
+   "full_name": "w-okada/voice-changer",
+   "stars": 21584,
+   "size_kb": 189004,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 349,
+   "full_name": "RasaHQ/rasa",
+   "stars": 21413,
+   "size_kb": 1707110,
+   "license": "Apache-2.0",
+   "default_branch": "3.6.x",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 350,
+   "full_name": "modelscope/FunASR",
+   "stars": 21281,
+   "size_kb": 130422,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 351,
+   "full_name": "open-jarvis/OpenJarvis",
+   "stars": 21247,
+   "size_kb": 91029,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 352,
+   "full_name": "SWE-agent/SWE-agent",
+   "stars": 20966,
+   "size_kb": 72013,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 353,
+   "full_name": "mikf/gallery-dl",
+   "stars": 20846,
+   "size_kb": 13430,
+   "license": "GPL-2.0",
+   "default_branch": "master",
+   "reason": "license:GPL-2.0"
+  },
+  {
+   "rank": 354,
+   "full_name": "DrewThomasson/ebook2audiobook",
+   "stars": 20813,
+   "size_kb": 85360,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 355,
+   "full_name": "python/mypy",
+   "stars": 20762,
+   "size_kb": 89819,
+   "license": "NOASSERTION",
+   "default_branch": "master",
+   "reason": "size>80000KB; license:NOASSERTION"
+  },
+  {
+   "rank": 356,
+   "full_name": "wagtail/wagtail",
+   "stars": 20735,
+   "size_kb": 265062,
+   "license": "BSD-3-Clause",
+   "default_branch": "main",
+   "reason": "size>80000KB"
+  },
+  {
+   "rank": 357,
+   "full_name": "wanshuiyin/Auto-claude-code-research-in-sleep",
+   "stars": 20722,
+   "size_kb": 38353,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 358,
+   "full_name": "fastapi/typer",
+   "stars": 20645,
+   "size_kb": 4878,
+   "license": "MIT",
+   "default_branch": "master",
+   "reason": "no-root-instruction-file"
+  },
+  {
+   "rank": 359,
+   "full_name": "astral-sh/ty",
+   "stars": 20643,
+   "size_kb": 8883,
+   "license": "MIT",
+   "default_branch": "main",
+   "reason": "instruction-file-323B<512B"
+  },
+  {
+   "rank": 360,
+   "full_name": "openai/gpt-oss",
+   "stars": 20603,
+   "size_kb": 10884,
+   "license": "Apache-2.0",
+   "default_branch": "main",
+   "reason": "no-root-instruction-file"
+  }
+ ],
+ "rank_examined": 361,
+ "snapshot_files": [
+  "eval/real/snapshot/page-01.json",
+  "eval/real/snapshot/page-02.json",
+  "eval/real/snapshot/page-03.json",
+  "eval/real/snapshot/page-04.json",
+  "eval/real/snapshot/page-05.json",
+  "eval/real/snapshot/page-06.json",
+  "eval/real/snapshot/page-07.json",
+  "eval/real/snapshot/page-08.json",
+  "eval/real/snapshot/page-09.json",
+  "eval/real/snapshot/page-10.json"
+ ],
+ "reproduce_query_url": "https://api.github.com/search/repositories?q=language%3APython+stars%3A%3E%3D1000+archived%3Afalse+fork%3Afalse+pushed%3A%3E%3D2026-06-11&sort=stars&order=desc&per_page=100&page=1"
+}

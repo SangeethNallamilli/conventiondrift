@@ -11,6 +11,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from fixtures.gitrepo import GitRepo
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULE_PATH = REPO_ROOT / "tools" / "run_eval.py"
 
@@ -537,3 +541,195 @@ def test_checkout_only_does_not_clone_without_allow_clone(
     assert "checkout missing; pass --allow-clone to create it" in out
     assert "checkout ready" not in out
     assert not work_dir.exists()
+
+
+def _passing_ac_metrics() -> dict[str, Any]:
+    """Metrics that clear the AC-N1.2 / AC-N1.3 floors, so only B floors can fail."""
+    return {
+        "precision": {
+            "combined": {
+                "stale_verdicts": 20,
+                "correct_stale_verdicts": 20,
+                "precision_percent": 100.0,
+            }
+        },
+        "recall": {
+            "synthetic": {
+                "stale_fixtures": 20,
+                "recovered": 20,
+                "recall_percent": 100.0,
+            }
+        },
+    }
+
+
+def _passing_b_counts() -> dict[str, Any]:
+    return {
+        "repos_total": 27,
+        "labels_total": 292,
+        "stale_labels_total": 20,
+        "stale_repos": 10,
+        "labels_per_repo_floor": 2,
+        "repos_meeting_labels_per_repo_floor": 27,
+        "shortfalls": [],
+    }
+
+
+def test_all_b_floors_pass_on_a_document_that_meets_them() -> None:
+    """Four B floors pass independently of the AC floors when every value clears."""
+    checked = run_eval.gate(
+        _passing_ac_metrics(), defects=0, run_errors=0, real_blind=_passing_b_counts()
+    )
+
+    assert checked["passed"] is True
+    assert checked["failures"] == []
+    assert checked["floors"]["real_labels_total"] == 120
+    assert checked["floors"]["real_stale_labels"] == 20
+    assert checked["floors"]["real_stale_repos"] == 10
+    assert checked["floors"]["real_labels_per_repo"] == 2
+    assert checked["real_set"]["repos_total"] == 27
+
+
+@pytest.mark.parametrize(
+    ("override", "code"),
+    [
+        ({"labels_total": 119}, "real_labels_total_floor"),
+        ({"stale_labels_total": 19}, "real_stale_labels_floor"),
+        ({"stale_repos": 9}, "real_stale_repos_floor"),
+        (
+            {
+                "repos_meeting_labels_per_repo_floor": 26,
+                "shortfalls": [{"repo": "example/one-label", "labels": 1}],
+            },
+            "real_labels_per_repo_floor",
+        ),
+    ],
+)
+def test_each_b_floor_fails_closed_on_a_synthetic_document(
+    override: dict[str, Any], code: str
+) -> None:
+    """Lowering one B value below its floor names exactly that code and fails the gate."""
+    counts = {**_passing_b_counts(), **override}
+    checked = run_eval.gate(_passing_ac_metrics(), defects=0, run_errors=0, real_blind=counts)
+
+    assert checked["passed"] is False
+    assert [item["code"] for item in checked["failures"]] == [code]
+
+
+def test_measured_b_document_publishes_the_three_real_misses() -> None:
+    """The measured B document fails Stale labels, Stale repos and per-repo; total passes."""
+    measured = {
+        "repos_total": 27,
+        "labels_total": 292,
+        "stale_labels_total": 0,
+        "stale_repos": 0,
+        "labels_per_repo_floor": 2,
+        "repos_meeting_labels_per_repo_floor": 23,
+        "shortfalls": [
+            {"repo": "github/spec-kit", "labels": 1},
+            {"repo": "usestrix/strix", "labels": 1},
+            {"repo": "google-research/timesfm", "labels": 0},
+            {"repo": "Usagi-org/ai-goofish-monitor", "labels": 0},
+        ],
+    }
+    checked = run_eval.gate(_passing_ac_metrics(), defects=0, run_errors=0, real_blind=measured)
+
+    assert [item["code"] for item in checked["failures"]] == [
+        "real_labels_per_repo_floor",
+        "real_stale_labels_floor",
+        "real_stale_repos_floor",
+    ]
+    per_repo = next(
+        item for item in checked["failures"] if item["code"] == "real_labels_per_repo_floor"
+    )
+    assert per_repo["required"] == 27
+    assert per_repo["actual"] == 23
+    assert per_repo["minimum_per_repo"] == 2
+
+
+def test_zero_label_repository_stays_in_the_b_denominator(tmp_path: Path) -> None:
+    """A selected repository absent from the manifest counts as zero, not as excluded."""
+    real_dir = tmp_path / "eval" / "real"
+    (real_dir / "labels").mkdir(parents=True)
+    (real_dir / "selection.json").write_text(
+        json.dumps(
+            {
+                "selected": [
+                    {"full_name": "example/with-labels"},
+                    {"full_name": "example/zero-labels"},
+                    {"full_name": "example/audit-only"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (real_dir / "labels" / "audit-3.json").write_text(
+        json.dumps({"entries": [{"id": "real/example/audit-only"}]}), encoding="utf-8"
+    )
+    manifest = {
+        "entries": [
+            {
+                "id": "real/example/with-labels",
+                "kind": "real",
+                "labels": [label("one"), label("two")],
+            }
+        ]
+    }
+
+    counts = run_eval.real_blind_metrics(manifest, repo_root=tmp_path)
+
+    assert counts is not None
+    assert counts["repos_total"] == 2
+    assert counts["labels_total"] == 2
+    assert counts["repos_meeting_labels_per_repo_floor"] == 1
+    assert counts["shortfalls"] == [{"repo": "example/zero-labels", "labels": 0}]
+
+
+def test_real_entries_without_the_selection_record_are_a_defect(tmp_path: Path) -> None:
+    """A real manifest with no committed selection record fails closed, not silently."""
+    entries = [
+        {
+            **entry(tmp_path, 0, [label("real rule")]),
+            "kind": "real",
+            "id": "real/example/repo",
+            "url": "https://example.invalid/repo.git",
+            "sha": "a" * 40,
+        }
+    ]
+
+    document, status = evaluate(tmp_path, entries, fake_runner())
+
+    assert status == 2
+    assert document["gate"]["passed"] is False
+    assert any(item["kind"] == "real_set_record_missing" for item in document["defects"])
+
+
+def test_prepare_entry_materialises_a_no_checkout_clone_at_the_pinned_sha(
+    tmp_path: Path,
+) -> None:
+    """A clone whose HEAD already equals the pin still gets its working tree checked out.
+
+    ``git clone --no-checkout`` leaves an empty working tree while HEAD points at
+    the default-branch tip. When the pinned SHA happened to be that tip, the old
+    routine skipped the checkout and scanned an empty repository.
+    """
+    source = GitRepo.init(tmp_path / "source")
+    sha = source.commit_files(
+        "c1", {"AGENTS.md": "Use logging, not print.\n"}, date="2026-01-01T00:00:00+00:00"
+    )
+    target = tmp_path / "checkouts" / "real" / "example" / "repo"
+    target.parent.mkdir(parents=True)
+    source.git("clone", "--quiet", "--no-checkout", str(source.path), str(target))
+    entry = {
+        "kind": "real",
+        "id": "real/example/repo",
+        "url": str(source.path),
+        "sha": sha,
+    }
+    assert not (target / "AGENTS.md").exists()
+
+    run_eval.prepare_entry(entry, target, allow_clone=True)
+    run_eval.prepare_entry(entry, target, allow_clone=True)
+
+    assert (target / "AGENTS.md").read_text(encoding="utf-8") == "Use logging, not print.\n"
+    assert run_eval._head_sha(target) == sha

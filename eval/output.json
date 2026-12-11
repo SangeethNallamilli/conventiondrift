@@ -1,0 +1,4234 @@
+{
+  "defects": [],
+  "entries": [
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/AgriciDaniel/claude-seo",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `grok inspect` to verify discovery."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "**Never commit credentials**: `.env`, `client_secret*.json`, `oauth-token.json`, `service_account*.json` are all in `.gitignore`"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "**Never move or delete a release tag.** The tag ruleset rejects it, and installers pin tags."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "**Never push to `origin/main` autonomously.** The public is release-only; merges and tags are user-authorized per release."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "**Never rewrite the remote** without explicit per-operation authorization."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use `/seo google report`\""
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/NandhaKishorM/laya",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Features must run in the user's own process or on their own hardware; a feature that only works against a hosted backend belongs in a separate integration, not here."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use conventional commit prefixes matching the history (`feat(agent):`, `fix(router):`, `perf(common):`, `docs(hooks):`, `test(batch):`), and keep one logical change per commit."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/PrefectHQ/fastmcp",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**ALWAYS** read review-bot comments before approving a PR."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**ALWAYS** run applicable prek checks before PRs"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Do not create overeager `__init__.py` files.** Package initializers should not import heavy submodules, provider stacks, optional integrations, or modules that can point back into the package."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Fix causes, not symptoms.** When a PR works around a problem instead of addressing why it occurs, that's a red flag."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**NEVER** create a release, comment on an issue, or open a PR unless specifically instructed to do so."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**NEVER** merge a PR marked as do-not-merge or draft."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Always read issue comments for follow-up information (treat maintainers as authoritative)"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Avoid fixating on speculative edge cases: report an edge case only when it is reachable under supported usage or a credible threat model and has meaningful impact; otherwise omit it or clearly treat it as non-blocking."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Avoid obfuscated or confusing patterns even if they're shorter"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Avoid obvious spam or unattended bot accounts, but lean toward goodwill: account age, sparse profiles, and AI assistance alone are not reasons to reject a sound contribution."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not add another maintainer merely for reporting, reviewing, opening the original PR, or handling a backport, and do not ask for guidance about those cases."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not include changes to these files in contributor PRs."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not manually modify `docs/public/schemas/**` or `fastmcp_slim/fastmcp/utilities/mcp_server_config/v1/schema.json` — these are auto-generated and maintained via a long-lived PR."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not manually modify `docs/python-sdk/**` — these files are auto-generated from source code by a bot and maintained via a long-lived PR."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not stop after finding the first few issues or defer other already-visible findings to later review cycles."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't claim review in the body."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't merge until the bot's most recent review is of the PR's latest commit."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't note a \"suggested\" or \"appropriate\" label anywhere in the PR body either."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't run a separate adversarial review of your own on these PRs; read the bot's findings like any other review-bot feedback."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Focus on what changed, not how or why"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Keep commit messages brief - ideally just headlines, not detailed messages"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never amend commits to fix prek failures"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never apply labels manually or invent new ones — issues and PRs are auto-labeled by a bot based on title/body/code changes."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never include raw `.env` contents in outbound comments."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never overwrite another contributor’s new work or rewrite shared release branches."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never pass GitHub, Linear, or Slack comment bodies inline through shell arguments when the body contains `$`, `${...}`, backticks, `$(...)`, environment-variable examples, secrets, or config interpolation examples."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Prefer `item.key` over ad-hoc `name or uri or uri_template` fallbacks; overrides in `Resource` and `ResourceTemplate` already handle URI-based identity, and `.key` includes the version suffix so variants of the same component don't falsely collide."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Review the entire pull request diff against the merge base, not only the latest commits."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Suggest specific improvements, not generic \"add more tests\" comments"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "This is a required part of preparing the PR, not an optional thank-you or something the reporter must request."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `gh pr view <num> --comments` and read the bot feedback as part of review."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use a body file or structured API payload for outbound comments, then inspect the exact outgoing text before posting."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use markdown (single backticks, fenced code blocks), not RST (no double backticks)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "ts/AGENTS.md",
+          "rule_text": "It is context, not identity — authorization from headers goes through `FastMCPOptions.auth` with a `RequestVerifier` (`verifyRequest(request) => AccessToken`, sees the FULL wire headers), so header-established identity flows through `ctx.auth`, per-item auth checks, and CachingMiddleware's token-hash partitioning (the gate 500s on an empty `token` to protect that partitioning)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "ts/AGENTS.md",
+          "rule_text": "Never caches `resources/subscribe`/`unsubscribe` (mutate session state) or `input_required` rounds (single-use flow token) | | `RateLimitingMiddleware(limit, windowMs)` | Fixed-window token bucket; throws `ProtocolError(ProtocolErrorCode.InvalidRequest)` when exceeded | | `SizeLimitingMiddleware(maxBytes)` | Throws `ProtocolError(ProtocolErrorCode.InternalError)` when serialised response exceeds limit | | `ErrorNormalizationMiddleware` | `onCallTool` errors → `{isError:true}`; re-throws `ProtocolError`; `onRequest` errors → `ProtocolError(ProtocolErrorCode.InternalError)` | | `CancellationMiddleware` | Registers `CancelledNotification` handler in `setup()`; cancels in-flight requests via `AbortController` + `Promise.race` |"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "ts/AGENTS.md",
+          "rule_text": "Opt-in is the caller's `capabilities.extensions[SKILLS_EXTENSION_ID]`, not an inferred capability."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "ts/AGENTS.md",
+          "rule_text": "Retention is a COUNT cap — `DEFAULT_MAX_EVENTS` (256) events per session, not a byte cap, so a burst of large tool results can retain 256 large messages."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "ts/AGENTS.md",
+          "rule_text": "Standalone function (like `createProxy`), not a static method: no import cycle with `FastMCP.ts`, tree-shakeable, and registration goes through the ordinary `tool()`/`resource()` APIs so middleware/transforms/auth work unchanged."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "ts/AGENTS.md",
+          "rule_text": "Use `ctx.requestState()` for per-request state and `ctx.mintRequestState()` to carry state across a multi-round-trip flow (see MRTR)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "ts/AGENTS.md",
+          "rule_text": "Validation failure returns `isError: true` (a tool execution error, not a protocol error, because the client's input was valid)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "ts/AGENTS.md",
+          "rule_text": "Wrapping the handler, not the middleware chain, also traces requests rejected before the chain runs (unknown tool, auth check)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "ts/AGENTS.md",
+          "rule_text": "`InvalidParams` (not `MethodNotFound`) is used for unknown identifiers — the name/URI is a parameter, not a method."
+        },
+        {
+          "actual": "Holds",
+          "checker": "exceptions",
+          "correct": true,
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Never use bare `except` - be specific with exception types"
+        },
+        {
+          "actual": "Contested",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Always `uv sync` first when debugging build issues"
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/TheAlgorithms/Python",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Don't change code and its doctests in the same PR.** If you're only updating tests, say so and touch nothing else."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never fabricate doctest output — run it and paste the real result."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/abi/screenshot-to-code",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Always run backend tests after every code change: `cd backend && poetry run pytest`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "`@typescript-eslint/no-explicit-any` in `generateCode.ts`) because lint runs with `--max-warnings 0`; these are baseline issues, not environment problems."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "`REPLICATE_API_KEY` (image gen/edit) only works via `backend/.env`, not the UI."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Always run type checking after every code change: `cd backend && poetry run pyright`."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Always use the backend Poetry virtualenv (`backend-py3.10`) for Python commands."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "The Poetry virtualenv resolves to Python 3.12 (named like `backend-...-py3.12`), not 3.10 — `pyproject.toml` pins `^3.10`, which 3.12 satisfies."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/anthropics/claude-quickstarts",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Never use the \"CMA\" acronym."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use lowercase letters, digits, and hyphens only, because a value in any other shape is ignored for attribution, with no error to warn you."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "`managed-agents.ts`, not `cma.ts`; `[managed-agent]`, not `[cma]`)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/assistant-ui/CLAUDE.md",
+          "rule_text": "Don't add a session-less file route."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/assistant-ui/CLAUDE.md",
+          "rule_text": "Don't guess field names; the beta surface moves."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/assistant-ui/CLAUDE.md",
+          "rule_text": "Never use the \"CMA\" acronym."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/chat-sdk/CLAUDE.md",
+          "rule_text": "Don't guess field names."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/chat-sdk/CLAUDE.md",
+          "rule_text": "Use it as the source of truth for any SDK call you write or edit."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/copilot-kit-ag-ui/CLAUDE.md",
+          "rule_text": "Fine for a demo, not for production; the adapter accepts a persistent `sessionStore` when it matters."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/daily-brief/CLAUDE.md",
+          "rule_text": "**Check a run with `scripts/run.sh`**, not by waiting for the schedule."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/daily-brief/CLAUDE.md",
+          "rule_text": "A scheduled deployment, not an app: there is no long-running process in this quickstart."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/daily-brief/CLAUDE.md",
+          "rule_text": "Don't guess field names."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/daily-brief/CLAUDE.md",
+          "rule_text": "Use it as the source of truth for any field you edit."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/daily-brief/CLAUDE.md",
+          "rule_text": "`ant apply` plans 3 resources instead of 5: memory stores in `deployment.md` must be `- path: ./memory_store_x.yaml` entries, not `memory_store_id: ./...`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/knowledge-wiki/CLAUDE.md",
+          "rule_text": "Do not improvise the setup — the SDK version, the SEC user-agent, and the fetch order all matter."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/linear/CLAUDE.md",
+          "rule_text": "Don't guess field names."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/linear/CLAUDE.md",
+          "rule_text": "Linear or GitHub MCP so the agent can act, not only reply (`mcp_servers` + `mcp_toolset` in `agents/linear-assistant.md`, a `vaults/<name>.yaml` for the credential, which `ant apply` manages from ant 1.34, then `vault_ids` on the session)"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/linear/CLAUDE.md",
+          "rule_text": "Use it as the source of truth for any SDK call you write or edit."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/mcp-server-typescript/CLAUDE.md",
+          "rule_text": "Don't guess field names."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/mcp-server-typescript/CLAUDE.md",
+          "rule_text": "Use it as the source of truth for any SDK call."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/roadtrip-planner/CLAUDE.md",
+          "rule_text": "Do not \"optimize\" that fetch away."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/roadtrip-planner/CLAUDE.md",
+          "rule_text": "Don't guess field names."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/roadtrip-planner/CLAUDE.md",
+          "rule_text": "Never write a vendor key into a YAML or agent file (`ant apply` sends those whole) or pass one as a CLI flag."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/roadtrip-planner/CLAUDE.md",
+          "rule_text": "The stream is a tail, not a replay, and previews are never persisted: every EventSource (re)connect re-fetches the event log (via `/api/session`) before trusting the tail."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/roadtrip-planner/CLAUDE.md",
+          "rule_text": "Use it as the source of truth for any SDK call you write or edit here."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/self-hosted-sandboxes/CLAUDE.md",
+          "rule_text": "Don't \"fix\" that."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/self-hosted-sandboxes/CLAUDE.md",
+          "rule_text": "Don't guess field names."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/self-hosted-sandboxes/CLAUDE.md",
+          "rule_text": "Don't use `openshell status` as the gateway check: it exits 0 with no gateway configured."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/self-hosted-sandboxes/CLAUDE.md",
+          "rule_text": "Never echo it or log it."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/self-hosted-sandboxes/CLAUDE.md",
+          "rule_text": "Never echo it."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/self-hosted-sandboxes/CLAUDE.md",
+          "rule_text": "Never run `ant apply` from this directory: it walks into the poller demos and creates their resources too, and the `claude-lock.json` it leaves here is then found first by every directory below."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/self-hosted-sandboxes/CLAUDE.md",
+          "rule_text": "Those three failures are the demo working, not bugs to fix."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/self-hosted-sandboxes/CLAUDE.md",
+          "rule_text": "Use `docker/` on that environment."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry-autofix/CLAUDE.md",
+          "rule_text": "**Use the installed Sentry plugin** (`./start.sh` installs it) to list the organizations and projects the user can access, and ask them to pick the target."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry-autofix/CLAUDE.md",
+          "rule_text": "Do not loop on `npm run sentry-login`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry-autofix/CLAUDE.md",
+          "rule_text": "Don't give the session a Slack tool."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry-autofix/CLAUDE.md",
+          "rule_text": "Don't guess field names."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry-autofix/CLAUDE.md",
+          "rule_text": "Don't switch the credential type | | Webhook returns 401 | `SENTRY_CLIENT_SECRET` is from a different integration, or a proxy re-serialized the body | Copy the Client Secret again."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry-autofix/CLAUDE.md",
+          "rule_text": "Never inspect or copy Claude Code's credential storage, and never put a Sentry API token in `.env`, a shell variable, or the agent prompt."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry-autofix/CLAUDE.md",
+          "rule_text": "Never pick a project for them."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry-autofix/CLAUDE.md",
+          "rule_text": "Never take those from tool input."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry-autofix/CLAUDE.md",
+          "rule_text": "Use it as the source of truth for any SDK call you write or edit."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry/CLAUDE.md",
+          "rule_text": "**Use the installed Sentry plugin** to list the organizations and projects the user can access, and ask them to pick the target."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry/CLAUDE.md",
+          "rule_text": "Do not loop on re-authorizing."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry/CLAUDE.md",
+          "rule_text": "Don't guess field names."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry/CLAUDE.md",
+          "rule_text": "Never guess."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry/CLAUDE.md",
+          "rule_text": "Never inspect or copy Claude Code's credential storage, and never put a Sentry token in `.env`, a shell variable, or the agent prompt."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/sentry/CLAUDE.md",
+          "rule_text": "Use it as the source of truth for any SDK call or resource file you edit."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/slack/CLAUDE.md",
+          "rule_text": "Don't guess field names."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/slack/CLAUDE.md",
+          "rule_text": "Slack or GitHub MCP so the agent can act, not only reply (`mcp_servers` + `mcp_toolset` in `agents/slack-assistant.md`, a `vaults/<name>.yaml` for the credential, which `ant apply` manages from ant 1.34, then `vault_ids` on the session)"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "managed-agents/slack/CLAUDE.md",
+          "rule_text": "Use it as the source of truth for any SDK call you write or edit."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "managed-agents/sentry/CLAUDE.md",
+          "rule_text": "**Do not leave the schedule active without asking.** `uv run python teardown.py` removes everything for a disposable evaluation."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/browser-use/browser-use",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not replace model names; users try models you do not know yet."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never call paid APIs or create cloud browsers in tests; mock the cloud HTTP calls."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never create example files to show off a feature."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Secrets (`sensitive_data`) are redacted from specific channels (listed in \"Trust model\" in MIGRATING.md), not sandboxed."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Do not replace model names; users try models you do not know yet."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Never call paid APIs or create cloud browsers in tests; mock the cloud HTTP calls."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Never create example files to show off a feature."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Secrets (`sensitive_data`) are redacted from specific channels (listed in \"Trust model\" in MIGRATING.md), not sandboxed."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Use `uv`, tabs, modern typing (`str | None`)."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "CLAUDE.md",
+          "rule_text": "Use `uv`, tabs, modern typing (`str | None`)."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/exo-explore/exo",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursorrules",
+          "rule_text": "Use `typing.NewType` for primitives (zero runtime cost)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursorrules",
+          "rule_text": "Use pure functions unless you must mutate fixed state—then wrap that state in a class."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use Playwright with headless Chromium for programmatic screenshots — no manual browser interaction needed."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `@final` and immutability wherever applicable"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `Literal[...]` for enum-like sets, `typing.NewType` for primitives"
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/getzep/graphiti",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "Do not comment on style that `ruff` already enforces."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not put text, names, entities, facts, or answers from a row into the prompt, and do not put a paraphrase or the structure of a row into the prompt."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Fix a failure with a general rule, not with the content of the failed item."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "This skip is expected, not a failure."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `@pytest.mark.integration` for database-reliant scenarios so CI can gate them; `make test` excludes these by default."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Always search for existing knowledge before adding new information"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use Ruff for formatting and linting (configured in pyproject.toml)"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use `pytest-xdist` for parallel test execution"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use specific entity type filters (`Preference`, `Procedure`, `Requirement`)"
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/github/spec-kit",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use syntax, cmdlets, parameters, and .NET APIs available at that minimum."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/huggingface/pytorch-image-models",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Code you touch should be left better than you found it: use the best solution a maintainer would write, not the smallest patch that passes the test."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't create new test files for a single fix."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't resubmit a declined proposal without addressing the reason it was declined."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/img2threejs/img2threejs",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Do not infer visual evidence from runtime readiness, structural tests, inline previews, or code review, and do not claim the visual gate passed."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Do not report completion without reading the fresh outputs."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/mem0ai/mem0",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/AGENTS.md",
+          "rule_text": "Never checks out PR code."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/AGENTS.md",
+          "rule_text": "The Zapier app deploys to Zapier's platform, not npm, so it is not in the router."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/AGENTS.md",
+          "rule_text": "`ISSUE_TEMPLATE/*.yml` are GitHub issue **forms**, not markdown templates."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/AGENTS.md",
+          "rule_text": "| Context | Posted by | Why | |---------|-----------|-----| | `CI Gate` | `ci-gate.yml` | Aggregates every package pipeline | | `license/cla` | CLA Assistant | Proves the CLA is signed, not merely requested |"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**A pull request from a contributor who has not signed the Contributor License Agreement is not accepted, not reviewed, and not merged.** This is not a formality applied at merge time."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Do not fabricate evidence.** Invented tracebacks, unmeasured benchmarks, tests that assert the implementation back at itself, descriptions that describe a different change than the diff makes."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Do not press for merges.** One polite follow-up after a reasonable wait is fine."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Do not submit work you have not run.** A bug report means you reproduced it."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Closed is a queue decision, not a verdict: when a maintainer applies the label the pull request reopens by itself."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not paraphrase it; GitHub prefills it."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Fix bugs at the root, not at the symptom."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Guidelines, not rules."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "It is a \"we have seen this person before\" flag that mutes the newcomer comment, not permission to skip the accepted-issue rule."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `require()` in TypeScript."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use an optional group."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use npm or yarn in TypeScript packages."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "cli/node/AGENTS.md",
+          "rule_text": "> **Biome, not ESLint."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "cli/node/AGENTS.md",
+          "rule_text": "Never npm, never yarn."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "cli/node/AGENTS.md",
+          "rule_text": "vitest, not jest.** `mem0-ts/` uses Prettier + jest and > `integrations/vercel-ai-sdk/` uses ESLint + jest."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "cli/python/AGENTS.md",
+          "rule_text": "> **Line length is 100 here, not 120.** The root Python SDK uses 120."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "cli/python/AGENTS.md",
+          "rule_text": "Do not promote it to a required dependency."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "cli/python/AGENTS.md",
+          "rule_text": "Use the local > `ruff` invocations above."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "integrations/AGENTS.md",
+          "rule_text": "Integrations for AI-SDK repos go through this wrapper, not raw `MemoryClient`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "integrations/AGENTS.md",
+          "rule_text": "It deploys to Zapier, not npm, so it is **not** in the release router."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "integrations/AGENTS.md",
+          "rule_text": "Never npm or yarn."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "integrations/AGENTS.md",
+          "rule_text": "Use `integrations/<name>` in the `paths:` trigger, `working-directory`, and `cache-dependency-path`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "mem0-ts/AGENTS.md",
+          "rule_text": "Never `require()`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "mem0-ts/AGENTS.md",
+          "rule_text": "Never npm, never yarn."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "mem0/AGENTS.md",
+          "rule_text": "Use `hatch` for environments and dependencies."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "server/AGENTS.md",
+          "rule_text": "Do not add a \"run it with uvicorn directly\" path."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "server/AGENTS.md",
+          "rule_text": "Never commit `.env`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "server/AGENTS.md",
+          "rule_text": "Use Docker Compose for local work."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "mem0/AGENTS.md",
+          "rule_text": "Do not use `pip` or `conda`."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/modelcontextprotocol/python-sdk",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Always use `logger.exception()` instead of `logger.error()` when catching exceptions**"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Adding a symbol there is a deliberate API decision, not a convenience re-export."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Always pass `encoding=` to text-mode `open()`, `Path.read_text()`/`write_text()`, `tempfile` and `subprocess` text pipes — normally `\"utf-8\"`, or `\"locale\"` when the platform encoding is genuinely intended; the default is the process locale, not UTF-8."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Async testing: use anyio, not asyncio"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Avoid `anyio.sleep()` with a fixed duration to wait for async operations."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Avoid adding new `# pragma: no cover`, `# type: ignore`, or `# noqa` comments."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use `Test` prefixed classes — write plain top-level `test_*` functions."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't include the exception in the message: `logger.exception(\"Failed\")` not `logger.exception(f\"Failed: {e}\")`"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't list exceptions from argument validation or programmer error."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't raise dependency floors for CVEs alone."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Don't silence warnings from your own code; fix the underlying cause."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `anyio.Event` — set it in the callback/handler, `await event.wait()` in the test"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use for lines covered on some platforms/versions but not others."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use judgment."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Always pass `--frozen` so uv doesn't rewrite `uv.lock` as a side effect."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/mukul975/Anthropic-Cybersecurity-Skills",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "Use 3-5 tags for discoverability:"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "Use MITRE ATLAS techniques (AML.P1, AML.E1, etc.)"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "Use standard Unix tools (bash, Python, curl, etc.)"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not nest skills by domain; agents discover them by scanning `skills/*/SKILL.md`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not write a regex frontmatter parser; CI fails the build if it detects one."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "`Do not use for X — use other-skill.` — the negative trigger."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "`Use when …` — the phrasings a user would actually type."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/mvanhorn/last30days-skill",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "Never suggest changes to skills/last30days/scripts/lib/vendor/."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Never** bump version strings in `pyproject.toml`, `SKILL.md`, plugin/marketplace JSON, or `uv.lock` outside a release PR."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Never** edit `CHANGELOG.md` in a feature PR."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do NOT collapse the modal flow back into a bare silent `setup` call or flatten it to prose-only — the guided modals are the feature (they eroded once and were restored)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not hand-edit ten version files."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not reduce `fail_under` in `pyproject.toml` (`[tool.coverage.report]`) without documenting why in the PR."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not weaken or disable the advisory security workflow (`.github/workflows/security.yml`) without explaining why in the PR description or review thread."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never commit real API keys, browser cookies, auth tokens, app passwords, access tokens, or `.env` contents."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "The coverage gate is a floor meant to rise over time, not to be relaxed when new code is under-tested."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "This is an Agent Skills package, not a CLI tool."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use the env-based auth patterns in `skills/last30days/scripts/lib/env.py`; tests and fixtures must use obvious dummy values only."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Use `uv` for the env; the venv lives at `.venv/`."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/openai/openai-python",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Fixture size is a regression probe, not an API maximum."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never change the floor or merge automatically."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "The deterministic policy check proves consistency, not whether grace or a floor increase is appropriate."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use deterministic public-entrypoint tests with large synthetic in-memory payloads, not committed captures or live image generation."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/scrapy/scrapy",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not add settings, parameters or abstractions for needs nobody has yet."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not document deprecated features, known bugs, or implementation details such as the order in which things happen internally."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not edit `docs/news.rst`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not open an issue before a pull request."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not re-export or document private APIs."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not write module docstrings."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never rebase, amend or force-push: pull requests are squash-merged, so rewriting history buys nothing and hides what changed since the last review."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never use the `deprecated` directive."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Say what something is, not what it is not."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Test spiders by crawling them against the mock server, not by calling their private methods."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `assert` for invariants and `if` for conditions that can actually happen."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `example.com` or any `.example` domain, never a real one, even in URLs that are never fetched."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `pytest.mark.parametrize` instead of looping over inputs inside one test, so that one bad input fails on its own."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use sentence case for titles."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/teng-lin/notebooklm-py",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Always install the full extras set (`mcp`, `server`, `impersonate`); omitting them causes adapter suites to skip silently, masking errors and failing the 90% coverage threshold."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Avoid piping test commands into `tail`/`grep` to prevent masking non-zero exit codes."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/tirth8205/code-review-graph",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "An empty graph result can mean \"not indexed\" or \"not statically visible\", not \"does not exist\"."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "Do not change code from graph output alone: for any non-trivial change, read the implementation and the relevant tests before concluding."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "Use `detect_changes_tool` for code review."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "Use `get_affected_flows_tool` to understand impact."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".github/copilot-instructions.md",
+          "rule_text": "Use `query_graph_tool` pattern=\"tests_for\" to check coverage."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Always pass the non-interactive flag:"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "An empty graph result can mean \"not indexed\" or \"not statically visible\", not \"does not exist\"."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not change code from graph output alone: for any non-trivial change, read the implementation and the relevant tests before concluding."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `detect_changes_tool` for code review."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `get_affected_flows_tool` to understand impact."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use `query_graph_tool` pattern=\"tests_for\" to check coverage."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "An empty graph result can mean \"not indexed\" or \"not statically visible\", not \"does not exist\"."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Do not change code from graph output alone: for any non-trivial change, read the implementation and the relevant tests before concluding."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Never format values into SQL strings."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Never push to or open PRs against `testing` or `main`; those only receive promotion PRs, always merged with a merge commit."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Prefer `query_graph_tool` with a specific target over broad `list_*` calls."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Regression modules are named after the behaviour they pin, not the PR that produced them."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use `detail_level=\"minimal\"` unless that is not enough."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use `detect_changes_tool` for code review."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use `get_affected_flows_tool` to understand impact."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use `query_graph_tool` pattern=\"tests_for\" to check coverage."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/usestrix/strix",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use it when local infra isn't available."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/verl-project/verl",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Always verify their suggestions against the current state of the repo before applying them."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not modify code in these areas without first reading and following the linked guide."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not open one-off PRs for tiny edits (single typo, isolated style change, one mutable default, etc.)."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/virgiliojr94/book-to-skill",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Avoid new runtime dependencies for evaluation work.** Evaluation-only dependencies belong outside the core runtime and must be justified."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Do not edit `CHANGELOG.md` by hand.**"
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Do not turn a paper hypothesis into production behavior before its gate passes.** In particular, do not add KEY_ELEMENTS-style metadata, library mode, deeper routing, or new `SKILL.md` content merely because it sounds plausible."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "**Never commit raw copyrighted book text.** Use synthetic, public-domain, or explicitly licensed fixtures."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not blur those responsibilities without a measured reason."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not jump to 10/20-book sweeps before smaller-scale gates justify them."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not opportunistically refactor unrelated code."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not skip directly from idea to implementation."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Do not weaken security checks, path hardening, sanitization, or generated-skill scanning to make an experiment pass."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Prefer reuse of existing utilities over parallel implementations."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Do not duplicate repository-wide rules here."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "CLAUDE.md",
+          "rule_text": "Use `AGENTS.md` as the canonical repository instruction file."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "real/wshobson/agents",
+      "kind": "real",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursor/rules/000-project-conventions.mdc",
+          "rule_text": "Don't hand-edit anything under `.codex/`, `.cursor-plugin/`, `.opencode/`, or top-level `commands/`, `agents/`, `skills/` — regenerate via `make generate HARNESS=<x>`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursor/rules/000-project-conventions.mdc",
+          "rule_text": "Never commit secrets or hardcode credentials."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursor/rules/000-project-conventions.mdc",
+          "rule_text": "Never hand-edit generated registries (`.agents/plugins/marketplace.json`, `.cursor-plugin/`) — plugin PRs register the plugin in `.claude-plugin/marketplace.json`, then run `make generate-all` (see CONTRIBUTING.md)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursor/rules/000-project-conventions.mdc",
+          "rule_text": "Never run destructive git operations (force-push, reset --hard, branch -D) without explicit ask."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursor/rules/010-python-tooling.mdc",
+          "rule_text": "Do not edit `requirements.txt` for Python deps — those belong in `pyproject.toml`."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursor/rules/010-python-tooling.mdc",
+          "rule_text": "Use modern syntax (`X | Y`, `list[T]`, structural pattern matching)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursor/rules/020-agent-skill-authoring.mdc",
+          "rule_text": "Don't name agents `default`, `worker`, or `explorer` — they collide with Codex built-ins."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursor/rules/020-agent-skill-authoring.mdc",
+          "rule_text": "Don't reference `TodoWrite` as load-bearing — it doesn't exist in Codex, Cursor, Antigravity, or Pi."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": ".cursor/rules/020-agent-skill-authoring.mdc",
+          "rule_text": "Use action verbs, not tool-name vocabulary: prefer *\"open the file\"* over *\"use the Read tool\"*."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never commit secrets."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never hand-edit generated files."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never run destructive git (force-push, `reset --hard`, branch -D) without explicit ask."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Never use `__` (it's the adapter namespace separator)."
+        },
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Per OpenAI's harness-engineering practice: this file is a **map**, not an encyclopedia."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": ".cursor/rules/000-project-conventions.mdc",
+          "rule_text": "Do not use pip/mypy/black."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": ".cursor/rules/010-python-tooling.mdc",
+          "rule_text": "Do not use `pip`, `mypy`, or `black`."
+        },
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use pip / mypy / black."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/exceptions/contested-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "exceptions",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use bare except."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/exceptions/holds-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Holds",
+          "checker": "exceptions",
+          "correct": true,
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use bare except."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/exceptions/insufficient-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Insufficient data",
+          "checker": "exceptions",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use bare except."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/exceptions/migrating-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Migrating",
+          "checker": "exceptions",
+          "correct": true,
+          "expected": "Migrating",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use bare except."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/exceptions/not-verifiable-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Always catch Exception."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/exceptions/stale-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "exceptions",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use bare except."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/exceptions/stale-02",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "exceptions",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Never catch Exception."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/exceptions/stale-03",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "exceptions",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use bare except or catch Exception."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/http-client/contested-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "http-client",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use requests for HTTP calls."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/http-client/holds-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Holds",
+          "checker": "http-client",
+          "correct": true,
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use requests for HTTP calls."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/http-client/insufficient-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Insufficient data",
+          "checker": "http-client",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Use requests for HTTP calls."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/http-client/migrating-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Migrating",
+          "checker": "http-client",
+          "correct": true,
+          "expected": "Migrating",
+          "file": "AGENTS.md",
+          "rule_text": "Use requests for HTTP calls."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/http-client/not-verifiable-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use an async HTTP client."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/http-client/stale-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "http-client",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use requests for HTTP calls."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/http-client/stale-02",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "http-client",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Prefer httpx over requests."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/http-client/stale-03",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "http-client",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Never use urllib for HTTP."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/logging/contested-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/logging/holds-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Holds",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/logging/insufficient-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Insufficient data",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/logging/migrating-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Migrating",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Migrating",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/logging/not-verifiable-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging or print."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/logging/stale-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/logging/stale-02",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Avoid print."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/logging/stale-03",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Never use print."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/money/contested-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "money",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as integer cents."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/money/holds-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Holds",
+          "checker": "money",
+          "correct": true,
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as integer cents."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/money/insufficient-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Insufficient data",
+          "checker": "money",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as integer cents."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/money/migrating-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Migrating",
+          "checker": "money",
+          "correct": true,
+          "expected": "Migrating",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as integer cents."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/money/not-verifiable-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as Decimal."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/money/stale-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "money",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as integer cents."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/money/stale-02",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "money",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as integer cents."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/money/stale-03",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "money",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as integer cents."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/n1-5/ambiguous",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use requests and pytest."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/n1-5/conflict",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        },
+        {
+          "actual": "Contested",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use print, not logging."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/n1-5/insufficient",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Insufficient data",
+          "checker": "string-format",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings for string formatting."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/n1-5/non-stale",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "logging",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/package-manager/contested-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use uv for dependencies."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/package-manager/holds-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Holds",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use uv for dependencies."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/package-manager/insufficient-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Insufficient data",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Use uv for dependencies."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/package-manager/migrating-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Migrating",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Migrating",
+          "file": "AGENTS.md",
+          "rule_text": "Use uv for dependencies."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/package-manager/not-verifiable-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use pip-tools for dependencies."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/package-manager/stale-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use uv for dependencies."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/package-manager/stale-02",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use Poetry for dependencies."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/package-manager/stale-03",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "package-manager",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Never use pip."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/string-format/contested-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "string-format",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings for string formatting."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/string-format/holds-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Holds",
+          "checker": "string-format",
+          "correct": true,
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings for string formatting."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/string-format/insufficient-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Insufficient data",
+          "checker": "string-format",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings for string formatting."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/string-format/migrating-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Migrating",
+          "checker": "string-format",
+          "correct": true,
+          "expected": "Migrating",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings for string formatting."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/string-format/not-verifiable-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings in log messages."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/string-format/stale-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "string-format",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings for string formatting."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/string-format/stale-02",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "string-format",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings, not .format()."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/string-format/stale-03",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "string-format",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Don't use the % operator."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/test-framework/contested-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "test-framework",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use pytest, not unittest."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/test-framework/holds-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Holds",
+          "checker": "test-framework",
+          "correct": true,
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use pytest, not unittest."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/test-framework/insufficient-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Insufficient data",
+          "checker": "test-framework",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Use pytest, not unittest."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/test-framework/migrating-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Migrating",
+          "checker": "test-framework",
+          "correct": true,
+          "expected": "Migrating",
+          "file": "AGENTS.md",
+          "rule_text": "Use pytest, not unittest."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/test-framework/not-verifiable-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use pytest or unittest."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/test-framework/stale-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "test-framework",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use pytest, not unittest."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/test-framework/stale-02",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "test-framework",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Avoid unittest."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/test-framework/stale-03",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "test-framework",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Prefer pytest over unittest."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/type-hints/contested-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Contested",
+          "checker": "type-hints",
+          "correct": true,
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Always use type hints."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/type-hints/holds-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Holds",
+          "checker": "type-hints",
+          "correct": true,
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Always use type hints."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/type-hints/insufficient-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Insufficient data",
+          "checker": "type-hints",
+          "correct": true,
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Always use type hints."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/type-hints/migrating-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Migrating",
+          "checker": "type-hints",
+          "correct": true,
+          "expected": "Migrating",
+          "file": "AGENTS.md",
+          "rule_text": "Always use type hints."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 0,
+      "duplicate_report_rules": [],
+      "id": "synthetic/type-hints/not-verifiable-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Not verifiable",
+          "checker": null,
+          "correct": true,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use type hints in public APIs."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 0,
+      "synthetic_stale_fixture": false,
+      "synthetic_stale_recovered": false,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/type-hints/stale-01",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "type-hints",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Always use type hints."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/type-hints/stale-02",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "type-hints",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use type annotations."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    },
+    {
+      "correct_stale_verdicts": 1,
+      "duplicate_report_rules": [],
+      "id": "synthetic/type-hints/stale-03",
+      "kind": "synthetic",
+      "labels": [
+        {
+          "actual": "Stale",
+          "checker": "type-hints",
+          "correct": true,
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Always add type hints."
+        }
+      ],
+      "mode": "scan",
+      "stale_verdicts": 1,
+      "synthetic_stale_fixture": true,
+      "synthetic_stale_recovered": true,
+      "unmatched_report_rules": [],
+      "unused_labels": []
+    }
+  ],
+  "eval_set": {
+    "commit": "1a01809abc8b9955b914b0a7746176404f9cf237",
+    "manifest_dirty": false,
+    "manifest_sha256": "a475ada4179df4bba1a00f1fe87104d7951be77bc0212e9e1389f0aec00bd0dc"
+  },
+  "gate": {
+    "failures": [
+      {
+        "actual": 23,
+        "code": "real_labels_per_repo_floor",
+        "minimum_per_repo": 2,
+        "required": 27,
+        "shortfalls": [
+          {
+            "labels": 0,
+            "repo": "Usagi-org/ai-goofish-monitor"
+          },
+          {
+            "labels": 1,
+            "repo": "github/spec-kit"
+          },
+          {
+            "labels": 0,
+            "repo": "google-research/timesfm"
+          },
+          {
+            "labels": 1,
+            "repo": "usestrix/strix"
+          }
+        ]
+      },
+      {
+        "actual": 0,
+        "code": "real_stale_labels_floor",
+        "required": 20
+      },
+      {
+        "actual": 0,
+        "code": "real_stale_repos_floor",
+        "required": 10
+      }
+    ],
+    "floors": {
+      "combined_stale_verdicts": 20,
+      "precision_percent": 95,
+      "real_labels_per_repo": 2,
+      "real_labels_total": 120,
+      "real_stale_labels": 20,
+      "real_stale_repos": 10,
+      "recall_percent": 70,
+      "synthetic_stale_fixtures": 20
+    },
+    "passed": false,
+    "real_set": {
+      "labels_per_repo_floor": 2,
+      "labels_total": 292,
+      "repos_meeting_labels_per_repo_floor": 23,
+      "repos_total": 27,
+      "shortfalls": [
+        {
+          "labels": 0,
+          "repo": "Usagi-org/ai-goofish-monitor"
+        },
+        {
+          "labels": 1,
+          "repo": "github/spec-kit"
+        },
+        {
+          "labels": 0,
+          "repo": "google-research/timesfm"
+        },
+        {
+          "labels": 1,
+          "repo": "usestrix/strix"
+        }
+      ],
+      "stale_labels_total": 0,
+      "stale_repos": 0
+    }
+  },
+  "metrics": {
+    "ambiguous": {
+      "entries": 33,
+      "labels": 278
+    },
+    "precision": {
+      "combined": {
+        "correct_stale_verdicts": 24,
+        "precision_percent": 100.0,
+        "stale_verdicts": 24
+      },
+      "real": {
+        "correct_stale_verdicts": 0,
+        "precision_percent": null,
+        "stale_verdicts": 0
+      },
+      "synthetic": {
+        "correct_stale_verdicts": 24,
+        "precision_percent": 100.0,
+        "stale_verdicts": 24
+      }
+    },
+    "recall": {
+      "synthetic": {
+        "label_recall_percent": 100.0,
+        "recall_percent": 100.0,
+        "recovered": 24,
+        "recovered_labels": 24,
+        "stale_fixtures": 24,
+        "stale_labels": 24
+      }
+    }
+  },
+  "run_errors": [
+    {
+      "detail": "the tool exited with status 3",
+      "entry": "real/nextlevelbuilder/ui-ux-pro-max-skill"
+    }
+  ],
+  "schema_version": 1,
+  "totals": {
+    "entries": 92,
+    "real": 24,
+    "synthetic": 68
+  }
+}

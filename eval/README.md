@@ -3,11 +3,14 @@
 This directory holds the synthetic evaluation set. Every checker has one
 `Holds`, three `Stale`, one `Migrating`, one `Contested`, one `Insufficient
 data` and one `Not verifiable` cell, plus the four AC-N1.5 doubtful-evidence
-shapes under `n1-5/`. Real repositories arrive in a later slice.
+shapes under `n1-5/`. CON-33 B adds 27 selected real repositories; 25 carry
+labels and 2 yield no recognised rule (see `eval/real/README.md`).
 
 ## Layout
 
-- `eval/manifest.json` — `schema_version: 1` and one entry per fixture (68).
+- `eval/manifest.json` — `schema_version: 1`, 68 synthetic entries and 25
+  labelled real entries (CON-33 B); the three adjudicated audit repositories
+  are separate in `eval/real/labels/audit-3.json`.
 - `eval/synthetic/<checker>/<holds-01|stale-01|stale-02|stale-03|migrating-01|contested-01|insufficient-01|not-verifiable-01>/`
   — the eight cells for each checker.
 - `eval/synthetic/n1-5/{ambiguous,conflict,insufficient,non-stale}/` — the four
