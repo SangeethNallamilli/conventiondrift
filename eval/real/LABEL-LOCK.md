@@ -109,3 +109,11 @@ The three audit repositories, from `eval/real/labels/audit-3.json`:
 
 The rest of the 27 blind repositories are labelled next; this table grows with
 them and is repeated in `eval/real/README.md`.
+
+## Ruling on the contaminated audit repos
+
+The three repositories in `labels/audit-3.json` are shipped as a separate
+adjudicated record with `label_provenance.blind: false`; they are not relabelled
+to fit the harness and are excluded from blind precision and recall. The blind
+set is 27 repositories, and the pre-registered floors apply to that 27. A
+failed floor on 27 is reported as a failed gate exactly as it would be on 30.

@@ -105,7 +105,9 @@ repository at the pinned SHA at run time.
 
 ## Pre-registered floors and failure policy
 
-Registered before the first label, not after the run:
+Registered before the first label, not after the run. The floors apply to the
+**27 blind repositories**. Three adjudicated audit repositories are a separate
+record and are excluded from the blind metrics, so the repо denominator is 27.
 
 | Quantity | Floor |
 |---|---|
@@ -114,8 +116,10 @@ Registered before the first label, not after the run:
 | Repositories carrying at least one Stale label | ≥ 10 |
 | Labels per repository | ≥ 2 |
 
-The run publishes Stale precision and recall for the real repos, for the
-synthetic set, and combined, each with the verdict count behind it. A missed
+The published set is **27 blind real repositories, 3 adjudicated audit
+repositories excluded from the blind metrics**. The run publishes Stale
+precision and recall for the blind real repos, for the synthetic set, and
+combined, each with the verdict count behind it. A missed
 floor is reported as a failed release gate, not explained away. If the set has
 no drift, or the labels show the tool is wrong, that number is published as
 found; labels are not adjusted to move it.
