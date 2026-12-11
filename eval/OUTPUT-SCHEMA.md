@@ -145,12 +145,27 @@ transparency:
 
 `floors` repeats the constants: combined `Stale` verdicts >= 20, synthetic
 `Stale`-labelled fixtures >= 20, combined precision >= 95%, synthetic recall >= 70%.
+When the manifest has a real slice, `floors` also carries the four CON-33 B
+constants: `real_labels_total` 120, `real_stale_labels` 20, `real_stale_repos`
+10 and `real_labels_per_repo` 2.
 
 `failures` is a sorted-by-code list of objects with `code`, `required` and `actual`.
 Codes: `combined_stale_floor`, `synthetic_stale_floor`, `precision_floor`,
-`recall_floor`. `passed` is true only when there are no failures, no defects and no run
-errors. Percentages are compared with integers (`numerator * 100 >= floor * denominator`),
-so a boundary cannot drift through a float.
+`recall_floor`, and the B-only codes `real_labels_total_floor`,
+`real_stale_labels_floor`, `real_stale_repos_floor` and
+`real_labels_per_repo_floor`. The per-repository failure also carries
+`minimum_per_repo` and the `shortfalls` list (`repo`, `labels`). `passed` is true
+only when there are no failures, no defects and no run errors. Percentages are
+compared with integers (`numerator * 100 >= floor * denominator`), so a boundary
+cannot drift through a float.
+
+When the manifest has a real slice, `gate.real_set` records the measured B
+counts: `repos_total` (the committed blind selection minus the adjudicated audit
+repositories), `labels_total`, `stale_labels_total`, `stale_repos`,
+`labels_per_repo_floor`, `repos_meeting_labels_per_repo_floor` and `shortfalls`.
+A selected repository with no label counts as 0 and stays in `repos_total`. A
+real manifest without the committed selection record is a defect, not a skipped
+check.
 
 ### Defect objects
 
@@ -158,7 +173,7 @@ Common fields are `entry` (id or null), `kind`, and a `detail` for manifest defe
 Rule defects add `checker` (a checker id or null), `file`, `rule_text` and
 `verdict`/`expected` where relevant.
 Kinds: `manifest_defect`, `unmatched_report_rule`, `unused_label`,
-`duplicate_report_rule`.
+`duplicate_report_rule`, `real_set_record_missing`.
 
 ## Determinism
 

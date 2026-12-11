@@ -61,6 +61,13 @@ MIN_SYNTHETIC_STALE_FIXTURES: Final = 20
 PRECISION_FLOOR: Final = 95
 RECALL_FLOOR: Final = 70
 
+# CON-33 B pre-registered floors. They apply to the blind real repositories only;
+# the adjudicated audit repositories are a separate record and never enter this count.
+B_REAL_LABELS_TOTAL: Final = 120
+B_REAL_STALE_LABELS: Final = 20
+B_REAL_STALE_REPOS: Final = 10
+B_REAL_LABELS_PER_REPO: Final = 2
+
 _SHA = re.compile(r"[0-9a-f]{40}")
 _WS = re.compile(r"[ \t\r\n]+")
 TIMEOUT_S: Final = 900
@@ -70,6 +77,10 @@ Runner = Callable[[Mapping[str, Any], Path], Mapping[str, Any]]
 
 class RunFailure(Exception):
     """One entry could not be run or its report could not be read."""
+
+
+class RealSetRecordMissing(Exception):
+    """A manifest with real entries has no committed blind-selection record."""
 
 
 def _norm(text: str) -> str:
@@ -600,8 +611,121 @@ def compute_metrics(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-def gate(metrics: Mapping[str, Any], *, defects: int, run_errors: int) -> dict[str, Any]:
-    """Apply the AC-N1.2 / AC-N1.3 floors and name every failure."""
+def real_blind_metrics(manifest: Mapping[str, Any], *, repo_root: Path) -> dict[str, Any] | None:
+    """Count the B floors over the blind real repositories.
+
+    The denominator is the committed selection minus the adjudicated audit
+    repositories, not the entries that happened to run. A selected repository
+    with no recognisable rule is counted with zero labels instead of being
+    dropped, so a zero-label repository cannot hide from the per-repository
+    floor. Returns ``None`` for a synthetic-only manifest.
+    """
+    raw_entries = manifest.get("entries")
+    if not isinstance(raw_entries, list):
+        return None
+    real_entries = [
+        entry for entry in raw_entries if isinstance(entry, Mapping) and entry.get("kind") == "real"
+    ]
+    if not real_entries:
+        return None
+    real_dir = repo_root / "eval" / "real"
+    selection_path = real_dir / "selection.json"
+    audit_path = real_dir / "labels" / "audit-3.json"
+    if not selection_path.is_file() or not audit_path.is_file():
+        raise RealSetRecordMissing(
+            "real entries exist but eval/real/selection.json or "
+            "eval/real/labels/audit-3.json is missing"
+        )
+    selection = json.loads(selection_path.read_text(encoding="utf-8"))
+    audit = json.loads(audit_path.read_text(encoding="utf-8"))
+    audit_ids = {str(entry["id"]) for entry in audit.get("entries", [])}
+    blind_ids = [
+        f"real/{item['full_name']}"
+        for item in selection.get("selected", [])
+        if f"real/{item['full_name']}" not in audit_ids
+    ]
+    labels_by_id = {str(entry["id"]): list(entry.get("labels", [])) for entry in real_entries}
+
+    labels_total = 0
+    stale_labels_total = 0
+    stale_repos = 0
+    repos_meeting_floor = 0
+    shortfalls: list[dict[str, Any]] = []
+    for identifier in blind_ids:
+        labels = labels_by_id.get(identifier, [])
+        count = len(labels)
+        stale = sum(1 for label in labels if str(label["expected"]) == "Stale")
+        labels_total += count
+        stale_labels_total += stale
+        stale_repos += 1 if stale else 0
+        if count >= B_REAL_LABELS_PER_REPO:
+            repos_meeting_floor += 1
+        else:
+            shortfalls.append({"repo": identifier.removeprefix("real/"), "labels": count})
+    shortfalls.sort(key=lambda item: str(item["repo"]))
+    return {
+        "repos_total": len(blind_ids),
+        "labels_total": labels_total,
+        "stale_labels_total": stale_labels_total,
+        "stale_repos": stale_repos,
+        "labels_per_repo_floor": B_REAL_LABELS_PER_REPO,
+        "repos_meeting_labels_per_repo_floor": repos_meeting_floor,
+        "shortfalls": shortfalls,
+    }
+
+
+def _real_blind_failures(real_blind: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Name every missed B floor; values are published, never rounded or tuned."""
+    failures: list[dict[str, Any]] = []
+    if int(real_blind["labels_total"]) < B_REAL_LABELS_TOTAL:
+        failures.append(
+            {
+                "code": "real_labels_total_floor",
+                "required": B_REAL_LABELS_TOTAL,
+                "actual": int(real_blind["labels_total"]),
+            }
+        )
+    if int(real_blind["stale_labels_total"]) < B_REAL_STALE_LABELS:
+        failures.append(
+            {
+                "code": "real_stale_labels_floor",
+                "required": B_REAL_STALE_LABELS,
+                "actual": int(real_blind["stale_labels_total"]),
+            }
+        )
+    if int(real_blind["stale_repos"]) < B_REAL_STALE_REPOS:
+        failures.append(
+            {
+                "code": "real_stale_repos_floor",
+                "required": B_REAL_STALE_REPOS,
+                "actual": int(real_blind["stale_repos"]),
+            }
+        )
+    if int(real_blind["repos_meeting_labels_per_repo_floor"]) < int(real_blind["repos_total"]):
+        failures.append(
+            {
+                "code": "real_labels_per_repo_floor",
+                "required": int(real_blind["repos_total"]),
+                "actual": int(real_blind["repos_meeting_labels_per_repo_floor"]),
+                "minimum_per_repo": B_REAL_LABELS_PER_REPO,
+                "shortfalls": list(real_blind["shortfalls"]),
+            }
+        )
+    return failures
+
+
+def gate(
+    metrics: Mapping[str, Any],
+    *,
+    defects: int,
+    run_errors: int,
+    real_blind: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Apply the AC-N1.2 / AC-N1.3 floors and the B real-only floors.
+
+    ``real_blind`` carries the counts from :func:`real_blind_metrics`; when it
+    is ``None`` the run has no real slice and the B floors do not apply.
+    """
     precision = metrics["precision"]["combined"]
     recall = metrics["recall"]["synthetic"]
     failures: list[dict[str, Any]] = []
@@ -641,17 +765,28 @@ def gate(metrics: Mapping[str, Any], *, defects: int, run_errors: int) -> dict[s
                 "actual": _percent(recovered, fixtures),
             }
         )
-    passed = not failures and defects == 0 and run_errors == 0
-    return {
-        "passed": passed,
-        "failures": failures,
-        "floors": {
-            "combined_stale_verdicts": MIN_COMBINED_STALE,
-            "synthetic_stale_fixtures": MIN_SYNTHETIC_STALE_FIXTURES,
-            "precision_percent": PRECISION_FLOOR,
-            "recall_percent": RECALL_FLOOR,
-        },
+    floors: dict[str, Any] = {
+        "combined_stale_verdicts": MIN_COMBINED_STALE,
+        "synthetic_stale_fixtures": MIN_SYNTHETIC_STALE_FIXTURES,
+        "precision_percent": PRECISION_FLOOR,
+        "recall_percent": RECALL_FLOOR,
     }
+    if real_blind is not None:
+        failures.extend(_real_blind_failures(real_blind))
+        floors.update(
+            {
+                "real_labels_total": B_REAL_LABELS_TOTAL,
+                "real_stale_labels": B_REAL_STALE_LABELS,
+                "real_stale_repos": B_REAL_STALE_REPOS,
+                "real_labels_per_repo": B_REAL_LABELS_PER_REPO,
+            }
+        )
+    failures.sort(key=lambda item: str(item["code"]))
+    passed = not failures and defects == 0 and run_errors == 0
+    checked: dict[str, Any] = {"passed": passed, "failures": failures, "floors": floors}
+    if real_blind is not None:
+        checked["real_set"] = dict(real_blind)
+    return checked
 
 
 def _public_entry(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -737,6 +872,20 @@ def evaluate(
                 }
             )
 
+    if manifest is None:
+        real_blind: dict[str, Any] | None = None
+    else:
+        try:
+            real_blind = real_blind_metrics(manifest, repo_root=root)
+        except RealSetRecordMissing as exc:
+            defects.append(
+                {
+                    "entry": None,
+                    "kind": "real_set_record_missing",
+                    "detail": str(exc),
+                }
+            )
+            real_blind = None
     defects.sort(
         key=lambda item: (
             str(item.get("entry") or ""),
@@ -750,7 +899,12 @@ def evaluate(
     run_errors.sort(key=lambda item: (item["entry"], item["detail"]))
     results.sort(key=lambda item: item["id"])
     metrics = compute_metrics(results)
-    checked = gate(metrics, defects=len(defects), run_errors=len(run_errors))
+    checked = gate(
+        metrics,
+        defects=len(defects),
+        run_errors=len(run_errors),
+        real_blind=real_blind,
+    )
     document: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "eval_set": eval_set_version(manifest_path, raw, root),
