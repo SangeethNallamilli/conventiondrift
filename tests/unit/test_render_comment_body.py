@@ -111,9 +111,9 @@ def _result(
     )
 
 
-def _side(following: int, relevant: int) -> SideResult:
+def _side(following: int, relevant: int, verdict: Verdict = Verdict.STALE) -> SideResult:
     return SideResult(
-        verdict=Verdict.STALE,
+        verdict=verdict,
         sites=(),
         overall=Counts(following, relevant - following, relevant),
         recent=None,
@@ -472,9 +472,88 @@ def test_no_causing_files_means_no_parenthesis() -> None:
 # --- which rules are findings ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["fixed", "pre-existing-stale", "removed", None])
+@pytest.mark.parametrize("case", ["pre-existing-stale", "removed", None])
 def test_only_cases_one_and_two_are_findings(case: Case | None) -> None:
     assert render_comment(_result([_finding(case=case)]), previous_comment=False) is None
+
+
+def test_a_fixed_rule_is_a_confirmation_not_a_warning() -> None:
+    # AC-F5.3: a rule Stale at base and Holds at head is a confirmation, never a warning.
+    fixed = _finding(case="fixed", base=_side(2, 20), head=_side(18, 20, Verdict.HOLDS))
+    body = _body(_result([fixed]))
+    assert "fixed 1 stale agent rule" in body
+    assert "⚠️" not in body
+
+
+@pytest.mark.parametrize(
+    "verdict", [Verdict.CONTESTED, Verdict.MIGRATING, Verdict.INSUFFICIENT, Verdict.NOT_VERIFIABLE]
+)
+def test_a_base_stale_rule_that_does_not_hold_is_not_a_fix(verdict: Verdict) -> None:
+    # AC-F5.3 names Holds: any other head verdict is neither a finding nor a fix.
+    not_fixed = _finding(case="fixed", base=_side(2, 20), head=_side(2, 20, verdict))
+    result = _result([not_fixed])
+    assert render_comment(result, previous_comment=False) is None
+    body = _body(result, previous=True)
+    assert "fixed" not in body.lower()
+    assert "⚠️" not in body
+
+
+def test_ignored_disabled_and_conflicting_fixed_rules_have_no_confirmation() -> None:
+    # The head Holds in every case, so only the ignored/disabled/conflicting guard can reject it.
+    head = _side(18, 20, Verdict.HOLDS)
+    cases = [
+        _finding(case="fixed", rule=_rule(ignored=True), head=head),
+        _finding(case="fixed", rule=_rule(disabled=True), head=head),
+        _finding(case="fixed", conflict_with=("CLAUDE.md:9",), conflict_total=1, head=head),
+    ]
+    for item in cases:
+        assert render_comment(_result([item]), previous_comment=False) is None
+
+
+TEXT_FIX_VERDICTS = (
+    (Verdict.HOLDS, True),
+    (Verdict.CONTESTED, False),
+    (Verdict.MIGRATING, False),
+    (Verdict.INSUFFICIENT, False),
+    (Verdict.NOT_VERIFIABLE, False),
+)
+
+
+@pytest.mark.parametrize(("verdict", "confirms"), TEXT_FIX_VERDICTS)
+def test_a_text_fix_confirms_only_when_the_replacement_holds(
+    verdict: Verdict, confirms: bool
+) -> None:
+    # The old identity has no head side; the same file+line rule is its replacement.
+    old_rule = _rule("Use requests for HTTP calls", preferred=("requests",))
+    new_rule = _rule("Use httpx for HTTP calls", preferred=("httpx",))
+    old = replace(
+        _finding(rule=old_rule, case="fixed", base=_side(2, 20)),
+        head=None,
+        head_rule=None,
+    )
+    replacement = replace(
+        _finding(rule=new_rule, case=None, head=_side(18, 20, verdict)),
+        base=None,
+        base_rule=None,
+    )
+    result = _result([old, replacement])
+    body = render_comment(result, previous_comment=False)
+    if confirms:
+        assert body is not None
+        assert "fixed 1 stale agent rule" in body
+        assert "⚠️" not in body
+    else:
+        assert body is None
+        resolved = _body(result, previous=True)
+        assert "fixed" not in resolved.lower()
+        assert "⚠️" not in resolved
+
+
+def test_count_line_is_last_for_confirmation_only_and_mixed_bodies() -> None:
+    fixed = _finding(case="fixed", base=_side(2, 20), head=_side(18, 20, Verdict.HOLDS))
+    for results in ([fixed], [fixed, _finding()]):
+        last = [line for line in _body(_result(results)).splitlines() if line][-1]
+        assert COUNT_LINE.fullmatch(last)
 
 
 def test_ignored_disabled_and_conflicting_rules_have_no_entry() -> None:

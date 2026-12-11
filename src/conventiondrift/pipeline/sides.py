@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from conventiondrift.checkers.pool import (
@@ -45,9 +45,18 @@ class BaseSide:
 
     phase: BasePhaseDone
     sha: str
+    """The comparison base: the merge base of the PR head and the base-branch tip."""
     config: SideConfig | None
+    """The gated policy's config, read from the base-branch tip (SPEC "Base / head")."""
     discovery: Discovery
     analysis: Analysis
+    policy_instruction_files: Mapping[str, bytes] = field(default_factory=dict)
+    """Instruction files as they are at the base-branch tip, for the gated policy's markers.
+
+    Rule extraction and the before counts use ``discovery`` at the merge base; only the
+    policy's ignore markers come from the tip, because a PR must not fall back to an older
+    policy (SPEC "Base / head", D-PM-22, SC-2.39).
+    """
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -114,7 +123,7 @@ def read_head(
     base_material = (
         PolicySide(
             config=base.config,
-            instruction_files={f.path: f.data for f in base.discovery.instruction_files},
+            instruction_files=dict(base.policy_instruction_files),
         )
         if base is not None
         else None
@@ -266,15 +275,23 @@ def read_base(
     paths: Sequence[str] | None = None,
     max_file_bytes: int | None = None,
     stats: RunStats | None = None,
+    policy_sha: str | None = None,
 ) -> BaseSide:
     """Read the base side: config blob, discovery, and C7's analysis.
 
-    The config is read only from the base tree, and only its presence closes the phase gate:
-    ``config_known`` never comes from head data or an input (SR-015, D-PM-32).
+    ``sha`` is the comparison base (the merge base). The gated policy - the config and the
+    instruction files' ignore markers - is read at ``policy_sha``, the base-branch tip named
+    by the pull request event (defaults to ``sha``): a PR cannot fall back to an older,
+    looser policy (SPEC "Base / head", D-PM-22, SC-2.39). Rule extraction and the before
+    counts stay at ``sha``.
+
+    The config is read only from the policy tree, and only its presence closes the phase
+    gate: ``config_known`` never comes from head data or an input (SR-015, D-PM-32).
     ``config_name`` is the I-5 default, the chosen name, or ``None`` for a rejected choice
     (AC-N3.8): then no blob is read and the phase gate stays closed.
     """
-    entries = {entry[3]: entry for entry in git.tree(sha)}
+    policy_sha = sha if policy_sha is None else policy_sha
+    entries = {entry[3]: entry for entry in git.tree(policy_sha)}
     blob = entries.get(config_name) if config_name is not None else None
     data = git.blob(blob[1], max_file_bytes or 1_048_576) if blob is not None else None
     config = parse_side_config(data) if data is not None else None
@@ -282,10 +299,39 @@ def read_base(
     scope_excludes, scope_paths, scope_max = scope_for(
         Inputs(), config, excludes, paths, max_file_bytes
     )
-    with stage_or_null(stats, "discover"):
-        discovery = discover_tree(
-            phase, git, sha, excludes=scope_excludes, paths=scope_paths, max_file_bytes=scope_max
-        )
+    if policy_sha == sha:
+        with stage_or_null(stats, "discover"):
+            discovery = discover_tree(
+                phase,
+                git,
+                sha,
+                excludes=scope_excludes,
+                paths=scope_paths,
+                max_file_bytes=scope_max,
+            )
+        policy_instruction_files = {item.path: item.data for item in discovery.instruction_files}
+    else:
+        with stage_or_null(stats, "discover"):
+            policy_discovery = discover_tree(
+                phase,
+                git,
+                policy_sha,
+                excludes=scope_excludes,
+                paths=scope_paths,
+                max_file_bytes=scope_max,
+            )
+        policy_instruction_files = {
+            item.path: item.data for item in policy_discovery.instruction_files
+        }
+        with stage_or_null(stats, "discover"):
+            discovery = discover_tree(
+                phase,
+                git,
+                sha,
+                excludes=scope_excludes,
+                paths=scope_paths,
+                max_file_bytes=scope_max,
+            )
     with stage_or_null(stats, "base-analyze"):
         analysis = analyze(
             discovery.py_files,
@@ -295,7 +341,14 @@ def read_base(
             manifests=discovery.manifest_files,
             repo_root=repo_root,
         )
-    return BaseSide(phase=phase, sha=sha, config=config, discovery=discovery, analysis=analysis)
+    return BaseSide(
+        phase=phase,
+        sha=sha,
+        config=config,
+        discovery=discovery,
+        analysis=analysis,
+        policy_instruction_files=policy_instruction_files,
+    )
 
 
 def _script_paths_from_config(config: SideConfig | None) -> tuple[str, ...]:
