@@ -107,7 +107,7 @@ repository at the pinned SHA at run time.
 
 Registered before the first label, not after the run. The floors apply to the
 **27 blind repositories**. Three adjudicated audit repositories are a separate
-record and are excluded from the blind metrics, so the repо denominator is 27.
+record and are excluded from the blind metrics, so the repository denominator is 27.
 
 | Quantity | Floor |
 |---|---|
