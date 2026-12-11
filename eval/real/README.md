@@ -133,7 +133,7 @@ and field it came from.
 
 ## Published result
 
-The labels were committed at `212ddb3` before the tool was run. The run wrote
+The labels were committed at `0d5cd5c` before the tool was run. The run wrote
 `eval/output.json` at that commit (`manifest_sha256`
 `a475ada4179df4bba1a00f1fe87104d7951be77bc0212e9e1389f0aec00bd0dc`).
 
