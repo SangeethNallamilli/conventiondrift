@@ -677,12 +677,14 @@ jobs:
       run:
         shell: bash
     steps:
-      # AC-N1.4 resolves the published eval-set commit with git cat-file -e,
-      # so this lane needs the history, not a depth-1 checkout.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
+      - *pr_checkout
+      # AC-N1.4 resolves the published eval-set commit with git cat-file -e.
+      # The eval ran on the pre-squash branch, so the commit is not in this
+      # branch's ancestry; fetch that one object instead of all history.
+      - name: Fetch the published eval-set commit
+        run: |
+          sha=$(python3 -c "import json; print(json.load(open('eval/output.json'))['eval_set']['commit'])")
+          git fetch --quiet --no-tags --depth=1 origin "$sha"
       - *pr_python
       - *pr_uv
       - *pr_windows_install
@@ -904,8 +906,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # AC-N1.4 resolves the published eval-set commit with git cat-file -e.
-          fetch-depth: 0
+      # AC-N1.4 resolves the published eval-set commit with git cat-file -e.
+      # The eval ran on the pre-squash branch, so fetch that one object.
+      - name: Fetch the published eval-set commit
+        run: |
+          sha=$(python3 -c "import json; print(json.load(open('eval/output.json'))['eval_set']['commit'])")
+          git fetch --quiet --no-tags --depth=1 origin "$sha"
       - name: Install Git build dependencies
         run: |
           apt-get update
