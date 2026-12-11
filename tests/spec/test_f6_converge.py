@@ -1,9 +1,10 @@
 """AC-F6.1 I-3 converge cases through the real Action (CON-40 slice S2b).
 
-The Security Reviewer's five conditions on the I-3 converge delete are written in the
-team ``INTERFACES.md`` 1.0, I-3 (line 44, a team document outside this repository) and
-restated in ``docs/PLAN.md`` row T-027. This repository's ``INTERFACES.md`` is the I-9
-extract only, so the test names below cite which of those five conditions they pin.
+The verifiable source for the Security Reviewer's five conditions on the I-3 converge
+delete is ``docs/PLAN.md`` row T-027, which restates all five. The authoritative team
+``INTERFACES.md`` 1.0 I-3 line 44 is outside this repository and is not available in any
+checkout here, so it is named as the secondary source only. This repository's
+``INTERFACES.md`` is the I-8 and I-9 extract.
 
 Every case runs the real Action against the AC-F5.1 fixture and the stateful in-process
 GitHub API in ``tests/conventiondrift_testkit/fake_gh.py``. Racers and decoys are seeded
@@ -16,6 +17,7 @@ No source, fixture tree or testkit file changes: the only seam added here is the
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 from collections.abc import Callable
@@ -25,7 +27,13 @@ from typing import Any
 import pytest
 
 from conventiondrift import action
-from conventiondrift.github import BOT_LOGIN, BOT_TYPE, MARKER, HttpResponse
+from conventiondrift.github import (
+    BOT_LOGIN,
+    BOT_TYPE,
+    MARKER,
+    NOTE_CONVERGE_ERROR,
+    HttpResponse,
+)
 from conventiondrift_testkit.fake_gh import FakeGitHub, Req
 from fixtures import builders as fx
 from unit import action_support
@@ -40,6 +48,7 @@ def _run_action(
     fake: FakeGitHub,
     *,
     payload: dict[str, Any] | None = None,
+    published: list[tuple[str, str | None]] | None = None,
 ) -> tuple[int, str, dict[str, Any]]:
     """One Action run over ``fixture``; returns (exit, summary, JSON report)."""
     assert fixture.pr is not None
@@ -52,7 +61,12 @@ def _run_action(
         if payload is None
         else payload,
     )
-    code = action.main(env=env, components=fake.components(env=env, stdout=stdout))
+    components = fake.components(env=env, stdout=stdout)
+    if published is not None:
+        components = dataclasses.replace(
+            components, sinks=_RecordingSink(components.sinks, published)
+        )
+    code = action.main(env=env, components=components)
     artifacts = action_support.artifacts(env)
     report = json.loads(artifacts["report.json"]) if "report.json" in artifacts else {}
     return code, action_support.summary(env), report
@@ -99,6 +113,22 @@ def _once(
 
     fake.hooks.append(hook)
     return lambda: fired
+
+
+class _RecordingSink:
+    """Delegate every sink call, but keep the ``publish`` result for the 404 note check."""
+
+    def __init__(self, inner: Any, published: list[tuple[str, str | None]]) -> None:
+        self._inner = inner
+        self._published = published
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    def publish(self, **kwargs: Any) -> tuple[str, str | None]:
+        result = self._inner.publish(**kwargs)
+        self._published.append(result)
+        return result
 
 
 def _delete_ids(fake: FakeGitHub) -> list[str]:
@@ -206,10 +236,13 @@ def test_ac_f6_1_converge_delete_404_is_success(tmp_path: Path) -> None:
 
     _once(fake, "POST", "/comments", seed_run_b)
     _once(fake, "DELETE", "/comments/1001", already_gone)
-    code, summary, report = _run_action(tmp_path / "run", fixture, fake)
+    published: list[tuple[str, str | None]] = []
+    code, summary, report = _run_action(tmp_path / "run", fixture, fake, published=published)
 
     assert code == 0, summary
     assert report["internal_errors"] == []
+    assert NOTE_CONVERGE_ERROR not in summary
+    assert published == [("updated", None)]
     assert _delete_ids(fake) == ["1001"]
     assert len(fake.comments) == 1
     assert fixture.facts["rule_text"] in fake.comment_bodies()[0]
