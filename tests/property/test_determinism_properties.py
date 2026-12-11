@@ -55,7 +55,7 @@ def test_ac_n4_1_fs_order_permutations(tmp_path: Path) -> None:
     The scan-mode case carries the filesystem-order clause.
     """
     fixture = fx.f5_1(tmp_path / "fixture")
-    base, head = fixture.pr.base_tip, fixture.pr.head
+    base_tip, head = fixture.pr.base_tip, fixture.pr.head
     paths = _paths(fixture.repo.path)
     assert set(PERMUTED_FILES) <= set(paths)
 
@@ -90,7 +90,7 @@ def test_ac_n4_1_fs_order_permutations(tmp_path: Path) -> None:
         report, comment = run_check(
             checkout,
             run_root / "out",
-            base=base,
+            base=base_tip,
             head=head,
         )
         assert comment, f"AC-N4.1: permutation {permutation} wrote no comment body"
@@ -100,7 +100,7 @@ def test_ac_n4_1_fs_order_permutations(tmp_path: Path) -> None:
             expected_comment = comment
             expected_order = permutation
             document = json.loads(report)
-            assert document["base"] == base
+            assert document["base"] == fixture.pr.merge_base
             assert document["head"] == head
             assert document["counts"]["new_stale"] == 1
             continue

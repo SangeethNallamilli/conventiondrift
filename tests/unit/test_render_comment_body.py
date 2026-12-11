@@ -472,9 +472,16 @@ def test_no_causing_files_means_no_parenthesis() -> None:
 # --- which rules are findings ------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["fixed", "pre-existing-stale", "removed", None])
+@pytest.mark.parametrize("case", ["pre-existing-stale", "removed", None])
 def test_only_cases_one_and_two_are_findings(case: Case | None) -> None:
     assert render_comment(_result([_finding(case=case)]), previous_comment=False) is None
+
+
+def test_a_fixed_rule_is_a_confirmation_not_a_warning() -> None:
+    # AC-F5.3: a case-3 rule is shown under a "fixed" heading, never as a warning entry.
+    body = _body(_result([_finding(case="fixed")]))
+    assert "fixed 1 stale agent rule" in body
+    assert "⚠️" not in body
 
 
 def test_ignored_disabled_and_conflicting_rules_have_no_entry() -> None:

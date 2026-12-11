@@ -43,8 +43,9 @@ def _shuffled(paths: tuple[str, ...], seed: int) -> list[str]:
 def test_ac_n4_1_five_runs_byte_identical(tmp_path: Path, output: str) -> None:
     """SPEC AC-N4.1: five runs, varying cwd, timezone offset and filesystem order."""
     fixture = fx.f5_1(tmp_path / "fixture")
-    base, head = fixture.pr.base_tip, fixture.pr.head
-    assert base != head
+    base_tip, head = fixture.pr.base_tip, fixture.pr.head
+    assert base_tip != head
+    assert fixture.pr.merge_base != base_tip
     paths = _paths(fixture.repo.path)
     assert paths, "the fixture tree is not empty"
 
@@ -56,7 +57,7 @@ def test_ac_n4_1_five_runs_byte_identical(tmp_path: Path, output: str) -> None:
         report, comment = run_check(
             checkout,
             run_root / "out",
-            base=base,
+            base=base_tip,
             head=head,
             tz=CLOCK_OFFSETS[index],
         )
@@ -66,7 +67,9 @@ def test_ac_n4_1_five_runs_byte_identical(tmp_path: Path, output: str) -> None:
 
     first_report, first_comment = runs[0]
     document = json.loads(first_report)
-    assert document["base"] == base, "AC-N4.1: the report is for the fixture base"
+    assert document["base"] == fixture.pr.merge_base, (
+        "AC-N4.1: the report's base is the comparison base (the merge base, SPEC 'Base / head')"
+    )
     assert document["head"] == head, "AC-N4.1: the report is for the fixture head"
     assert document["mode"] == "compare", "AC-N4.1: the run analysed a PR comparison"
     assert document["internal_errors"] == [], "AC-N4.1: the run must not be a fallback"

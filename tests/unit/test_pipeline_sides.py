@@ -43,6 +43,52 @@ def test_read_base_returns_the_base_material_with_a_base_only_phase_gate() -> No
     assert side.analysis.files_parsed == 1
 
 
+def test_read_base_analyses_the_merge_base_but_reads_policy_from_the_tip() -> None:
+    """SC-2.39: before counts/rules from the merge base, gated policy from the base tip."""
+    merge_sha = "c" * 40
+    tip_sha = "d" * 40
+    merge_files = {
+        "AGENTS.md": b"# Rules\n\nUse requests for HTTP calls.\n",
+        "src/app.py": b'import requests\nrequests.get("http://x")\n',
+    }
+    tip_files = {
+        "AGENTS.md": b"# Rules at the tip\n\nUse requests for HTTP calls.\n",
+        ".conventiondrift.yml": b"version: 1\nfail-on: new-stale\n",
+        "src/app.py": b"import urllib.request\n",
+    }
+
+    class TwoTreeGit(FakeGit):
+        def __init__(self) -> None:
+            super().__init__({})
+            self.trees = {merge_sha: merge_files, tip_sha: tip_files}
+
+        def tree(self, sha: str) -> list[tuple[str, str, int | None, str]]:
+            return [
+                ("100644", f"{sha}:{path}", len(data), path)
+                for path, data in self.trees[sha].items()
+            ]
+
+        def blob(self, oid: str, max_bytes: int) -> bytes:
+            sha, path = oid.split(":", 1)
+            return self.trees[sha][path][:max_bytes]
+
+    side = read_base(
+        git=TwoTreeGit(),
+        sha=merge_sha,
+        policy_sha=tip_sha,
+        checkers=registry(),
+        repo_root="/repo",
+    )
+
+    assert side.sha == merge_sha
+    assert side.config is not None and side.config.fail_on == "new-stale"
+    assert side.phase.base_config_known is True  # the tip's config closes the gate
+    assert side.policy_instruction_files["AGENTS.md"] == tip_files["AGENTS.md"]
+    assert side.discovery.instruction_files[0].data == merge_files["AGENTS.md"]
+    assert side.analysis.files_parsed == 1
+    assert side.analysis.sites("http-client")[0].option == "requests"
+
+
 def _run(base_cfg: bytes, head_cfg: bytes | None, fail_on: str | None) -> Policy:
     from conventiondrift.policy import Inputs
     from conventiondrift.rules.mapping import RuleExtractor

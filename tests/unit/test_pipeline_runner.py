@@ -102,7 +102,9 @@ class TwoRevGit:
         return sha in self.files
 
     def merge_base(self, a: str, b: str) -> str | None:
-        return SHA_MERGE
+        # These doubles model a base branch with no commit after the fork, so the merge base is
+        # the base tip and both reads use SHA_BASE's tree.
+        return SHA_BASE
 
     def commit_date(self, sha: str) -> datetime:
         return WHEN
