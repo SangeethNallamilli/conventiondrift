@@ -4107,19 +4107,84 @@
     }
   ],
   "eval_set": {
-    "commit": "dd505f905446d85ee18c032c23bf6be6136fbcc7",
+    "commit": "1a01809abc8b9955b914b0a7746176404f9cf237",
     "manifest_dirty": false,
     "manifest_sha256": "a475ada4179df4bba1a00f1fe87104d7951be77bc0212e9e1389f0aec00bd0dc"
   },
   "gate": {
-    "failures": [],
+    "failures": [
+      {
+        "actual": 23,
+        "code": "real_labels_per_repo_floor",
+        "minimum_per_repo": 2,
+        "required": 27,
+        "shortfalls": [
+          {
+            "labels": 0,
+            "repo": "Usagi-org/ai-goofish-monitor"
+          },
+          {
+            "labels": 1,
+            "repo": "github/spec-kit"
+          },
+          {
+            "labels": 0,
+            "repo": "google-research/timesfm"
+          },
+          {
+            "labels": 1,
+            "repo": "usestrix/strix"
+          }
+        ]
+      },
+      {
+        "actual": 0,
+        "code": "real_stale_labels_floor",
+        "required": 20
+      },
+      {
+        "actual": 0,
+        "code": "real_stale_repos_floor",
+        "required": 10
+      }
+    ],
     "floors": {
       "combined_stale_verdicts": 20,
       "precision_percent": 95,
+      "real_labels_per_repo": 2,
+      "real_labels_total": 120,
+      "real_stale_labels": 20,
+      "real_stale_repos": 10,
       "recall_percent": 70,
       "synthetic_stale_fixtures": 20
     },
-    "passed": false
+    "passed": false,
+    "real_set": {
+      "labels_per_repo_floor": 2,
+      "labels_total": 292,
+      "repos_meeting_labels_per_repo_floor": 23,
+      "repos_total": 27,
+      "shortfalls": [
+        {
+          "labels": 0,
+          "repo": "Usagi-org/ai-goofish-monitor"
+        },
+        {
+          "labels": 1,
+          "repo": "github/spec-kit"
+        },
+        {
+          "labels": 0,
+          "repo": "google-research/timesfm"
+        },
+        {
+          "labels": 1,
+          "repo": "usestrix/strix"
+        }
+      ],
+      "stale_labels_total": 0,
+      "stale_repos": 0
+    }
   },
   "metrics": {
     "ambiguous": {

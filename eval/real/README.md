@@ -201,6 +201,14 @@ command is:
 python3 tools/run_eval.py --manifest eval/manifest.json --allow-clone --json
 ```
 
+Recorded at commit `1a01809`: exit 1. `real_labels_total_floor` passed (292
+against 120), while `real_stale_labels_floor` (0 against 20),
+`real_stale_repos_floor` (0 against 10) and `real_labels_per_repo_floor` (23
+of 27) failed. The gate red at this head has two separate causes: the `history`
+run error on `nextlevelbuilder/ui-ux-pro-max-skill` below, which sets
+`passed: false` on its own, and the three B floor failures. Neither is
+suppressed.
+
 Real-entry Stale precision is **not computable**: the run produced 0 real Stale
 verdicts, so there is no denominator. The output records
 `metrics.precision.real.precision_percent: null` and
