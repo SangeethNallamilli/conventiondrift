@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from typing import Any, get_args
+from typing import Any, cast, get_args
 
 import pytest
 from render_support import (
@@ -422,3 +422,50 @@ def test_hostile_artifact_uri_is_one_ascii_reference_per_result() -> None:
         assert char not in uri
     assert "U%2B202E" in uri and "U%2BD800" in uri
     assert uri.startswith("docs/") and uri.endswith(".md")
+
+
+# --- AC-F6.10 official schema (CON-40 S2) ----------------------------------------------------
+
+import hashlib  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import jsonschema  # type: ignore[import-untyped]  # noqa: E402
+
+_SCHEMA_DIR = Path(__file__).resolve().parents[1] / "schema"
+
+
+def _official_schema() -> dict[str, Any]:
+    return cast(
+        dict[str, Any],
+        json.loads((_SCHEMA_DIR / "sarif-2.1.0.json").read_text(encoding="utf-8")),
+    )
+
+
+def test_ac_f6_10_schema_valid() -> None:
+    """AC-F6.10: the SARIF validates against the official 2.1.0 schema, one result per finding."""
+    log: Any = sarif_object(
+        result(
+            [
+                item(rule("Use requests for HTTP calls", line=9)),
+                item(rule("Use requests for all HTTP calls", line=12)),
+            ]
+        )
+    )
+
+    jsonschema.validate(log, _official_schema())
+    results = log["runs"][0]["results"]
+    located = [
+        (
+            res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            res["locations"][0]["physicalLocation"]["region"]["startLine"],
+        )
+        for res in results
+    ]
+    assert located == [("AGENTS.md", 9), ("AGENTS.md", 12)]
+
+
+def test_vendored_sarif_schema_sha256_matches_record() -> None:
+    """The official schema cannot drift silently from its recorded digest."""
+    recorded = (_SCHEMA_DIR / "sarif-2.1.0.sha256").read_text(encoding="utf-8").split()[0]
+    actual = hashlib.sha256((_SCHEMA_DIR / "sarif-2.1.0.json").read_bytes()).hexdigest()
+    assert actual == recorded

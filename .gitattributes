@@ -2,3 +2,5 @@
 tests/snapshot/** text eol=lf
 # Eval fixtures and the manifest are compared byte for byte: keep LF on every OS.
 eval/** text eol=lf
+# The vendored SARIF schema is digest-pinned: keep LF so its SHA-256 is stable on every OS.
+tests/schema/** text eol=lf
