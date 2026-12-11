@@ -73,19 +73,29 @@ def _load_accuracy() -> tuple[str, dict[str, Any]]:
 
 
 def _accuracy_rows(text: str) -> dict[str, str]:
-    """The two-column "Measured numbers" table, lower-cased label -> value."""
+    """The two-column "Measured numbers" table, lower-cased label -> value.
+
+    Every non-blank line in the section must be a two-cell table row (header and
+    separator included). A row the parser cannot read is a published number the
+    test would otherwise ignore, so it fails instead of being skipped.
+    """
     section = text.split("## Measured numbers", 1)[1].split("\n## ", 1)[0]
     rows: dict[str, str] = {}
     for line in section.splitlines():
         line = line.strip()
-        if not line.startswith("|"):
+        if not line:
             continue
+        assert line.startswith("|") and line.endswith("|"), (
+            f"docs/accuracy.md Measured numbers has a line that is not a table row: {line!r}"
+        )
         cells = [cell.strip() for cell in line.strip("|").split("|")]
-        if len(cells) != 2:
-            continue
+        assert len(cells) == 2, (
+            f"docs/accuracy.md Measured numbers row has {len(cells)} cells, expected 2: {line!r}"
+        )
         label, value = cells[0].lower(), cells[1]
         if not label or label == "metric" or set(label) <= set("-: "):
             continue
+        assert label not in rows, f"docs/accuracy.md Measured numbers repeats the label {label!r}"
         rows[label] = value
     return rows
 
@@ -158,6 +168,10 @@ def test_ac_n1_4_docs_match_eval_output() -> None:
     gate = output["gate"]
     real_set = gate["real_set"]
 
+    real_precision = precision["real"]["precision_percent"]
+    real_precision_cell = (
+        "not computable (null)" if real_precision is None else f"{real_precision:.1f}%"
+    )
     expected = {
         "entries": str(output["totals"]["entries"]),
         "synthetic entries": str(output["totals"]["synthetic"]),
@@ -170,7 +184,7 @@ def test_ac_n1_4_docs_match_eval_output() -> None:
         "synthetic stale precision": f"{precision['synthetic']['precision_percent']:.1f}%",
         "real stale verdicts": str(precision["real"]["stale_verdicts"]),
         "real correct stale verdicts": str(precision["real"]["correct_stale_verdicts"]),
-        "real stale precision": "not computable (null)",
+        "real stale precision": real_precision_cell,
         "synthetic stale fixtures": str(recall["stale_fixtures"]),
         "synthetic stale labels": str(recall["stale_labels"]),
         "synthetic stale recovered": str(recall["recovered"]),
