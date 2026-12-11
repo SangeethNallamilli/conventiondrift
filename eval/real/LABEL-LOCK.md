@@ -1,8 +1,8 @@
 # Label lock (CON-33 B)
 
-Status: **committed** — blind labels landed in `0d5cd5c` before the tool run.
+Status: **committed** — blind labels landed in `063f7e6` before the tool run.
 
-- Label revision: `0d5cd5c` (first commit containing the labels).
+- Label revision: `063f7e6` (first commit containing the labels).
 - Blind labels: 292 across 25 repositories, all `label_provenance.blind: true`.
 - Two selected repositories (`google-research/timesfm`,
   `Usagi-org/ai-goofish-monitor`) have no recognised rule sentence and cannot
