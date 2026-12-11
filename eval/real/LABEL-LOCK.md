@@ -1,7 +1,20 @@
 # Label lock (CON-33 B)
 
-Status: **open** — no labels committed yet.
+Status: **committed** — blind labels landed in `212ddb3` before the tool run.
 
+- Label revision: `212ddb3` (first commit containing the labels).
+- Blind labels: 292 across 25 repositories, all `label_provenance.blind: true`.
+- Two selected repositories (`google-research/timesfm`,
+  `Usagi-org/ai-goofish-monitor`) have no recognised rule sentence and cannot
+  enter the v1 manifest (labels must be non-empty); they stay in the selection
+  with 0 labels.
+- Measured floors: labels 292/120 **PASS**; Stale labels 0/20 **FAIL**;
+  repositories with a Stale label 0/10 **FAIL**; labels per repository 23/27
+  **FAIL**. Real Stale precision is not computable (0 Stale verdicts).
+- Run: 24 of 25 labelled entries ran. `nextlevelbuilder/ui-ux-pro-max-skill`
+  exits 3 with a `history` component error, so 9 labels are unevaluated and the
+  harness gate is `passed: false` with `failures: []`. AC-N1.2 / AC-N1.3 are
+  not claimed as met.
 - `label_revision` is required for any change to a committed label.
 - B plans zero corrections. A revision in B means the first labelling was
   wrong, and the revision block must say what was wrong and why.

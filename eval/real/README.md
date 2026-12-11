@@ -131,16 +131,89 @@ used. Clones are throwaway and live outside this tree. `eval/output.json` is
 the only source quoted for published numbers, and each number names the file
 and field it came from.
 
+## Published result
+
+The labels were committed at `212ddb3` before the tool was run. The run wrote
+`eval/output.json` at that commit (`manifest_sha256`
+`a475ada4179df4bba1a00f1fe87104d7951be77bc0212e9e1389f0aec00bd0dc`).
+
+| Floor | Required | Measured | Result |
+|---|---:|---:|---|
+| Labels in the real-repo set | ≥ 120 | 292 | **PASS** |
+| Stale-labelled rules | ≥ 20 | 0 | **FAIL** |
+| Repositories with at least one Stale label | ≥ 10 | 0 | **FAIL** |
+| Labels per included repository | ≥ 2 | 23 of 27 | **FAIL** |
+
+The real-corpus Stale floor was not met. The measured shortfall is 0 Stale
+labels against a floor of 20, in 0 repositories against a floor of 10. The
+finding is that this set of popular real repositories contains few
+checker-testable rules: 278 of the 292 labels are Not verifiable by
+construction, 12 map to a checker but have fewer than five measurable sites,
+one Holds and one is Contested. The floors and the selection were not changed,
+and no label was adjusted after the run.
+
+Real-entry Stale precision is **not computable**: the run produced 0 real Stale
+verdicts, so there is no denominator. The output records
+`metrics.precision.real.precision_percent: null` and
+`stale_verdicts: 0`; no percentage is quoted. The synthetic set carries the
+combined figure (24/24, 100%), and AC-N1.2 / AC-N1.3 are **not** claimed as met
+by this slice.
+
+## Coverage and run errors
+
+Twenty-seven blind repositories were selected. Two of them,
+`google-research/timesfm` and `Usagi-org/ai-goofish-monitor`, contain no
+recognised rule sentence at their pinned SHAs: TimesFM's `AGENTS.md` is setup
+and command guidance, and Usagi's two instruction files are Chinese and match
+none of the eight English imperative shapes. The v1 manifest rejects an entry
+with an empty label list, so those two cannot enter `eval/manifest.json`
+without inventing a label. They stay in `selection.json` and are reported here
+with 0 labels; the blind run covers 25 repositories. This is a manifest-schema
+limitation, not a post-hoc exclusion for a bad result.
+
+One run error remains: `nextlevelbuilder/ui-ux-pro-max-skill` exits 3 with a
+`history` component error on a full clone, so its 9 labels are not evaluated
+and the output reports 24 real entries. The harness gate is
+`passed: false` with `failures: []` because of that run error. The AC floors
+themselves pass on the synthetic set; the four pre-registered B floors above
+are the published miss.
+
 ## Per-repository rule counts
 
-Labelling is in progress. The counts separate "the instruction file does not
-talk about code" from "it talks about code but the tool cannot see the sites".
+The counts separate "the instruction file does not talk about code" from "it
+talks about code but the tool cannot see the sites". These are the 25 blind
+repositories that yield at least one recognised rule; the three adjudicated
+audit repositories are in `labels/audit-3.json` and are excluded from the blind
+metrics.
 
 | Repository | Rule sentences | Checker-mappable | Mappable, no measurable sites | Not verifiable | Insufficient data | Other verdicts |
 |---|---:|---:|---:|---:|---:|---:|
-| huggingface/smolagents | 4 | 0 | 0 | 4 | 0 | 0 |
-| ScrapeGraphAI/Scrapegraph-ai | 7 | 1 | 1 | 6 | 1 | 0 |
-| SuperClaude-Org/SuperClaude_Framework | 5 | 1 | 1 | 4 | 1 | 0 |
+| AgriciDaniel/claude-seo | 6 | 0 | 0 | 6 | 0 | 0 |
+| NandhaKishorM/laya | 2 | 0 | 0 | 2 | 0 | 0 |
+| PrefectHQ/fastmcp | 44 | 2 | 0 | 42 | 0 | 2 |
+| TheAlgorithms/Python | 2 | 0 | 0 | 2 | 0 | 0 |
+| abi/screenshot-to-code | 6 | 3 | 3 | 3 | 3 | 0 |
+| anthropics/claude-quickstarts | 52 | 1 | 1 | 51 | 1 | 0 |
+| browser-use/browser-use | 10 | 2 | 2 | 8 | 2 | 0 |
+| exo-explore/exo | 5 | 0 | 0 | 5 | 0 | 0 |
+| getzep/graphiti | 9 | 0 | 0 | 9 | 0 | 0 |
+| github/spec-kit | 1 | 0 | 0 | 1 | 0 | 0 |
+| huggingface/pytorch-image-models | 3 | 0 | 0 | 3 | 0 | 0 |
+| img2threejs/img2threejs | 2 | 0 | 0 | 2 | 0 | 0 |
+| mem0ai/mem0 | 33 | 1 | 1 | 32 | 1 | 0 |
+| modelcontextprotocol/python-sdk | 15 | 1 | 1 | 14 | 1 | 0 |
+| mukul975/Anthropic-Cybersecurity-Skills | 7 | 0 | 0 | 7 | 0 | 0 |
+| mvanhorn/last30days-skill | 12 | 1 | 1 | 11 | 1 | 0 |
+| nextlevelbuilder/ui-ux-pro-max-skill | 9 | 0 | 0 | 9 | 0 | 0 |
+| openai/openai-python | 4 | 0 | 0 | 4 | 0 | 0 |
+| scrapy/scrapy | 14 | 0 | 0 | 14 | 0 | 0 |
+| teng-lin/notebooklm-py | 2 | 0 | 0 | 2 | 0 | 0 |
+| tirth8205/code-review-graph | 21 | 0 | 0 | 21 | 0 | 0 |
+| usestrix/strix | 1 | 0 | 0 | 1 | 0 | 0 |
+| verl-project/verl | 3 | 0 | 0 | 3 | 0 | 0 |
+| virgiliojr94/book-to-skill | 12 | 0 | 0 | 12 | 0 | 0 |
+| wshobson/agents | 17 | 3 | 3 | 14 | 3 | 0 |
+| **Total** | **292** | **14** | **12** | **278** | **12** | **2** |
 
 The frozen selection record is the tree at commit `89866f1`; no committed
 document cites the earlier, sign-off-only rewrite identity.
