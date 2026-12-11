@@ -50,6 +50,7 @@ def _manifest() -> dict[str, Any]:
 
 MANIFEST = _manifest()
 ENTRIES = MANIFEST["entries"]
+SYNTHETIC = [entry for entry in ENTRIES if entry["kind"] == "synthetic"]
 
 
 def _norm(text: str) -> str:
@@ -150,15 +151,15 @@ def _scan(
 def test_manifest_shape() -> None:
     assert MANIFEST["schema_version"] == 1
     assert isinstance(ENTRIES, list)
-    assert len(ENTRIES) == 68
+    assert len(SYNTHETIC) == 68
     ids = [entry["id"] for entry in ENTRIES]
     assert len(ids) == len(set(ids))
-    paths = [entry["path"] for entry in ENTRIES]
+    paths = [entry["path"] for entry in SYNTHETIC]
     assert len(paths) == len(set(paths))
 
     grid: Counter[tuple[str | None, str]] = Counter()
     not_verifiable: set[str] = set()
-    for entry in ENTRIES:
+    for entry in SYNTHETIC:
         assert entry["kind"] == "synthetic"
         assert entry["mode"] == "scan"
         assert entry["url"] is None
@@ -199,12 +200,14 @@ def test_manifest_shape() -> None:
         )
         == 24
     )
-    assert sum(1 for entry in ENTRIES if str(entry["id"]).startswith(N15_PREFIX)) == 4
+    assert sum(1 for entry in SYNTHETIC if str(entry["id"]).startswith(N15_PREFIX)) == 4
 
 
-def test_regeneration_is_byte_identical(regenerated: Path) -> None:
-    assert (EVAL / "manifest.json").read_bytes() == (regenerated / "manifest.json").read_bytes()
-    for entry in ENTRIES:
+def test_regeneration_matches_synthetic_entries(regenerated: Path) -> None:
+    """The generated manifest still carries exactly the committed synthetic entries."""
+    generated = json.loads((regenerated / "manifest.json").read_text(encoding="utf-8"))
+    assert generated == {"schema_version": 1, "entries": SYNTHETIC}
+    for entry in SYNTHETIC:
         rel = str(entry["id"]).removeprefix("synthetic/")
         committed = REPO_ROOT / entry["path"]
         generated = regenerated / "synthetic" / rel
@@ -214,7 +217,7 @@ def test_regeneration_is_byte_identical(regenerated: Path) -> None:
         assert datetime.fromisoformat(_git(generated, "log", "-1", "--format=%cI")) == FIXED_INSTANT
 
 
-@pytest.mark.parametrize("entry", ENTRIES, ids=[str(entry["id"]) for entry in ENTRIES])
+@pytest.mark.parametrize("entry", SYNTHETIC, ids=[str(entry["id"]) for entry in SYNTHETIC])
 def test_labels_match_report(entry: dict[str, object], tmp_path: Path, regenerated: Path) -> None:
     rel = str(entry["id"]).removeprefix("synthetic/")
     fixture = regenerated / "synthetic" / rel
@@ -244,20 +247,45 @@ def test_labels_match_report(entry: dict[str, object], tmp_path: Path, regenerat
         assert "::warning" not in result.stderr
 
 
+def test_real_entries_shape() -> None:
+    """The CON-33 B real entries carry blind labels that name their files."""
+    real = [entry for entry in ENTRIES if entry["kind"] == "real"]
+    assert len(real) == 25
+    assert len({entry["id"] for entry in real}) == len(real)
+    for entry in real:
+        assert entry["mode"] == "scan"
+        assert entry["url"] and entry["sha"]
+        assert entry["labels"]
+        assert entry["instruction_files"]
+        keys = set()
+        for label in entry["labels"]:
+            assert label["checker"] is None or label["checker"] in CHECKERS
+            assert label["expected"] in VERDICTS
+            assert label["file"] in entry["instruction_files"]
+            key = _label_key(label)
+            assert key not in keys, (entry["id"], key)
+            keys.add(key)
+        provenance = entry["label_provenance"]
+        assert provenance["blind"] is True
+        assert provenance["labeled_by"]
+        assert provenance["labeled_at"]
+        assert provenance["method"]
+
+
 def _manifest_entry(identifier: str) -> dict[str, Any]:
     return next(item for item in ENTRIES if item["id"] == identifier)
 
 
 def test_history_days_pin_is_present() -> None:
     """Every fixture carries the ten-year pin, so fixed dates do not age out silently."""
-    for entry in ENTRIES:
+    for entry in SYNTHETIC:
         config = (REPO_ROOT / entry["path"] / ".conventiondrift.yml").read_text(encoding="utf-8")
         assert f"history-days: {HISTORY_DAYS}" in config, entry["id"]
 
 
 def test_migrating_fixtures_have_an_effective_window(regenerated: Path) -> None:
     """A Migrating fixture has one commit outside the window and one inside it."""
-    for entry in ENTRIES:
+    for entry in SYNTHETIC:
         if not str(entry["id"]).endswith("/migrating-01"):
             continue
         rel = str(entry["id"]).removeprefix("synthetic/")
