@@ -20,7 +20,7 @@ are joined with blank lines at top level, never inside a list, quote, table or H
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 from conventiondrift.model import (
@@ -31,6 +31,7 @@ from conventiondrift.model import (
     Rule,
     RuleResult,
     SideResult,
+    Verdict,
 )
 from conventiondrift.render.escape import md_codeblock
 
@@ -50,6 +51,10 @@ _WARNING: Final = "⚠️"
 _INDENT: Final = "   "
 _FINDING_CASES: Final = frozenset({"made-stale-by-code", "stale-rule-added"})
 _WHY_LEAD: Final = "Agents treat this file as an instruction and will likely"
+_CONFIRMATION_HEADING: Final = "🧭 conventiondrift: this PR fixed {count} stale agent {noun}"
+"""AC-F5.3 heading. The user signs off the exact copy; keep the wording here, in one place."""
+_CONFIRMATION_AFTER: Final = "After this PR:  the rule is fixed"
+"""AC-F5.3 outcome line. The user may prefer "the rule now holds"; change it here only."""
 
 
 def _rules(count: int) -> str:
@@ -160,32 +165,47 @@ def _finding(rule_result: RuleResult, rule: Rule, head: SideResult) -> str:
     return md_codeblock(body)
 
 
-def _confirmation_parts(rule_result: RuleResult) -> tuple[Rule, SideResult] | None:
-    """The rule and its base side when ``rule_result`` is a case-3 confirmation, else ``None``.
+def _confirmation_parts(
+    rule_result: RuleResult,
+    head_by_line: Mapping[tuple[str, int], RuleResult],
+) -> tuple[Rule, SideResult] | None:
+    """The rule and its base side when ``rule_result`` is an AC-F5.3 fix, else ``None``.
 
-    A rule that was Stale at the comparison base and is not Stale at the PR head is the
-    PR's fix (AC-F5.3), whether the text changed (the head rule has a new identity, so only
-    the base rule survives here) or the code changed (both sides carry the rule). It is a
-    confirmation, not a warning: no ``⚠️`` entry and no annotation.
+    AC-F5.3 is explicit that the rule Holds at head: a rule Stale at base that lands on
+    Contested, Migrating, Insufficient data or Not verifiable is neither a finding nor a fix,
+    so it gets no entry and is not counted in the confirmation heading.
+
+    A text fix has no head side on the old rule's identity, so its replacement is found by
+    file and line; the fix counts only when that replacement Holds. A deleted rule (AC-E.10)
+    has no replacement and stays fixed. A warning finding is never a confirmation.
     """
+    if rule_result.case != "fixed" or rule_result.base is None:
+        return None
     rule = rule_result.head_rule or rule_result.base_rule
-    base = rule_result.base
-    if (
-        rule_result.case == "fixed"
-        and rule is not None
-        and base is not None
-        and not rule.ignored
-        and not rule.disabled
-        and rule_result.conflict_with_total == 0
-    ):
-        return rule, base
-    return None
+    if rule is None or rule.ignored or rule.disabled or rule_result.conflict_with_total != 0:
+        return None
+    if rule_result.head is not None:
+        if rule_result.head.verdict is not Verdict.HOLDS:
+            return None
+        return rule, rule_result.base
+    replacement = head_by_line.get((rule.file, rule.line))
+    if replacement is not None:
+        head_rule = replacement.head_rule
+        if (
+            head_rule is None
+            or head_rule.ignored
+            or head_rule.disabled
+            or replacement.head is None
+            or replacement.head.verdict is not Verdict.HOLDS
+        ):
+            return None
+    return rule, rule_result.base
 
 
 def _confirmation_heading(count: int) -> str:
     """The AC-F5.3 heading; it must contain the word "fixed"."""
     noun = "rule" if count == 1 else "rules"
-    return f"🧭 conventiondrift: this PR fixed {count} stale agent {noun}"
+    return _CONFIRMATION_HEADING.format(count=count, noun=noun)
 
 
 def _confirmation_lines(rule: Rule, base: SideResult) -> list[str]:
@@ -201,7 +221,7 @@ def _confirmation_lines(rule: Rule, base: SideResult) -> list[str]:
     return [
         f'{rule.file} line {rule.line}: "{rule.text}"',
         f"Before this PR: {before} {noun} {verb} {label}",
-        "After this PR:  the rule is fixed",
+        _CONFIRMATION_AFTER,
     ]
 
 
@@ -264,7 +284,14 @@ def render_comment(result: Result, *, previous_comment: bool) -> str | None:
     if result.mode != "compare":
         return None
     findings = [(r, *parts) for r in result.rule_results if (parts := _finding_parts(r))]
-    confirmations = [parts for r in result.rule_results if (parts := _confirmation_parts(r))]
+    head_by_line = {
+        (item.head_rule.file, item.head_rule.line): item
+        for item in result.rule_results
+        if item.head_rule is not None
+    }
+    confirmations = [
+        parts for item in result.rule_results if (parts := _confirmation_parts(item, head_by_line))
+    ]
     note = _conflict_note(result)
     if not findings and not confirmations:
         if not previous_comment:

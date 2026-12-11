@@ -111,9 +111,9 @@ def _result(
     )
 
 
-def _side(following: int, relevant: int) -> SideResult:
+def _side(following: int, relevant: int, verdict: Verdict = Verdict.STALE) -> SideResult:
     return SideResult(
-        verdict=Verdict.STALE,
+        verdict=verdict,
         sites=(),
         overall=Counts(following, relevant - following, relevant),
         recent=None,
@@ -478,10 +478,41 @@ def test_only_cases_one_and_two_are_findings(case: Case | None) -> None:
 
 
 def test_a_fixed_rule_is_a_confirmation_not_a_warning() -> None:
-    # AC-F5.3: a case-3 rule is shown under a "fixed" heading, never as a warning entry.
-    body = _body(_result([_finding(case="fixed")]))
+    # AC-F5.3: a rule Stale at base and Holds at head is a confirmation, never a warning.
+    fixed = _finding(case="fixed", base=_side(2, 20), head=_side(18, 20, Verdict.HOLDS))
+    body = _body(_result([fixed]))
     assert "fixed 1 stale agent rule" in body
     assert "⚠️" not in body
+
+
+@pytest.mark.parametrize(
+    "verdict", [Verdict.CONTESTED, Verdict.MIGRATING, Verdict.INSUFFICIENT, Verdict.NOT_VERIFIABLE]
+)
+def test_a_base_stale_rule_that_does_not_hold_is_not_a_fix(verdict: Verdict) -> None:
+    # AC-F5.3 names Holds: any other head verdict is neither a finding nor a fix.
+    not_fixed = _finding(case="fixed", base=_side(2, 20), head=_side(2, 20, verdict))
+    result = _result([not_fixed])
+    assert render_comment(result, previous_comment=False) is None
+    body = _body(result, previous=True)
+    assert "fixed" not in body.lower()
+    assert "⚠️" not in body
+
+
+def test_ignored_disabled_and_conflicting_fixed_rules_have_no_confirmation() -> None:
+    cases = [
+        _finding(case="fixed", rule=_rule(ignored=True)),
+        _finding(case="fixed", rule=_rule(disabled=True)),
+        _finding(case="fixed", conflict_with=("CLAUDE.md:9",), conflict_total=1),
+    ]
+    for item in cases:
+        assert render_comment(_result([item]), previous_comment=False) is None
+
+
+def test_count_line_is_last_for_confirmation_only_and_mixed_bodies() -> None:
+    fixed = _finding(case="fixed", base=_side(2, 20), head=_side(18, 20, Verdict.HOLDS))
+    for results in ([fixed], [fixed, _finding()]):
+        last = [line for line in _body(_result(results)).splitlines() if line][-1]
+        assert COUNT_LINE.fullmatch(last)
 
 
 def test_ignored_disabled_and_conflicting_rules_have_no_entry() -> None:

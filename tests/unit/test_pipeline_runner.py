@@ -45,7 +45,6 @@ from conventiondrift.rules.mapping import RuleExtractor
 
 SHA_BASE = "a" * 40
 SHA_HEAD = "b" * 40
-SHA_MERGE = "c" * 40
 WHEN = datetime(2026, 11, 12, 15, 4, 5, tzinfo=UTC)
 
 CONFIG = b"version: 1\nfail-on: none\n"
