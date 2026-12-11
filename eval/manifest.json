@@ -317,7 +317,7 @@
           "checker": null,
           "expected": "Not verifiable",
           "file": "AGENTS.md",
-          "rule_text": "httpx is better than requests."
+          "rule_text": "Use an async HTTP client."
         }
       ],
       "mode": "scan",
@@ -517,7 +517,7 @@
           "checker": null,
           "expected": "Not verifiable",
           "file": "AGENTS.md",
-          "rule_text": "Print never in library code."
+          "rule_text": "Use logging or print."
         }
       ],
       "mode": "scan",
@@ -1223,7 +1223,7 @@
           "checker": null,
           "expected": "Not verifiable",
           "file": "AGENTS.md",
-          "rule_text": "Log messages are f-strings."
+          "rule_text": "Use f-strings in log messages."
         }
       ],
       "mode": "scan",
@@ -1423,7 +1423,7 @@
           "checker": null,
           "expected": "Not verifiable",
           "file": "AGENTS.md",
-          "rule_text": "pytest or unittest."
+          "rule_text": "Use pytest or unittest."
         }
       ],
       "mode": "scan",

@@ -1,3 +1,3 @@
 # Agent instructions
 
-- pytest or unittest.
+- Use pytest or unittest.

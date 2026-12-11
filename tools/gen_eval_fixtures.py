@@ -317,7 +317,7 @@ def _fixtures() -> tuple[Fixture, ...]:
             {"src/app.py": _logging_mixed(4, 6)},
             {"src/app.py": _logging_mixed(4, 6)},
             {"src/app.py": _logging_mixed(1, 1)},
-            "Print never in library code.",
+            "Use logging or print.",
             {"src/app.py": _print_calls(2)},
         ),
         (
@@ -331,7 +331,7 @@ def _fixtures() -> tuple[Fixture, ...]:
             {"src/app.py": _requests_mixed(4, 6)},
             {"src/app.py": _requests_mixed(4, 6)},
             {"src/app.py": _requests_mixed(1, 1)},
-            "httpx is better than requests.",
+            "Use an async HTTP client.",
             {"src/app.py": _requests_calls(2)},
         ),
         (
@@ -345,7 +345,7 @@ def _fixtures() -> tuple[Fixture, ...]:
             {"tests/test_app.py": _test_framework_mixed(4, 6)},
             {"tests/test_app.py": _test_framework_mixed(4, 6)},
             {"tests/test_app.py": _test_framework_mixed(1, 1)},
-            "pytest or unittest.",
+            "Use pytest or unittest.",
             {"tests/test_app.py": _pytest_functions(2)},
         ),
         (
@@ -373,7 +373,7 @@ def _fixtures() -> tuple[Fixture, ...]:
             {"src/app.py": _string_format_mixed(4, 6)},
             {"src/app.py": _string_format_mixed(4, 6)},
             {"src/app.py": _string_format_mixed(1, 1)},
-            "Log messages are f-strings.",
+            "Use f-strings in log messages.",
             {"src/app.py": _fstring_labels(2)},
         ),
         (

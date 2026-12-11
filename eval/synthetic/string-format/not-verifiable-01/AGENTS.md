@@ -1,3 +1,3 @@
 # Agent instructions
 
-- Log messages are f-strings.
+- Use f-strings in log messages.

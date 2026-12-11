@@ -1,3 +1,3 @@
 # Agent instructions
 
-- Print never in library code.
+- Use logging or print.

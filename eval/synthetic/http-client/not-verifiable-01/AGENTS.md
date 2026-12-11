@@ -1,3 +1,3 @@
 # Agent instructions
 
-- httpx is better than requests.
+- Use an async HTTP client.
