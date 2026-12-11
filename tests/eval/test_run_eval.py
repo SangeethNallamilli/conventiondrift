@@ -276,3 +276,236 @@ def test_missing_fixture_is_a_defect(tmp_path: Path) -> None:
     assert status == 2
     assert runner.calls == []
     assert any("does not exist" in item["detail"] for item in document["defects"])
+
+
+def _stale_grid(tmp_path: Path, recovered: int) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """20 Stale-labelled synthetic fixtures; only the first ``recovered`` get Stale.
+
+    A few recovered fixtures carry a second Stale label so the combined Stale
+    count stays at 20 and only the recall floor decides the gate.
+    """
+    extra = 20 - recovered
+    entries = [
+        entry(
+            tmp_path,
+            index,
+            [label(f"rule {index}")]
+            + ([label(f"rule {index} second")] if index < recovered and index < extra else []),
+        )
+        for index in range(20)
+    ]
+    verdicts = {f"rule {index}": "Holds" for index in range(recovered, 20)}
+    return entries, verdicts
+
+
+def test_recall_at_65_percent_fails_with_recall_floor(tmp_path: Path) -> None:
+    """13 of 20 synthetic Stale fixtures is 65%, below the 70% AC-N1.3 floor."""
+    entries, verdicts = _stale_grid(tmp_path, recovered=13)
+    document, status = evaluate(tmp_path, entries, fake_runner(verdicts=verdicts))
+
+    assert status == 1
+    assert document["gate"]["passed"] is False
+    recall = document["metrics"]["recall"]["synthetic"]
+    assert recall["stale_fixtures"] == 20
+    assert recall["recovered"] == 13
+    assert recall["recall_percent"] == 65.0
+    assert failure_codes(document) == {"recall_floor"}
+
+
+def test_recall_at_70_percent_passes(tmp_path: Path) -> None:
+    """14 of 20 synthetic Stale fixtures is exactly 70%, which clears the floor."""
+    entries, verdicts = _stale_grid(tmp_path, recovered=14)
+    document, status = evaluate(tmp_path, entries, fake_runner(verdicts=verdicts))
+
+    assert status == 0
+    assert document["gate"]["passed"] is True
+    assert document["gate"]["failures"] == []
+    recall = document["metrics"]["recall"]["synthetic"]
+    assert recall["stale_fixtures"] == 20
+    assert recall["recovered"] == 14
+    assert recall["recall_percent"] == 70.0
+
+
+def test_zero_stale_fixtures_fails_closed(tmp_path: Path) -> None:
+    """20 non-Stale fixtures give a zero recall denominator, which must fail, not pass."""
+    entries = [
+        entry(tmp_path, index, [label(f"holds {index}", expected="Holds")]) for index in range(20)
+    ]
+    document, status = evaluate(tmp_path, entries, fake_runner())
+
+    assert status == 1
+    assert document["gate"]["passed"] is False
+    recall = document["metrics"]["recall"]["synthetic"]
+    assert recall["stale_fixtures"] == 0
+    assert recall["recovered"] == 0
+    assert recall["recall_percent"] is None
+    assert recall["label_recall_percent"] is None
+    assert "recall_floor" in failure_codes(document)
+
+
+def test_whitespace_and_line_wrapping_normalise_to_one_key(tmp_path: Path) -> None:
+    """A wrapped, multi-space rule still matches a label written on one line."""
+    text = "Use logging, not print."
+    entries = [entry(tmp_path, 0, [label(text)])]
+
+    def run(item: dict[str, Any], _target: Path) -> dict[str, Any]:
+        wrapped = {**item["labels"][0], "rule_text": "Use  logging,\nnot   print."}
+        return {"internal_errors": [], "rules": [rule(wrapped, "Stale")]}
+
+    document, _status = evaluate(tmp_path, entries, run)
+
+    assert document["defects"] == []
+    assert document["entries"][0]["labels"][0]["correct"] is True
+
+
+def test_whitespace_variants_cannot_stand_as_two_labels(tmp_path: Path) -> None:
+    """Two labels differing only in spacing collapse to one key and are rejected."""
+    entries = [
+        entry(
+            tmp_path,
+            0,
+            [label("Use logging, not print."), label("Use  logging,\nnot print.")],
+        )
+    ]
+    runner = fake_runner()
+
+    document, status = evaluate(tmp_path, entries, runner)
+
+    assert status == 2
+    assert runner.calls == []
+    assert any("duplicates another label key" in item["detail"] for item in document["defects"])
+
+
+def test_one_word_difference_does_not_match(tmp_path: Path) -> None:
+    """A one-word difference is a different rule in both matching directions."""
+    report_side = tmp_path / "report-side"
+    label_side = tmp_path / "label-side"
+    report_side.mkdir()
+    label_side.mkdir()
+
+    text = "Use logging, not print."
+    entries = [entry(report_side, 0, [label(text)])]
+    extra = rule({**entries[0]["labels"][0], "rule_text": "Use logging, not logging."}, "Stale")
+    document, status = evaluate(report_side, entries, fake_runner(extras=[extra]))
+
+    assert status == 2
+    assert any(
+        item["kind"] == "unmatched_report_rule" and item["rule_text"] == "Use logging, not logging."
+        for item in document["defects"]
+    )
+
+    entries = [entry(label_side, 0, [label("Use logging, not printing.")])]
+
+    def run(item: dict[str, Any], _target: Path) -> dict[str, Any]:
+        altered = {**item["labels"][0], "rule_text": text}
+        return {"internal_errors": [], "rules": [rule(altered, "Stale")]}
+
+    document, status = evaluate(label_side, entries, run)
+
+    assert status == 2
+    assert any(
+        item["kind"] == "unused_label" and item["rule_text"] == "Use logging, not printing."
+        for item in document["defects"]
+    )
+
+
+def test_duplicate_report_rule_is_a_defect_and_counted_once(tmp_path: Path) -> None:
+    """An identical rule emitted twice is a defect and is not two correct Stale verdicts."""
+    entries = [entry(tmp_path, 0, [label("stable rule")])]
+    duplicate = rule(entries[0]["labels"][0], "Stale")
+    document, status = evaluate(tmp_path, entries, fake_runner(extras=[duplicate]))
+
+    assert status == 2
+    assert document["gate"]["passed"] is False
+    entry_out = document["entries"][0]
+    assert entry_out["duplicate_report_rules"] == [
+        {
+            "checker": "logging",
+            "file": "AGENTS.md",
+            "rule_text": "stable rule",
+            "verdict": "Stale",
+        }
+    ]
+    assert entry_out["stale_verdicts"] == 2
+    assert entry_out["correct_stale_verdicts"] == 1
+    assert {item["kind"] for item in document["defects"]} == {"duplicate_report_rule"}
+
+
+def test_nested_instruction_paths_do_not_collide_by_basename(tmp_path: Path) -> None:
+    """Root and sub/AGENTS.md are different labels even when their rule text is identical."""
+    text = "Use logging, not print."
+    labels = [
+        label(text, file="AGENTS.md", expected="Stale"),
+        label(text, file="sub/AGENTS.md", expected="Holds"),
+    ]
+    entries = [entry(tmp_path, 0, labels)]
+
+    def run(item: dict[str, Any], _target: Path) -> dict[str, Any]:
+        rules = [
+            rule(item_label, "Stale" if item_label["file"] == "AGENTS.md" else "Holds")
+            for item_label in item["labels"]
+        ]
+        return {"internal_errors": [], "rules": rules}
+
+    document, status = evaluate(tmp_path, entries, run)
+
+    assert status == 1  # one Stale verdict is below the validity floor, not a defect
+    assert document["defects"] == []
+    entry_out = document["entries"][0]
+    assert {item["file"]: item["correct"] for item in entry_out["labels"]} == {
+        "AGENTS.md": True,
+        "sub/AGENTS.md": True,
+    }
+    assert entry_out["unmatched_report_rules"] == []
+    assert entry_out["unused_labels"] == []
+
+
+def test_checkout_only_does_not_clone_without_allow_clone(
+    tmp_path: Path, monkeypatch: Any, capsys: Any
+) -> None:
+    """A real entry through --checkout-only reports the missing checkout and runs no git."""
+    real = {
+        "id": "real/example/repo",
+        "kind": "real",
+        "mode": "scan",
+        "url": "https://example.invalid/repo.git",
+        "sha": "a" * 40,
+        "instruction_files": ["AGENTS.md"],
+        "labels": [label("Use logging, not print.")],
+        "label_provenance": {
+            "labeled_by": "test",
+            "labeled_at": "2026-12-11",
+            "blind": True,
+            "method": "fixed labels for the harness test",
+        },
+    }
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"schema_version": 1, "entries": [real]}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    calls: list[tuple[str, ...]] = []
+
+    def forbidden_git(args: list[str], *, cwd: Path | None = None) -> Any:
+        calls.append(tuple(args))
+        raise AssertionError("git must not run without --allow-clone")
+
+    monkeypatch.setattr(run_eval, "_git", forbidden_git)
+    work_dir = tmp_path / "checkouts"
+
+    status = run_eval.main(
+        [
+            "--checkout-only",
+            "--manifest",
+            str(manifest),
+            "--work-dir",
+            str(work_dir),
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert status == 1
+    assert calls == []
+    assert "checkout missing; pass --allow-clone to create it" in out
+    assert "checkout ready" not in out
+    assert not work_dir.exists()
