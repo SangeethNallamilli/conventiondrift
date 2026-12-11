@@ -25,7 +25,29 @@ snapshot.
 
    Snapshot date 2026-12-11. The ten raw responses are committed under
    `eval/real/snapshot/` and their SHA-256 digests are recorded in
-   `selection.json` (`page_sha256`, `combined_sha256`).
+   `selection.json` (`page_sha256`, `combined_sha256`). `page_sha256` digests
+   the compact JSON of each page, not the bytes of the committed file:
+   `hashlib.sha256(json.dumps(page, separators=(",", ":"), sort_keys=True).encode())`.
+   `combined_sha256` is the SHA-256 of the ten hex digests concatenated with no
+   separator. Reproduce both:
+
+   ```sh
+   python3 - <<'PY'
+   import hashlib, json
+   from pathlib import Path
+
+   selection = json.loads(Path("eval/real/selection.json").read_text())
+   for index, want in enumerate(selection["page_sha256"], 1):
+       page = json.loads(Path(f"eval/real/snapshot/page-{index:02d}.json").read_text())
+       got = hashlib.sha256(
+           json.dumps(page, separators=(",", ":"), sort_keys=True).encode()
+       ).hexdigest()
+       assert got == want, (index, got, want)
+   combined = hashlib.sha256("".join(selection["page_sha256"]).encode()).hexdigest()
+   assert combined == selection["combined_sha256"], combined
+   print("all page and combined digests match")
+   PY
+   ```
 
 2. Walk the ranked list (stars descending) and keep the first 30 that pass
    every gate, in order:
@@ -152,6 +174,33 @@ construction, 12 map to a checker but have fewer than five measurable sites,
 one Holds and one is Contested. The floors and the selection were not changed,
 and no label was adjusted after the run.
 
+Per-repository shortfalls against the >= 2 floor, in one place:
+
+| Repository | Labels |
+|---|---:|
+| `github/spec-kit` | 1 |
+| `usestrix/strix` | 1 |
+| `google-research/timesfm` | 0 |
+| `Usagi-org/ai-goofish-monitor` | 0 |
+
+The two zero-label repositories stay in the 27-repository denominator and count
+as 0, so the per-repository floor is 23 of 27, not 23 of 25.
+
+### The B floors are enforced in code
+
+`tools/run_eval.py` applies the four B floors in addition to AC-N1.2/N1.3 and
+publishes the counts under `gate.real_set`. The denominator is
+`selection.json` minus `labels/audit-3.json`: 27 blind repositories, with a
+selected repository that carries no label counted as 0 rather than dropped.
+The failure codes are `real_labels_total_floor`, `real_stale_labels_floor`,
+`real_stale_repos_floor` and `real_labels_per_repo_floor`. The check is not
+part of the required `ci` job because the full run needs the 30 clones; the
+command is:
+
+```sh
+python3 tools/run_eval.py --manifest eval/manifest.json --allow-clone --json
+```
+
 Real-entry Stale precision is **not computable**: the run produced 0 real Stale
 verdicts, so there is no denominator. The output records
 `metrics.precision.real.precision_percent: null` and
@@ -173,10 +222,10 @@ limitation, not a post-hoc exclusion for a bad result.
 
 One run error remains: `nextlevelbuilder/ui-ux-pro-max-skill` exits 3 with a
 `history` component error on a full clone, so its 9 labels are not evaluated
-and the output reports 24 real entries. The harness gate is
-`passed: false` with `failures: []` because of that run error. The AC floors
-themselves pass on the synthetic set; the four pre-registered B floors above
-are the published miss.
+and the output reports 24 real entries. The exit 3 is recorded as a defect on
+CON-33 and is not fixed in this PR. The run error sets `passed: false` on its
+own; separately, the three B floors above are now encoded in the gate and fail
+with their named codes. The AC floors themselves pass on the synthetic set.
 
 ## Per-repository rule counts
 
@@ -215,5 +264,7 @@ metrics.
 | wshobson/agents | 17 | 3 | 3 | 14 | 3 | 0 |
 | **Total** | **292** | **14** | **12** | **278** | **12** | **2** |
 
-The frozen selection record is the tree at commit `89866f1`; no committed
-document cites the earlier, sign-off-only rewrite identity.
+The frozen selection record is `eval/real/selection.json` at this head. Its
+content is unchanged since `010ccc2`, the post-rebase equivalent of the
+pre-rebase `89866f1`: `git diff 010ccc2 HEAD -- eval/real/selection.json` is
+empty. No committed document cites the earlier, sign-off-only rewrite identity.

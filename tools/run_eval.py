@@ -357,9 +357,12 @@ def prepare_entry(entry: Mapping[str, Any], target: Path, *, allow_clone: bool) 
         fetched = _git(["fetch", "--quiet", "origin", sha], cwd=target)
         if fetched.returncode != 0 and _git(["fetch", "--quiet", "origin"], cwd=target).returncode:
             raise RunFailure("git fetch failed")
-        switched = _git(["checkout", "--quiet", "--detach", sha], cwd=target)
-        if switched.returncode != 0:
-            raise RunFailure("git checkout of the pinned SHA failed")
+    # A ``--no-checkout`` clone can already point HEAD at the pinned SHA while
+    # the working tree is empty, so materialise the tree even when HEAD matches.
+    # The checkout is idempotent for a clean checkout that is already there.
+    switched = _git(["checkout", "--quiet", "--detach", sha], cwd=target)
+    if switched.returncode != 0:
+        raise RunFailure("git checkout of the pinned SHA failed")
     if _head_sha(target) != sha:
         raise RunFailure("checkout does not match the pinned SHA")
 

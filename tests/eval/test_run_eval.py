@@ -13,6 +13,8 @@ from typing import Any
 
 import pytest
 
+from fixtures.gitrepo import GitRepo
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULE_PATH = REPO_ROOT / "tools" / "run_eval.py"
 
@@ -700,3 +702,34 @@ def test_real_entries_without_the_selection_record_are_a_defect(tmp_path: Path) 
     assert status == 2
     assert document["gate"]["passed"] is False
     assert any(item["kind"] == "real_set_record_missing" for item in document["defects"])
+
+
+def test_prepare_entry_materialises_a_no_checkout_clone_at_the_pinned_sha(
+    tmp_path: Path,
+) -> None:
+    """A clone whose HEAD already equals the pin still gets its working tree checked out.
+
+    ``git clone --no-checkout`` leaves an empty working tree while HEAD points at
+    the default-branch tip. When the pinned SHA happened to be that tip, the old
+    routine skipped the checkout and scanned an empty repository.
+    """
+    source = GitRepo.init(tmp_path / "source")
+    sha = source.commit_files(
+        "c1", {"AGENTS.md": "Use logging, not print.\n"}, date="2026-01-01T00:00:00+00:00"
+    )
+    target = tmp_path / "checkouts" / "real" / "example" / "repo"
+    target.parent.mkdir(parents=True)
+    source.git("clone", "--quiet", "--no-checkout", str(source.path), str(target))
+    entry = {
+        "kind": "real",
+        "id": "real/example/repo",
+        "url": str(source.path),
+        "sha": sha,
+    }
+    assert not (target / "AGENTS.md").exists()
+
+    run_eval.prepare_entry(entry, target, allow_clone=True)
+    run_eval.prepare_entry(entry, target, allow_clone=True)
+
+    assert (target / "AGENTS.md").read_text(encoding="utf-8") == "Use logging, not print.\n"
+    assert run_eval._head_sha(target) == sha
