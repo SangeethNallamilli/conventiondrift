@@ -155,9 +155,10 @@ and field it came from.
 
 ## Published result
 
-The labels were committed at `063f7e6` before the tool was run. The run wrote
-`eval/output.json` at that commit (`manifest_sha256`
-`a475ada4179df4bba1a00f1fe87104d7951be77bc0212e9e1389f0aec00bd0dc`).
+The labels were committed at `063f7e6` before the tool was run. The
+published `eval/output.json` is the run at `1a01809`; its `manifest_sha256`
+`a475ada4179df4bba1a00f1fe87104d7951be77bc0212e9e1389f0aec00bd0dc` matches
+the manifest that holds those labels.
 
 | Floor | Required | Measured | Result |
 |---|---:|---:|---|
