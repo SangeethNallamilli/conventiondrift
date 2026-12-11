@@ -30,14 +30,14 @@ run_eval = _load_module()
 def label(
     text: str,
     *,
-    checker: str = "logging",
+    checker: str | None = "logging",
     file: str = "AGENTS.md",
     expected: str = "Stale",
-) -> dict[str, str]:
+) -> dict[str, Any]:
     return {"checker": checker, "file": file, "rule_text": text, "expected": expected}
 
 
-def entry(tmp: Path, index: int, labels: list[dict[str, str]]) -> dict[str, Any]:
+def entry(tmp: Path, index: int, labels: list[dict[str, Any]]) -> dict[str, Any]:
     identifier = f"synthetic/fixture-{index:03d}"
     relative = f"fixtures/fixture-{index:03d}"
     (tmp / relative).mkdir(parents=True, exist_ok=True)
@@ -57,7 +57,7 @@ def entry(tmp: Path, index: int, labels: list[dict[str, str]]) -> dict[str, Any]
     }
 
 
-def rule(item: dict[str, str], verdict: str) -> dict[str, Any]:
+def rule(item: dict[str, Any], verdict: str) -> dict[str, Any]:
     return {
         "id": f"rule-{item['checker']}-{item['file']}-{item['rule_text']}",
         "file": item["file"],
@@ -458,6 +458,34 @@ def test_nested_instruction_paths_do_not_collide_by_basename(tmp_path: Path) -> 
     }
     assert entry_out["unmatched_report_rules"] == []
     assert entry_out["unused_labels"] == []
+
+
+def test_ambiguous_label_matches_by_file_and_text_and_stays_null(tmp_path: Path) -> None:
+    """The A1 ambiguous rule (http-client vs test-framework) is accepted, never guessed."""
+    real = json.loads((REPO_ROOT / "eval" / "manifest.json").read_text(encoding="utf-8"))
+    ambiguous = next(item for item in real["entries"] if item["id"] == "synthetic/n1-5/ambiguous")
+    assert ambiguous["labels"][0]["checker"] is None
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps({"schema_version": 1, "entries": [ambiguous]}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    document, status = run_eval.evaluate(
+        manifest,
+        runner=fake_runner(),
+        repo_root=REPO_ROOT,
+        work_dir=tmp_path / "checkouts",
+    )
+
+    assert document["defects"] == []
+    assert document["run_errors"] == []
+    entry_out = document["entries"][0]
+    label_out = entry_out["labels"][0]
+    assert label_out["checker"] is None
+    assert label_out["correct"] is True
+    assert document["metrics"]["ambiguous"] == {"labels": 1, "entries": 1}
+    assert status == 1  # floors, not a defect
 
 
 def test_checkout_only_does_not_clone_without_allow_clone(

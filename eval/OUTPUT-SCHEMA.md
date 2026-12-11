@@ -62,14 +62,18 @@ A defect takes precedence over a numeric failure.
 | `labels` | list of label objects | Blind labels, matched exactly as described below. |
 | `label_provenance` | object | `labeled_by`, `labeled_at`, `method` strings and `blind: true`. |
 
-A label object has `checker` (one of the eight checker ids), `file` (instruction file
-path), `rule_text` (the sentence, compared whitespace-normalised), and `expected` (one of
-the six verdict strings).
+A label object has `checker` (one of the eight checker ids, or null when the rule maps
+ambiguously to more than one checker and no single id can be written), `file`
+(instruction file path), `rule_text` (the sentence, compared whitespace-normalised), and
+`expected` (one of the six verdict strings).
 
 A report rule matches a label exactly on `(checker, file, whitespace-normalised rule
-text)`. A report rule with no label is an `unmatched_report_rule` defect; a label with no
-report rule is an `unused_label` defect. Neither is skipped. More than one report rule
-with the same key is a `duplicate_report_rule` defect and those rows are not matched.
+text)`. A label with `checker: null` has no single checker to assert, so it matches on
+`(file, whitespace-normalised rule text)` alone. The label stays null in the output and
+is counted under `metrics.ambiguous`; the harness never guesses a checker for it. A
+report rule with no label is an `unmatched_report_rule` defect; a label with no report
+rule is an `unused_label` defect. Neither is skipped. More than one report rule with the
+same key is a `duplicate_report_rule` defect and those rows are not matched.
 
 ## Output object
 
@@ -99,7 +103,7 @@ with the same key is a `duplicate_report_rule` defect and those rows are not mat
 | Field | Type | Meaning |
 |---|---|---|
 | `id`, `kind`, `mode` | strings | Copied from the manifest. |
-| `labels` | list | One per declared label that had a matching rule: `checker`, `file`, `rule_text`, `expected`, `actual`, `correct`. |
+| `labels` | list | One per declared label that had a matching rule: `checker` (null for an ambiguous label), `file`, `rule_text`, `expected`, `actual`, `correct`. |
 | `unmatched_report_rules` | list | `checker`, `file`, `rule_text`, `verdict` for rules with no label. |
 | `unused_labels` | list | `checker`, `file`, `rule_text`, `expected` for labels with no rule. |
 | `duplicate_report_rules` | list | Keys reported more than once by the tool. |
@@ -129,6 +133,14 @@ transparency:
 | `stale_labels`, `recovered_labels` | The same figure counted per label, for diagnosis only. |
 | `label_recall_percent` | `100 * recovered_labels / stale_labels`, rounded to 6 decimals. |
 
+`ambiguous` reports how many matched labels relied on text-only matching because their
+`checker` is null:
+
+| Field | Meaning |
+|---|---|
+| `labels` | Matched labels whose `checker` is null. |
+| `entries` | Entries with at least one such label. |
+
 ### `gate`
 
 `floors` repeats the constants: combined `Stale` verdicts >= 20, synthetic
@@ -143,7 +155,8 @@ so a boundary cannot drift through a float.
 ### Defect objects
 
 Common fields are `entry` (id or null), `kind`, and a `detail` for manifest defects.
-Rule defects add `checker`, `file`, `rule_text` and `verdict`/`expected` where relevant.
+Rule defects add `checker` (a checker id or null), `file`, `rule_text` and
+`verdict`/`expected` where relevant.
 Kinds: `manifest_defect`, `unmatched_report_rule`, `unused_label`,
 `duplicate_report_rule`.
 

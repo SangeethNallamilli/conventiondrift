@@ -204,7 +204,7 @@ def _entry_problems(entry: Mapping[str, Any], *, repo_root: Path | None = None) 
     if not isinstance(labels, list) or not labels:
         problems.append("labels must be a non-empty list")
         labels = []
-    keys: set[tuple[str, str, str]] = set()
+    keys: set[tuple[str | None, str, str]] = set()
     for index, label in enumerate(labels):
         where = f"labels[{index}]"
         if not isinstance(label, Mapping):
@@ -214,8 +214,8 @@ def _entry_problems(entry: Mapping[str, Any], *, repo_root: Path | None = None) 
         file_name = label.get("file")
         rule_text = label.get("rule_text")
         expected = label.get("expected")
-        if checker not in CHECKERS:
-            problems.append(f"{where}.checker is not one of the eight checker ids")
+        if checker is not None and checker not in CHECKERS:
+            problems.append(f"{where}.checker must be one of the eight checker ids or null")
         if not isinstance(file_name, str) or not file_name or Path(file_name).is_absolute():
             problems.append(f"{where}.file must be a relative path")
         elif isinstance(files, list) and file_name not in files:
@@ -224,7 +224,11 @@ def _entry_problems(entry: Mapping[str, Any], *, repo_root: Path | None = None) 
             problems.append(f"{where}.rule_text must be a non-empty string")
         if expected not in VERDICTS:
             problems.append(f"{where}.expected is not one of the six verdicts")
-        if all(isinstance(value, str) for value in (checker, file_name, rule_text)):
+        if (
+            (checker is None or isinstance(checker, str))
+            and isinstance(file_name, str)
+            and isinstance(rule_text, str)
+        ):
             key = (checker, file_name, _norm(rule_text))
             if key in keys:
                 problems.append(f"{where} duplicates another label key")
@@ -400,13 +404,13 @@ def scan_runner(repo_root: Path) -> Runner:
     return run
 
 
-def report_rules(report: Mapping[str, Any]) -> list[dict[str, str]]:
+def report_rules(report: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The report's rules as comparison rows; a malformed report fails the run."""
     if not isinstance(report, Mapping) or not isinstance(report.get("rules"), list):
         raise RunFailure("the report has no rules list")
     if report.get("internal_errors"):
         raise RunFailure("the tool reported internal errors")
-    rows: list[dict[str, str]] = []
+    rows: list[dict[str, Any]] = []
     for rule in report["rules"]:
         if not isinstance(rule, Mapping):
             raise RunFailure("a report rule is not an object")
@@ -414,7 +418,7 @@ def report_rules(report: Mapping[str, Any]) -> list[dict[str, str]]:
         file_name = rule.get("file")
         text = rule.get("text")
         head = rule.get("head")
-        if not isinstance(checker, str) or checker not in CHECKERS:
+        if checker is not None and (not isinstance(checker, str) or checker not in CHECKERS):
             raise RunFailure("a report rule has an unknown checker")
         if not isinstance(file_name, str) or not file_name:
             raise RunFailure("a report rule has no file")
@@ -433,24 +437,29 @@ def report_rules(report: Mapping[str, Any]) -> list[dict[str, str]]:
     return rows
 
 
-def _key(checker: str, file_name: str, rule_text: str) -> tuple[str, str, str]:
+def _key(checker: str | None, file_name: str, rule_text: str) -> tuple[str | None, str, str]:
     return (checker, file_name, _norm(rule_text))
 
 
 def match_entry(entry: Mapping[str, Any], report: Mapping[str, Any]) -> dict[str, Any]:
     """Compare one report against one entry's labels; defects never get skipped."""
     rows = report_rules(report)
-    by_rule: dict[tuple[str, str, str], list[dict[str, str]]] = defaultdict(list)
+    by_rule: dict[tuple[str | None, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         by_rule[_key(row["checker"], row["file"], row["rule_text"])].append(row)
-    by_label: dict[tuple[str, str, str], list[Mapping[str, Any]]] = defaultdict(list)
+    by_label: dict[tuple[str | None, str, str], list[Mapping[str, Any]]] = defaultdict(list)
     for label in entry["labels"]:
-        by_label[_key(str(label["checker"]), str(label["file"]), str(label["rule_text"]))].append(
-            label
-        )
+        checker = label["checker"]
+        by_label[
+            _key(
+                checker if checker is None else str(checker),
+                str(label["file"]),
+                str(label["rule_text"]),
+            )
+        ].append(label)
 
-    unmatched: list[dict[str, str]] = []
-    duplicate_rules: list[dict[str, str]] = []
+    unmatched: list[dict[str, Any]] = []
+    duplicate_rules: list[dict[str, Any]] = []
     for key, found_rows in by_rule.items():
         if len(found_rows) > 1:
             duplicate_rules.append(
@@ -473,7 +482,7 @@ def match_entry(entry: Mapping[str, Any], report: Mapping[str, Any]) -> dict[str
                 )
 
     labels_out: list[dict[str, Any]] = []
-    unused: list[dict[str, str]] = []
+    unused: list[dict[str, Any]] = []
     for key, found_labels in by_label.items():
         for label in found_labels:
             found_rows = by_rule.get(key, [])
@@ -499,10 +508,12 @@ def match_entry(entry: Mapping[str, Any], report: Mapping[str, Any]) -> dict[str
                 }
             )
 
-    labels_out.sort(key=lambda item: (item["checker"], item["file"], item["rule_text"]))
-    unmatched.sort(key=lambda item: (item["checker"], item["file"], item["rule_text"]))
-    unused.sort(key=lambda item: (item["checker"], item["file"], item["rule_text"]))
-    duplicate_rules.sort(key=lambda item: (item["checker"], item["file"], item["rule_text"]))
+    labels_out.sort(key=lambda item: (str(item["checker"] or ""), item["file"], item["rule_text"]))
+    unmatched.sort(key=lambda item: (str(item["checker"] or ""), item["file"], item["rule_text"]))
+    unused.sort(key=lambda item: (str(item["checker"] or ""), item["file"], item["rule_text"]))
+    duplicate_rules.sort(
+        key=lambda item: (str(item["checker"] or ""), item["file"], item["rule_text"])
+    )
 
     stale_verdicts = sum(1 for row in rows if row["verdict"] == "Stale")
     correct_stale = sum(
@@ -564,6 +575,12 @@ def compute_metrics(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     recovered = sum(1 for result in results if result["_synthetic_stale_recovered"])
     stale_labels = sum(int(result["_stale_label_count"]) for result in results)
     recovered_labels = sum(int(result["_stale_label_hits"]) for result in results)
+    ambiguous_labels = sum(
+        1 for result in results for label in result["labels"] if label["checker"] is None
+    )
+    ambiguous_entries = sum(
+        1 for result in results if any(label["checker"] is None for label in result["labels"])
+    )
     return {
         "precision": buckets,
         "recall": {
@@ -575,6 +592,10 @@ def compute_metrics(results: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 "recovered_labels": recovered_labels,
                 "label_recall_percent": _percent(recovered_labels, stale_labels),
             }
+        },
+        "ambiguous": {
+            "labels": ambiguous_labels,
+            "entries": ambiguous_entries,
         },
     }
 
@@ -838,6 +859,9 @@ def human_summary(document: Mapping[str, Any], status: int, out: str | None) -> 
         f"{recall['recovered']}/{recall['stale_fixtures']} fixtures "
         f"= {_fmt_percent(recall['recall_percent'])} "
         f"({recall['recovered_labels']}/{recall['stale_labels']} labels)",
+        "Ambiguous labels: "
+        f"{metrics['ambiguous']['labels']} in {metrics['ambiguous']['entries']} entries "
+        "(matched on file and rule text only)",
     ]
     for failure in document["gate"]["failures"]:
         lines.append(
