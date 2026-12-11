@@ -43,3 +43,23 @@ recorded as a judgement call and, if the tool differs, as a defect.
 
 To be recorded per repository as labels lands. The PR body carries the same
 table: repository, rules labelled, verdict distribution, judgement calls.
+
+## Early yield probe (not labels)
+
+Read the instruction files of the first five ranked repositories at their pinned
+SHAs and applied each checker's `match_rule` semantics to their directive
+sentences. This is a probe of the rule surface, not a label set: it assigns no
+verdicts.
+
+- The only checker-mappable code-convention sentence is TheAlgorithms/Python's
+  "annotate every function parameter and return value with type hints"
+  (`type_hints`). last30days-skill names `pytest` only inside a CI command line.
+- None of the five states a logging/print, HTTP-client, string-format,
+  package-manager choice, money or exception rule.
+- The rest is process, review, repository-layout or architecture guidance,
+  which is Not verifiable by construction.
+
+If the remaining twenty-five look like this, the pre-registered 20-Stale floor
+will fail on the real-repo set. That is a population finding about repositories
+that carry a root `AGENTS.md`, not a labelling problem, and the floors and
+selection stay unchanged.
