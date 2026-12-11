@@ -1,0 +1,511 @@
+{
+  "entries": [
+    {
+      "id": "synthetic/exceptions/holds-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "exceptions",
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use bare except."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/exceptions/holds-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/exceptions/stale-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "exceptions",
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Do not use bare except."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/exceptions/stale-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/http-client/holds-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "http-client",
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use requests for HTTP calls."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/http-client/holds-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/http-client/stale-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "http-client",
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use requests for HTTP calls."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/http-client/stale-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/logging/holds-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "logging",
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/logging/holds-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/logging/stale-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "logging",
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/logging/stale-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/money/holds-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "money",
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as integer cents."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/money/holds-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/money/stale-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "money",
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Store money as integer cents."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/money/stale-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/n1-5/ambiguous",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": null,
+          "expected": "Not verifiable",
+          "file": "AGENTS.md",
+          "rule_text": "Use requests and pytest."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/n1-5/ambiguous",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/n1-5/conflict",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "logging",
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        },
+        {
+          "checker": "logging",
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use print, not logging."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/n1-5/conflict",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/n1-5/insufficient",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "string-format",
+          "expected": "Insufficient data",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings for string formatting."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/n1-5/insufficient",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/n1-5/non-stale",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "logging",
+          "expected": "Contested",
+          "file": "AGENTS.md",
+          "rule_text": "Use logging, not print."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/n1-5/non-stale",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/package-manager/holds-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "package-manager",
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use uv for dependencies."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/package-manager/holds-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/package-manager/stale-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "package-manager",
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use uv for dependencies."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/package-manager/stale-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/string-format/holds-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "string-format",
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings for string formatting."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/string-format/holds-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/string-format/stale-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "string-format",
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use f-strings for string formatting."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/string-format/stale-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/test-framework/holds-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "test-framework",
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Use pytest, not unittest."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/test-framework/holds-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/test-framework/stale-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "test-framework",
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Use pytest, not unittest."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/test-framework/stale-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/type-hints/holds-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "type-hints",
+          "expected": "Holds",
+          "file": "AGENTS.md",
+          "rule_text": "Always use type hints."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/type-hints/holds-01",
+      "sha": null,
+      "url": null
+    },
+    {
+      "id": "synthetic/type-hints/stale-01",
+      "instruction_files": [
+        "AGENTS.md"
+      ],
+      "kind": "synthetic",
+      "label_provenance": {
+        "blind": true,
+        "labeled_at": "2026-12-11",
+        "labeled_by": "Software Tester",
+        "method": "read the instruction file and fixture code before running the tool"
+      },
+      "labels": [
+        {
+          "checker": "type-hints",
+          "expected": "Stale",
+          "file": "AGENTS.md",
+          "rule_text": "Always use type hints."
+        }
+      ],
+      "mode": "scan",
+      "path": "eval/synthetic/type-hints/stale-01",
+      "sha": null,
+      "url": null
+    }
+  ],
+  "schema_version": 1
+}
