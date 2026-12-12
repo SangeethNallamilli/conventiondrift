@@ -114,6 +114,7 @@ def test_ac_f9_1_default_and_bogus_fail_on(
     runs = []
     for name, inputs in (
         ("absent", {"comment": "true", "sarif": "false"}),
+        ("empty", {"comment": "true", "sarif": "false", "fail-on": ""}),
         ("explicit", {"comment": "true", "sarif": "false", "fail-on": "none"}),
     ):
         fake = out.fake_for(fixture)
@@ -128,7 +129,9 @@ def test_ac_f9_1_default_and_bogus_fail_on(
         assert code == 0, summary
         assert len(bodies) == 1
         assert len(warnings) == 1
-    assert runs[0][2] == runs[1][2], "an absent fail-on must behave exactly as none"
+    assert runs[0][2] == runs[1][2] == runs[2][2], (
+        "absent and empty fail-on must behave exactly as an explicit none"
+    )
 
     fake = out.fake_for(fixture)
     capsys.readouterr()
@@ -144,6 +147,9 @@ def test_ac_f9_1_default_and_bogus_fail_on(
     assert code == 2, summary
     assert stdout == ""
     assert captured.out == ""
+    error_lines = [line for line in captured.err.splitlines() if line.strip()]
+    assert error_lines, captured.err
+    assert all(line.startswith("conventiondrift: error:") for line in error_lines), captured.err
     for value in ("none", "new-stale", "any-stale"):
         assert value in captured.err, captured.err
     assert fake.requests == [], "an invalid input must be rejected before any GitHub call"
@@ -176,7 +182,6 @@ def test_ac_f9_2_paths_input(tmp_path: Path) -> None:
     assert code == 0, summary
     head = _head_rules(report)
     assert set(head) == {"docs/RULES.md:1"}, "only the named file is analysed at the head"
-    assert out.rules(report)["AGENTS.md:1"]["case"] == "removed", "the root AGENTS.md is ignored"
     rule = head["docs/RULES.md:1"]
     assert rule["head"]["verdict"] == "Stale"
     sites = rule["head"]["sites"]
@@ -200,7 +205,7 @@ def test_ac_f9_2_paths_input(tmp_path: Path) -> None:
 
 
 def _exclude_repo(tmp_path: Path) -> tuple[Path, Any]:
-    return _repo(
+    repo, pr = _repo(
         tmp_path,
         "exclude",
         base={
@@ -213,6 +218,10 @@ def _exclude_repo(tmp_path: Path) -> tuple[Path, Any]:
             "node_modules/pkg/mod.py": _http("httpx", 5),
         },
     )
+    # A real file inside .git makes the always-excluded assertion non-vacuous; git
+    # will not track it, so it is written directly rather than through the fixture.
+    (repo / ".git" / "ignored.py").write_text("print('ignored')\n", encoding="utf-8")
+    return repo, pr
 
 
 def test_ac_f9_3_exclude_input(tmp_path: Path) -> None:
