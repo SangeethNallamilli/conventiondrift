@@ -440,4 +440,8 @@ def test_ac_f9_11_invalid_config_all_modes(fail_on: str | None, tmp_path: Path) 
     assert any(
         "thresholds.stale.overall" in note and "the default 20 is used" in note for note in notes
     )
+    # AC-F9.11's summary contract: both invalid settings are named. Presence only,
+    # because the summary prints each note once per side.
+    assert 'Unknown config key "unknown-key" was ignored' in summary
+    assert "thresholds.stale.overall" in summary and "the default 20 is used" in summary
     assert "Internal error" not in summary
