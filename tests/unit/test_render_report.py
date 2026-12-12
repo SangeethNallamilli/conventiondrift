@@ -943,6 +943,21 @@ def test_excluded_base_rule_is_excluded_not_removed() -> None:
     results = compare([(rule, _side(2, 20))], [], [], excluded_paths=oversize)
     assert results[0].case == "excluded"
 
+    # A moved file: the base path is renamed to a head path the policy excludes.
+    moved = compare(
+        [(rule, _side(2, 20))],
+        [],
+        [("R", "AGENTS.md", "legacy/AGENTS.md")],
+        excluded_paths=frozenset({"legacy/AGENTS.md"}),
+    )
+    assert moved[0].case == "excluded", "the base path is matched by its head name"
+    body = render_summary(_result(moved), _ctx())
+    assert "## Excluded" in body
+    assert "## Removed" not in body
+    text = render_text(_result(moved), _ctx())
+    assert 'excluded AGENTS.md:9 "Use requests for HTTP calls"' in text
+    assert "removed AGENTS.md" not in text
+
     deleted = excluded_base_instruction_paths(Tree(()), HEAD_SHA, base_files, no_skips, policy)
     assert deleted == frozenset()
     results = compare([(rule, _side(2, 20, verdict=Verdict.HOLDS))], [], [], excluded_paths=deleted)

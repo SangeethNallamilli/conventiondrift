@@ -313,6 +313,9 @@ def compare(
             continue
         # D-PM-05 #3 and #4: deleted, edited away, or its file deleted.
         replaced = (key[0], rule.checker) in stale_new
+        # ``excluded_paths`` are head-tree paths, so a renamed rule must be looked up
+        # under its head name; the rendered rule keeps the base path.
+        head_path = renames.get(rule.file, rule.file)
         with_, total, incomplete = _conflicts_of(base_conflicts, rule.id)
         results.append(
             RuleResult(
@@ -326,7 +329,7 @@ def compare(
                 conflict_incomplete=incomplete,
                 case=(
                     "excluded"
-                    if rule.file in excluded
+                    if head_path in excluded
                     else "fixed"
                     if _is_stale(side) and not replaced
                     else "removed"
