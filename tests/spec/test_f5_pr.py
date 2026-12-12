@@ -154,6 +154,8 @@ def test_ac_f5_3_fixed_by_text(tmp_path: Path) -> None:
     assert "fixed" in body.splitlines()[1].lower()
     assert facts["base_rule_text"] in body
     assert "Before this PR: 2 of 20" in body
+    assert "After this PR: the rule now holds" in body
+    assert "the rule is fixed" not in body
     assert "⚠️" not in body
     assert _commands(stdout) == []
     assert "fixed" in {rule["case"] for rule in report["rules"]}
@@ -173,6 +175,8 @@ def test_ac_f5_3_fixed_by_code(tmp_path: Path) -> None:
     assert "fixed" in body.splitlines()[1].lower()
     assert facts["base_rule_text"] in body
     assert "Before this PR: 2 of 20" in body
+    assert "After this PR: the rule now holds" in body
+    assert "the rule is fixed" not in body
     assert "⚠️" not in body
     assert _commands(stdout) == []
     rule = report["rules"][0]

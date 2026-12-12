@@ -482,6 +482,8 @@ def test_a_fixed_rule_is_a_confirmation_not_a_warning() -> None:
     fixed = _finding(case="fixed", base=_side(2, 20), head=_side(18, 20, Verdict.HOLDS))
     body = _body(_result([fixed]))
     assert "fixed 1 stale agent rule" in body
+    assert "After this PR: the rule now holds" in body
+    assert "the rule is fixed" not in body
     assert "⚠️" not in body
 
 
