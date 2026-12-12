@@ -187,6 +187,11 @@ def test_ac_f9_2_paths_input(tmp_path: Path) -> None:
     sites = rule["head"]["sites"]
     assert len(sites) == 10
     assert {site["file"] for site in sites} == {"src/app.py"}, "code outside docs/ is checked"
+    # The wiring, not just the helper: AGENTS.md still exists at the head, but the
+    # narrowed scope means the head policy stopped analysing it.
+    assert out.rules(report)["AGENTS.md:1"]["case"] == "excluded"
+    assert "## Excluded" in summary
+    assert "## Removed" not in summary
 
     code, summary, report, _stdout, _outputs, _artifacts, _fake = _run(
         tmp_path / "auto",

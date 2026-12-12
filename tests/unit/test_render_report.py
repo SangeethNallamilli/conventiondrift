@@ -925,6 +925,24 @@ def test_excluded_base_rule_is_excluded_not_removed() -> None:
     assert 'excluded AGENTS.md:9 "Use requests for HTTP calls"' in text
     assert "removed AGENTS.md" not in text
 
+    # A narrowed paths scope: the file exists, the policy just does not name it.
+    narrowed = replace(policy, paths=("docs/RULES.md",))
+    narrowed_paths = excluded_base_instruction_paths(
+        Tree(("AGENTS.md",)), HEAD_SHA, base_files, no_skips, narrowed
+    )
+    assert narrowed_paths == frozenset({"AGENTS.md"})
+    results = compare([(rule, _side(2, 20))], [], [], excluded_paths=narrowed_paths)
+    assert results[0].case == "excluded"
+
+    # The size limit: the file exists and is over the cap, so the policy skips it.
+    tiny_limit = replace(policy, max_file_bytes=4)
+    oversize = excluded_base_instruction_paths(
+        Tree(("AGENTS.md",)), HEAD_SHA, base_files, no_skips, tiny_limit
+    )
+    assert oversize == frozenset({"AGENTS.md"})
+    results = compare([(rule, _side(2, 20))], [], [], excluded_paths=oversize)
+    assert results[0].case == "excluded"
+
     deleted = excluded_base_instruction_paths(Tree(()), HEAD_SHA, base_files, no_skips, policy)
     assert deleted == frozenset()
     results = compare([(rule, _side(2, 20, verdict=Verdict.HOLDS))], [], [], excluded_paths=deleted)
