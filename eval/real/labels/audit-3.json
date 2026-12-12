@@ -1,0 +1,157 @@
+{
+ "schema_version": 1,
+ "note": "Audit comparison set only. label_provenance.blind is false for these three repos because Developer 2's labels were seen before these were written; they are excluded from the blind manifest.",
+ "entries": [
+  {
+   "id": "real/huggingface/smolagents",
+   "kind": "real",
+   "mode": "scan",
+   "url": "https://github.com/huggingface/smolagents",
+   "sha": "d4b50abb3d5a1d3aff391876276d145c36418370",
+   "instruction_files": [
+    "AGENTS.md"
+   ],
+   "labels": [
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "do not open an issue and a pull request together: opening an issue does not validate or assign it.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "do not report or fix theoretical bugs found only by reading code.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "fix a problem everywhere it occurs in one pull request, not one pull request per instance.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "new built-in tools, provider-specific model wrappers and integrations belong on the hub, not in this repository.",
+     "expected": "Not verifiable"
+    }
+   ],
+   "label_provenance": {
+    "blind": false,
+    "labeled_by": "Software Tester",
+    "labeled_at": "2026-12-11",
+    "method": "read the instruction file at the pinned SHA after seeing Developer 2 audit; F2 shapes applied by hand; no tool run"
+   }
+  },
+  {
+   "id": "real/ScrapeGraphAI/Scrapegraph-ai",
+   "kind": "real",
+   "mode": "scan",
+   "url": "https://github.com/ScrapeGraphAI/Scrapegraph-ai",
+   "sha": "194055e203afce41ed4e70365dbc416bad756115",
+   "instruction_files": [
+    "AGENTS.md"
+   ],
+   "labels": [
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "[ ] the pr base is pre/beta, not main.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": "package-manager",
+     "file": "AGENTS.md",
+     "rule_text": "never hand-edit uv.lock; regenerate it with uv lock / uv sync and commit the result only when you actually changed dependencies in pyproject.toml.",
+     "expected": "Insufficient data"
+    },
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "never commit secrets.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "do not add dependencies unless the task requires it \u2014 say why in the pr.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "do not delete or rewrite existing tests to make a change pass.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "never commit other people's in-progress work: check git status and stage only the files belonging to your change.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "prefer small, reviewable diffs; do not reformat or \"clean up\" untouched files.",
+     "expected": "Not verifiable"
+    }
+   ],
+   "label_provenance": {
+    "blind": false,
+    "labeled_by": "Software Tester",
+    "labeled_at": "2026-12-11",
+    "method": "read the instruction file at the pinned SHA after seeing Developer 2 audit; F2 shapes applied by hand; no tool run"
+   }
+  },
+  {
+   "id": "real/SuperClaude-Org/SuperClaude_Framework",
+   "kind": "real",
+   "mode": "scan",
+   "url": "https://github.com/SuperClaude-Org/SuperClaude_Framework",
+   "sha": "ad307ed7640ea8a70a973a97343a766afe711154",
+   "instruction_files": [
+    "AGENTS.md",
+    "CLAUDE.md"
+   ],
+   "labels": [
+    {
+     "checker": null,
+     "file": "AGENTS.md",
+     "rule_text": "use make install-plugin to mirror the development plugin into ~/.claude/plugins/pm-agent; prefer make reinstall-plugin after local iterations.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": "package-manager",
+     "file": "CLAUDE.md",
+     "rule_text": "never use python -m, pip install, or python script.py directly.",
+     "expected": "Insufficient data"
+    },
+    {
+     "checker": null,
+     "file": "CLAUDE.md",
+     "rule_text": "never guess - verify with official docs (context7 mcp, webfetch, websearch) before implementation.",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": null,
+     "file": "CLAUDE.md",
+     "rule_text": "use wave \u2192 checkpoint \u2192 wave pattern (3.5x faster).",
+     "expected": "Not verifiable"
+    },
+    {
+     "checker": null,
+     "file": "CLAUDE.md",
+     "rule_text": "always prefer mcp tools over speculation for documentation/research.",
+     "expected": "Not verifiable"
+    }
+   ],
+   "label_provenance": {
+    "blind": false,
+    "labeled_by": "Software Tester",
+    "labeled_at": "2026-12-11",
+    "method": "read the instruction file at the pinned SHA after seeing Developer 2 audit; F2 shapes applied by hand; no tool run"
+   }
+  }
+ ]
+}

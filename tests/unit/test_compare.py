@@ -357,6 +357,18 @@ def test_e8_rename_only_pr_changes_nothing() -> None:
     assert got.base.overall == got.head.overall
 
 
+def test_ac_e_8_rename_identity() -> None:
+    """AC-E.8: a Python rename in the same scope is not a change; counts are identical."""
+    base = side(C, sites("src/old.py", "requests", True, 3) + sites("src/x.py", "httpx", False, 5))
+    head = side(C, sites("src/new.py", "requests", True, 3) + sites("src/x.py", "httpx", False, 5))
+    got = only(compare([(R1, base)], [(R1, head)], [("R", "src/old.py", "src/new.py")]))
+
+    assert got.case is None
+    assert got.causing_files == ()
+    assert got.base is not None and got.head is not None
+    assert got.base.overall == got.head.overall == Counts(following=3, contradicting=5, relevant=8)
+
+
 def test_e8_instruction_file_rename_keeps_rule_identity() -> None:
     # SPEC glossary "Same rule": same instruction file (renames followed) and same text.
     moved = replace(R1, id="CLAUDE.md:9", file="CLAUDE.md")

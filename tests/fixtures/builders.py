@@ -188,6 +188,394 @@ def f5_1_requests_to_httpx(root: Path, *, number: int = 1) -> Fixture:
 f5_1 = f5_1_requests_to_httpx
 
 
+# ---------------------------------------------------------------------------- AC-F5.2
+# 11 rules before the added line 12, one preference per checker so no pair conflicts.
+F5_2_FILLER_RULES = [
+    "Use httpx for HTTP calls.",
+    "Use pytest, not unittest.",
+    "Use f-strings for string formatting.",
+    "Do not use bare except.",
+    "Always use type hints.",
+    "Use uv for dependencies.",
+    "Prefer pytest over unittest.",
+    "Always use f-strings.",
+    "Use uv to manage packages.",
+    "Use f-strings for messages.",
+    "Prefer pytest for tests.",
+]
+F5_2_RULE = "Use print() for debug output"
+
+
+def f5_2_print_rule_added(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F5.2: a PR adds a contradicted logging rule at AGENTS.md line 12.
+
+    The code is 18 logger calls and 2 ``print()`` in one recent commit, so the new rule
+    prefers ``print`` and has 2 of 20 sites (10% overall and recent) -> Stale. It is a new
+    rule with no causing file, so it is case 2 (``stale-rule-added``).
+    """
+    repo = GitRepo.init(root / "f5_2")
+    base_agents = "".join(f"- {rule}\n" for rule in F5_2_FILLER_RULES)
+    lines = [*_logger_lines("logged", 18), *_print_lines("debug", 2)]
+    repo.commit_files(
+        "logging sites (T-30d)",
+        {
+            "AGENTS.md": base_agents,
+            "src/app.py": "".join(
+                '"""App module."""\nimport logging\n\n'
+                "logger = logging.getLogger(__name__)\n\n\n"
+                + "".join(f"{line}\n" for line in lines)
+            ),
+        },
+        date=days_before(T, 30),
+    )
+    fork = repo.start_pr_branch("feature/print-rule", "main")
+    repo.commit_files(
+        "Add the print debug rule",
+        {"AGENTS.md": base_agents + f"- {F5_2_RULE}\n"},
+        date=T,
+    )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/print-rule")
+    assert pr.merge_base == fork
+    return Fixture(
+        "f5_2_print_rule_added",
+        repo,
+        pr,
+        facts={
+            "rule_file": "AGENTS.md",
+            "rule_line": 12,
+            "rule_text": F5_2_RULE,
+            "base_rules": len(F5_2_FILLER_RULES),
+            "head_rules": len(F5_2_FILLER_RULES) + 1,
+            "head_overall": (2, 20),
+            "head_recent": (2, 20),
+            "head_verdict": "Stale",
+            "case": "stale-rule-added",
+            "comments": 1,
+            "rules_changed": 1,
+            "rules_unchanged": len(F5_2_FILLER_RULES),
+        },
+        choices={
+            "filler_rules": "11 recognized rules with no sites and one preference per checker",
+            "dates": "sites T-30d, added rule T, base advance T-2d",
+            "recent": "all 20 sites are in the same recent commit, so recent is also 2 of 20",
+        },
+    )
+
+
+f5_2 = f5_2_print_rule_added
+
+
+# ---------------------------------------------------------------------------- AC-F5.3
+F5_3_RULE = "Use logging, not print."
+F5_3_FIXED_TEXT = "Use print, not logging."
+F5_3_VARIANTS = ("a", "b")
+
+
+def f5_3_stale_then_fixed(root: Path, variant: str = "a", *, number: int = 1) -> Fixture:
+    """AC-F5.3: a Stale rule is fixed by its text (``a``) or by the code (``b``).
+
+    At the merge base the code has 18 ``print()`` and 2 logger calls, so the rule is Stale
+    at 10%. Variant ``a`` replaces the rule text with "Use print, not logging." at the PR
+    head; variant ``b`` changes the code to 18 logger and 2 ``print()``. In both the head
+    rule Holds, so the base rule is case 3 (``fixed``).
+    """
+    if variant not in F5_3_VARIANTS:
+        raise ValueError(variant)
+    repo = GitRepo.init(root / f"f5_3_{variant}")
+    base_lines = [*_print_lines("legacy", 18), *_logger_lines("logged", 2)]
+    head_lines = [*_logger_lines("logged", 18), *_print_lines("debug", 2)]
+    repo.commit_files(
+        "stale logging sites (T-30d)",
+        {
+            "AGENTS.md": f"- {F5_3_RULE}\n",
+            "src/app.py": "".join(
+                '"""App module."""\nimport logging\n\n'
+                "logger = logging.getLogger(__name__)\n\n\n"
+                + "".join(f"{line}\n" for line in base_lines)
+            ),
+        },
+        date=days_before(T, 30),
+    )
+    fork = repo.start_pr_branch(f"feature/fix-{variant}", "main")
+    if variant == "a":
+        repo.commit_files(
+            "Fix the rule text",
+            {"AGENTS.md": f"- {F5_3_FIXED_TEXT}\n"},
+            date=T,
+        )
+    else:
+        repo.commit_files(
+            "Fix the code",
+            {
+                "src/app.py": "".join(
+                    '"""App module."""\nimport logging\n\n'
+                    "logger = logging.getLogger(__name__)\n\n\n"
+                    + "".join(f"{line}\n" for line in head_lines)
+                )
+            },
+            date=T,
+        )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    branch = f"feature/fix-{variant}"
+    pr = repo.pull_request(number=number, base_branch="main", head_branch=branch)
+    assert pr.merge_base == fork
+    return Fixture(
+        f"f5_3_stale_then_fixed[{variant}]",
+        repo,
+        pr,
+        facts={
+            "variant": variant,
+            "rule_file": "AGENTS.md",
+            "rule_line": 1,
+            "base_rule_text": F5_3_RULE,
+            "head_rule_text": F5_3_FIXED_TEXT if variant == "a" else F5_3_RULE,
+            "base_overall": (2, 20),
+            "base_verdict": "Stale",
+            "head_verdict": "Holds",
+            "case": "fixed",
+            "comments": 1,
+            "rules_changed": 1,
+        },
+        choices={
+            "fix": "a replaces the rule text; b changes the code to follow the same rule",
+            "dates": "sites T-30d, fix T, base advance T-2d",
+        },
+    )
+
+
+# ---------------------------------------------------------------------------- AC-F5.4
+F5_4_R_RULE = "Use pytest, not unittest."
+F5_4_S_RULE = "Use requests for HTTP calls."
+
+
+def _pytest_and_unittest_file(pytest_count: int, unittest_count: int) -> str:
+    """A test module with module-level ``test_*`` functions and unittest classes."""
+    parts = ['"""Fixture tests."""\nimport unittest\n\n\n']
+    for index in range(1, pytest_count + 1):
+        parts.append(f"def test_pytest_{index}() -> None:\n    pass\n\n\n")
+    for index in range(1, unittest_count + 1):
+        parts.append(
+            f"class TestUnittest{index}(unittest.TestCase):\n"
+            f"    def test_method_{index}(self) -> None:\n        pass\n\n\n"
+        )
+    return "".join(parts)
+
+
+def f5_4_r_contested_s_made_stale(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F5.4 and SC-2.39: only the PR-caused change is reported.
+
+    At the merge base R (pytest) is Contested (10 of 18), and S (requests) Holds (18 of 20).
+    The PR touches docs and rewrites ``src/api.py`` to 2 requests / 18 httpx, so S becomes
+    Stale (case 1). The base branch then lands its own commit that makes S Stale too: that
+    commit is after the fork, so a tip-vs-merge-base mix-up reads S as pre-existing and
+    reports nothing.
+    """
+    repo = GitRepo.init(root / "f5_4")
+    held = [("requests", "requests")] * 18 + [("held_httpx_1", "httpx"), ("held_httpx_2", "httpx")]
+    stale = [("requests", "requests")] * 2 + [
+        (f"stale_httpx_{index}", "httpx") for index in range(1, 19)
+    ]
+    repo.commit_files(
+        "base: R Contested, S Holds (T-200d)",
+        {
+            "AGENTS.md": f"- {F5_4_R_RULE}\n- {F5_4_S_RULE}\n",
+            "src/api.py": _http_module(
+                "API.", ["requests", "httpx"], [(name, option) for name, option in held]
+            ),
+            "tests/test_app.py": _pytest_and_unittest_file(10, 8),
+        },
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/stale-api", "main")
+    repo.commit_files(
+        "PR: docs and a stale API",
+        {
+            "docs/pr.md": "PR docs\n",
+            "src/api.py": _http_module(
+                "API.", ["requests", "httpx"], [(name, option) for name, option in stale]
+            ),
+        },
+        date=T,
+    )
+    repo.advance_base(
+        "main",
+        {
+            "src/api.py": _http_module(
+                "API.", ["requests", "httpx"], [(name, option) for name, option in stale]
+            )
+        },
+        date=days_before(T, 2),
+        message="base: make S stale after the fork",
+    )
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/stale-api")
+    assert pr.merge_base == fork
+    return Fixture(
+        "f5_4_r_contested_s_made_stale",
+        repo,
+        pr,
+        facts={
+            "r_line": 1,
+            "r_text": F5_4_R_RULE,
+            "r_verdict": "Contested",
+            "s_line": 2,
+            "s_text": F5_4_S_RULE,
+            "s_base_overall": (18, 20),
+            "s_base_verdict": "Holds",
+            "s_head_overall": (2, 20),
+            "s_head_verdict": "Stale",
+            "case": "made-stale-by-code",
+            "causing_file": "src/api.py",
+            "comments": 1,
+            "rules_changed": 1,
+            "rules_unchanged": 1,
+        },
+        choices={
+            "R": "10 pytest functions and 8 unittest classes: 10 of 18 is Contested",
+            "S": "18 requests / 20 at the merge base; the PR rewrites it to 2 / 20",
+            "base_tip": "the base tip's own commit also makes S stale, which must not count",
+            "dates": "base T-200d, PR head T, base advance T-2d",
+        },
+    )
+
+
+f5_4 = f5_4_r_contested_s_made_stale
+
+
+# ---------------------------------------------------------------------------- AC-F5.5
+def f5_5_code_change_no_verdict_change(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F5.5: a Python change that leaves the only rule Holds posts no comment."""
+    repo = GitRepo.init(root / "f5_5")
+    lines = _logger_lines("logged", 20)
+    repo.commit_files(
+        "logging sites (T-200d)",
+        {
+            "AGENTS.md": f"- {F5_3_RULE}\n",
+            "src/app.py": "".join(
+                '"""App module."""\nimport logging\n\n'
+                "logger = logging.getLogger(__name__)\n\n\n"
+                + "".join(f"{line}\n" for line in lines)
+            ),
+        },
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/helper", "main")
+    repo.commit_files(
+        "Add an unrelated helper",
+        {"src/util.py": '"""Helpers."""\n\n\ndef add(a: int, b: int) -> int:\n    return a + b\n'},
+        date=T,
+    )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/helper")
+    assert pr.merge_base == fork
+    return Fixture(
+        "f5_5_code_change_no_verdict_change",
+        repo,
+        pr,
+        facts={
+            "rule_file": "AGENTS.md",
+            "rule_line": 1,
+            "rule_text": F5_3_RULE,
+            "base_overall": (20, 20),
+            "head_overall": (20, 20),
+            "verdict": "Holds",
+            "comments": 0,
+            "rules_changed": 0,
+        },
+        choices={
+            "change": "src/util.py adds a helper with no checker sites",
+            "dates": "sites T-200d, PR head T, base advance T-2d",
+        },
+    )
+
+
+f5_5 = f5_5_code_change_no_verdict_change
+
+
+# ---------------------------------------------------------------------------- AC-F5.6
+F5_6_RULES = [
+    "Use logging, not print.",
+    "Use requests for HTTP calls.",
+    "Use pytest, not unittest.",
+    "Use f-strings for string formatting.",
+]
+
+
+def f5_6_three_preexisting_plus_one(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F5.6: three pre-existing stale rules plus one the PR makes stale.
+
+    The logging, HTTP and test-framework rules are Stale at the merge base and at the head
+    with unchanged text (all their sites are old). The PR rewrites the formatting module so
+    the f-string rule becomes Stale, which is the only finding.
+    """
+    repo = GitRepo.init(root / "f5_6")
+    fmt_base = [f'f"value {index}"' for index in range(1, 19)] + [
+        f'"value {index}".format()' for index in range(1, 3)
+    ]
+    fmt_head = [f'f"value {index}"' for index in range(1, 3)] + [
+        f'"value {index}".format()' for index in range(1, 19)
+    ]
+
+    def module(doc: str, lines: list[str]) -> str:
+        return f'"""{doc}"""\n\n\n' + "".join(f"{line}\n" for line in lines)
+
+    repo.commit_files(
+        "three stale rules and one holding rule (T-200d)",
+        {
+            "AGENTS.md": "".join(f"- {rule}\n" for rule in F5_6_RULES),
+            "src/log.py": "".join(
+                '"""Logging."""\nimport logging\n\n'
+                "logger = logging.getLogger(__name__)\n\n\n"
+                + "".join(
+                    f"{line}\n"
+                    for line in [*_logger_lines("logged", 2), *_print_lines("legacy", 18)]
+                )
+            ),
+            "src/api.py": _http_module(
+                "API.",
+                ["requests", "httpx"],
+                [("requests_1", "requests"), ("requests_2", "requests")]
+                + [(f"httpx_{index}", "httpx") for index in range(1, 19)],
+            ),
+            "tests/test_app.py": _pytest_and_unittest_file(2, 18),
+            "src/fmt.py": module("Formatting.", fmt_base),
+        },
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/stale-format", "main")
+    repo.commit_files(
+        "PR: make the formatting rule stale",
+        {"src/fmt.py": module("Formatting.", fmt_head)},
+        date=T,
+    )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/stale-format")
+    assert pr.merge_base == fork
+    return Fixture(
+        "f5_6_three_preexisting_plus_one",
+        repo,
+        pr,
+        facts={
+            "preexisting": 3,
+            "preexisting_text": "3 pre-existing stale rules",
+            "finding_line": 4,
+            "finding_text": F5_6_RULES[3],
+            "finding_causing_file": "src/fmt.py",
+            "case": "made-stale-by-code",
+            "comments": 1,
+            "rules_changed": 4,
+        },
+        choices={
+            "preexisting": "logging 2/20, HTTP 2/20 and test framework 2/20, all old and unchanged",
+            "finding": "the formatting rule goes from 18/20 f-strings to 2/20",
+            "dates": "all base sites T-200d, PR head T, base advance T-2d",
+        },
+    )
+
+
+f5_6 = f5_6_three_preexisting_plus_one
+
+
 # ---------------------------------------------------------------------------- AC-F4.1 / F4.2
 F4_RULE = "Use requests for HTTP calls."
 F4_OLD_SITES = 15
@@ -1088,3 +1476,796 @@ def f3_12_script_contexts(root: Path, variant: str | None = None) -> Fixture:
             "conftest": "AC says `conftest.py` without a folder; placed at the root",
         },
     )
+
+
+# ---------------------------------------------------------------------------- AC-F6.4
+F6_4_VARIANTS = ("tie", "swap", "prohibition")
+F6_4_TIE_RULE = "Use requests for HTTP calls."
+F6_4_SWAP_RULE = "Use logging, not print."
+F6_4_PROHIBITION_RULE = "Never use print()."
+
+
+def _http_mixed_module(httpx_count: int, aiohttp_count: int) -> str:
+    """A module with ``httpx.get`` and ``aiohttp.ClientSession`` sites (both are sites)."""
+    lines = ['"""HTTP sites."""', "import aiohttp", "import httpx", "", ""]
+    for index in range(1, httpx_count + 1):
+        lines.append(
+            f"def httpx_{index}(url: str) -> object:\n    return httpx.get(url, timeout=5)"
+        )
+        lines.append("")
+        lines.append("")
+    for index in range(1, aiohttp_count + 1):
+        lines.append(
+            f"def aiohttp_{index}(url: str) -> object:\n    return aiohttp.ClientSession()"
+        )
+        lines.append("")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def f6_4_httpx_aiohttp_tie(root: Path, variant: str = "tie", *, number: int = 1) -> Fixture:
+    """AC-F6.4: the tie, the two-option swap and the prohibition-only suggestion.
+
+    ``tie``: base 20 requests (Holds), head 10 httpx and 10 aiohttp, so the two
+    alternatives tie and no single replacement is proposed.
+    ``swap``: "Use logging, not print." at base is 20 logger calls (Holds); the PR leaves
+    18 print and 2 logger calls, so the suggestion swaps both options.
+    ``prohibition``: "Never use print()." at base is 20 logger calls (follows); the PR
+    leaves 18 print and 2 logger calls, so the observed practice is print and no generated
+    replacement sentence is allowed.
+    """
+    if variant not in F6_4_VARIANTS:
+        raise ValueError(variant)
+    repo = GitRepo.init(root / f"f6_4_{variant}")
+    if variant == "tie":
+        rule = F6_4_TIE_RULE
+        base_code = _http_module("HTTP.", ["requests"], [(f"r{k}", "requests") for k in range(20)])
+        head_code = _http_mixed_module(10, 10)
+        code_path = "src/api.py"
+    elif variant == "swap":
+        rule = F6_4_SWAP_RULE
+        base_code = _py(_logger_lines("old", 20))
+        head_code = _py([*_print_lines("new", 18), *_logger_lines("new", 2)])
+        code_path = "src/app.py"
+    else:
+        rule = F6_4_PROHIBITION_RULE
+        base_code = _py(_logger_lines("old", 20))
+        head_code = _py([*_print_lines("new", 18), *_logger_lines("new", 2)])
+        code_path = "src/app.py"
+    repo.commit_files(
+        "rule and following sites (T-200d)",
+        {"AGENTS.md": f"- {rule}\n", code_path: base_code},
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch(f"feature/f6-4-{variant}", "main")
+    repo.commit_files(
+        "PR contradicts the rule",
+        {code_path: head_code},
+        date=T,
+    )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch=f"feature/f6-4-{variant}")
+    assert pr.merge_base == fork
+    return Fixture(
+        f"f6_4_{variant}",
+        repo,
+        pr,
+        facts={
+            "variant": variant,
+            "rule_file": "AGENTS.md",
+            "rule_line": 1,
+            "rule_text": rule,
+            "base_verdict": "Holds",
+            "head_verdict": "Stale",
+            "case": "made-stale-by-code",
+            "causing_file": code_path,
+            "tie_options": ("httpx", "aiohttp") if variant == "tie" else (),
+            "tie_sites": 10 if variant == "tie" else 0,
+            "swap_new_text": "Use print, not logging." if variant == "swap" else None,
+            "observed_option": "print" if variant == "prohibition" else None,
+            "observed_sites": 18 if variant == "prohibition" else 0,
+        },
+        choices={
+            "scope": "one rule per variant, so no two checkers can conflict",
+            "dates": "base T-200d, PR head T, base advance T-2d",
+        },
+    )
+
+
+f6_4 = f6_4_httpx_aiohttp_tie
+
+
+# ---------------------------------------------------------------------------- AC-F6.9
+F6_9_RULES = [
+    "Use logging, not print.",
+    "Prefer logging over print.",
+    "Use requests for HTTP calls.",
+    "Use pytest, not unittest.",
+    "Use f-strings for string formatting.",
+    "Store money as integer cents.",
+    "Always keep functions small",
+]
+F6_9_CONFIG = "version: 1\ncheckers:\n  money:\n    enabled: true\n"
+
+
+def _format_module(prefix: str, fstrings: int, formats: int) -> str:
+    lines = [f'{prefix}_f_{index} = f"value {{x}}"' for index in range(1, fstrings + 1)]
+    lines += [
+        f'{prefix}_fmt_{index} = "value {{}}".format({index})' for index in range(1, formats + 1)
+    ]
+    return '"""Formatting sites."""\n\n\n' + "\n".join(lines) + "\n"
+
+
+def _money_module() -> str:
+    return '"""Money sites."""\n\n\nprice_1 = 100\ntotal_2 = 250\nfee_3 = 30\ntax_4 = 12\n'
+
+
+def f6_9_all_verdicts(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F6.9: every verdict, one unparseable file and exactly 2 pre-existing stale rules.
+
+    Two logging rules are Stale at both sides (2 of 20 overall, 1 of 10 recent). The HTTP
+    rule is Contested (10 of 20, 2 of 4 recent), the test-framework rule Migrating (9 of
+    20, 3 of 4 recent), the f-string rule Holds (17 of 20, 4 of 5 recent), the money rule
+    Insufficient data (4 of 4, no recent site) and the unrecognized sentence Not
+    verifiable. The PR adds only the config that enables the experimental money checker;
+    the code is unchanged, so no rule changes status.
+    """
+    repo = GitRepo.init(root / "f6_9")
+    repo.commit_files(
+        "old sites for every verdict (T-200d)",
+        {
+            "AGENTS.md": "".join(f"- {rule}\n" for rule in F6_9_RULES),
+            "src/log_old.py": _py([*_logger_lines("old", 1), *_print_lines("old", 9)]),
+            "src/http_old.py": _http_module(
+                "HTTP.",
+                ["httpx", "requests"],
+                [(f"r{k}", "requests") for k in range(8)] + [(f"h{k}", "httpx") for k in range(8)],
+            ),
+            "tests/test_old.py": _pytest_and_unittest_file(6, 10),
+            "src/format_old.py": _format_module("old", 13, 2),
+            "src/money_old.py": _money_module(),
+            "src/broken.py": "def broken(:\n    pass\n",
+        },
+        date=days_before(T, 200),
+    )
+    repo.commit_files(
+        "recent sites inside the window (T-30d)",
+        {
+            "src/log_recent.py": _py([*_logger_lines("recent", 1), *_print_lines("recent", 9)]),
+            "src/http_recent.py": _http_module(
+                "HTTP.",
+                ["httpx", "requests"],
+                [(f"r{k}", "requests") for k in range(2)] + [(f"h{k}", "httpx") for k in range(2)],
+            ),
+            "tests/test_recent.py": _pytest_and_unittest_file(3, 1),
+            "src/format_recent.py": _format_module("recent", 4, 1),
+        },
+        date=days_before(T, 30),
+    )
+    fork = repo.start_pr_branch("feature/money-config", "main")
+    repo.commit_files(
+        "Enable the money checker",
+        {".conventiondrift.yml": F6_9_CONFIG},
+        date=T,
+    )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/money-config")
+    assert pr.merge_base == fork
+    return Fixture(
+        "f6_9_all_verdicts",
+        repo,
+        pr,
+        facts={
+            "rules": {
+                "logging_a": {"line": 1, "verdict": "Stale", "overall": (2, 20), "recent": (1, 10)},
+                "logging_b": {"line": 2, "verdict": "Stale", "overall": (2, 20), "recent": (1, 10)},
+                "http": {"line": 3, "verdict": "Contested", "overall": (10, 20), "recent": (2, 4)},
+                "tests": {"line": 4, "verdict": "Migrating", "overall": (9, 20), "recent": (3, 4)},
+                "format": {"line": 5, "verdict": "Holds", "overall": (17, 20), "recent": (4, 5)},
+                "money": {
+                    "line": 6,
+                    "verdict": "Insufficient data",
+                    "overall": (4, 4),
+                    "recent_reason": "no relevant sites in the window",
+                },
+                "unrecognized": {
+                    "line": 7,
+                    "verdict": "Not verifiable",
+                    "overall": (0, 0),
+                    "recent_reason": "no history",
+                },
+            },
+            "preexisting": 2,
+            "preexisting_text": "2 pre-existing stale rules",
+            "skipped_file": "src/broken.py",
+            "skipped_reason": "syntax error",
+            "window_end": T.isoformat(),
+            "window_days": 90,
+            "policy_source": "head",
+        },
+        choices={
+            "money": "4 old integer-cent sites, below min-sites, with the checker enabled by a "
+            "head config; recent is unavailable because no relevant site is in the window",
+            "unrecognized": "an instruction sentence no checker maps, so Not verifiable",
+            "broken": "src/broken.py is present on both sides and is skipped as a syntax error",
+            "dates": "old sites T-200d, recent sites T-30d, PR head T, base advance T-2d",
+        },
+    )
+
+
+f6_9 = f6_9_all_verdicts
+
+
+# ---------------------------------------------------------------------------- AC-F6.13
+F6_13_RULE = "Use requests for HTTP calls"
+
+
+def f6_13_twelve_findings(root: Path, *, number: int = 1) -> Fixture:
+    """AC-F6.13: 12 unique case 1 findings at AGENTS.md lines 1 to 12.
+
+    The base has 20 requests sites (every rule Holds); the PR rewrites them all to httpx,
+    so every rule is Stale at head and the PR caused it. One preferred option per rule,
+    so no two rules conflict.
+    """
+    repo = GitRepo.init(root / "f6_13")
+    rules = [f"{F6_13_RULE} {index}." for index in range(1, 13)]
+    repo.commit_files(
+        "12 rules and 20 requests sites (T-200d)",
+        {
+            "AGENTS.md": "".join(f"- {rule}\n" for rule in rules),
+            "src/api.py": _http_module(
+                "HTTP.", ["requests"], [(f"r{k}", "requests") for k in range(20)]
+            ),
+        },
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/twelve", "main")
+    repo.commit_files(
+        "Switch all sites to httpx",
+        {"src/api.py": _http_module("HTTP.", ["httpx"], [(f"h{k}", "httpx") for k in range(20)])},
+        date=T,
+    )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/twelve")
+    assert pr.merge_base == fork
+    return Fixture(
+        "f6_13_twelve_findings",
+        repo,
+        pr,
+        facts={
+            "findings": 12,
+            "lines": tuple(range(1, 13)),
+            "rule_texts": tuple(rules),
+            "case": "made-stale-by-code",
+            "causing_file": "src/api.py",
+            "annotation_cap": 10,
+            "not_annotated": 2,
+            "not_annotated_text": "2 findings not annotated",
+        },
+        choices={
+            "rules": "12 distinct sentences that all prefer requests; one checker, one option, "
+            "so no pair conflicts",
+            "dates": "base T-200d, PR head T, base advance T-2d",
+        },
+    )
+
+
+f6_13 = f6_13_twelve_findings
+
+
+# ---------------------------------------------------------------------------- AC-E.3
+E_3_REQUESTS_RULE = "Use requests for HTTP calls"
+E_3_HTTPX_RULE = "Use httpx for HTTP calls"
+
+
+def e_3_agents_vs_claude(root: Path, *, number: int = 1) -> Fixture:
+    """AC-E.3: root AGENTS.md prefers requests, root CLAUDE.md prefers httpx.
+
+    At the merge base 4 of 40 sites use requests (10%) and 2 of the 5 recent sites do
+    (40%), so the requests rule is Contested. The PR replaces the remaining requests
+    sites, making it 0 of 40 at head, but the cross-file conflict suppresses the entry.
+    """
+    repo = GitRepo.init(root / "e_3")
+    old = [("requests", "requests")] * 2 + [(f"h{k}", "httpx") for k in range(33)]
+    recent = [("requests", "requests")] * 2 + [(f"rh{k}", "httpx") for k in range(3)]
+    repo.commit_files(
+        "root rules and old sites (T-200d)",
+        {
+            "AGENTS.md": f"- {E_3_REQUESTS_RULE}\n",
+            "CLAUDE.md": f"- {E_3_HTTPX_RULE}\n",
+            "src/api.py": _http_module("API.", ["httpx", "requests"], old),
+        },
+        date=days_before(T, 200),
+    )
+    repo.commit_files(
+        "recent sites (T-30d)",
+        {"src/recent.py": _http_module("Recent.", ["httpx", "requests"], recent)},
+        date=days_before(T, 30),
+    )
+    fork = repo.start_pr_branch("feature/all-httpx", "main")
+    repo.commit_files(
+        "Replace the remaining requests sites",
+        {
+            "src/api.py": _http_module("API.", ["httpx"], [(f"h{k}", "httpx") for k in range(35)]),
+            "src/recent.py": _http_module(
+                "Recent.", ["httpx"], [(f"rh{k}", "httpx") for k in range(5)]
+            ),
+        },
+        date=T,
+    )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/all-httpx")
+    assert pr.merge_base == fork
+    return Fixture(
+        "e_3_agents_vs_claude",
+        repo,
+        pr,
+        facts={
+            "requests": {
+                "file": "AGENTS.md",
+                "line": 1,
+                "text": E_3_REQUESTS_RULE,
+                "base_verdict": "Contested",
+                "base_overall": (4, 40),
+                "base_recent": (2, 5),
+                "head_verdict": "Stale",
+                "head_overall": (0, 40),
+            },
+            "httpx": {
+                "file": "CLAUDE.md",
+                "line": 1,
+                "text": E_3_HTTPX_RULE,
+                "base_verdict": "Holds",
+                "head_verdict": "Holds",
+            },
+            "comments": 0,
+            "annotations": 0,
+        },
+        choices={
+            "sites": "35 old sites (2 requests) and 5 recent (2 requests): 4 of 40 and 2 of 5",
+            "conflict": "both rules are at the repository root, so their scopes overlap",
+            "dates": "old T-200d, recent T-30d, PR head T, base advance T-2d",
+        },
+    )
+
+
+e_3 = e_3_agents_vs_claude
+
+
+# ---------------------------------------------------------------------------- AC-E.4
+E_4_ROOT_RULE = "Use requests for HTTP calls"
+E_4_BILLING_RULE = "Use httpx for HTTP calls"
+
+
+def e_4_root_vs_billing(root: Path, *, number: int = 1) -> Fixture:
+    """AC-E.4: a root rule and a nested rule with disjoint preferred options conflict."""
+    repo = GitRepo.init(root / "e_4")
+    repo.commit_files(
+        "root and billing rules (T-200d)",
+        {
+            "AGENTS.md": f"- {E_4_ROOT_RULE}\n",
+            "services/billing/AGENTS.md": f"# Billing rules\n- {E_4_BILLING_RULE}\n",
+            "src/api.py": _http_module(
+                "API.", ["requests"], [(f"r{k}", "requests") for k in range(10)]
+            ),
+            "services/billing/client.py": _http_module(
+                "Billing.", ["httpx"], [(f"b{k}", "httpx") for k in range(10)]
+            ),
+        },
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/root-httpx", "main")
+    repo.commit_files(
+        "Root code moves to httpx",
+        {"src/api.py": _http_module("API.", ["httpx"], [(f"h{k}", "httpx") for k in range(10)])},
+        date=T,
+    )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/root-httpx")
+    assert pr.merge_base == fork
+    return Fixture(
+        "e_4_root_vs_billing",
+        repo,
+        pr,
+        facts={
+            "root": {
+                "file": "AGENTS.md",
+                "line": 1,
+                "text": E_4_ROOT_RULE,
+                "head_verdict": "Stale",
+            },
+            "billing": {
+                "file": "services/billing/AGENTS.md",
+                "line": 2,
+                "text": E_4_BILLING_RULE,
+                "head_verdict": "Holds",
+            },
+            "comments": 0,
+            "annotations": 0,
+        },
+        choices={
+            "scopes": "the root rule covers the whole repo, so it overlaps the billing scope",
+            "dates": "base T-200d, PR head T, base advance T-2d",
+        },
+    )
+
+
+e_4 = e_4_root_vs_billing
+
+
+# ---------------------------------------------------------------------------- AC-E.8
+def e_8_renames(root: Path, *, number: int = 1) -> Fixture:
+    """AC-E.8: a rename-only PR leaves every count unchanged and posts no comment."""
+    repo = GitRepo.init(root / "e_8")
+    repo.commit_files(
+        "rule and following sites (T-200d)",
+        {"AGENTS.md": f"- {F5_3_RULE}\n", "src/app.py": _py(_logger_lines("app", 20))},
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/rename", "main")
+    repo.move("src/app.py", "src/moved/app.py")
+    repo.commit("Move app.py within the same scope", date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/rename")
+    assert pr.merge_base == fork
+    return Fixture(
+        "e_8_renames",
+        repo,
+        pr,
+        facts={
+            "rule_line": 1,
+            "rule_text": F5_3_RULE,
+            "overall": (20, 20),
+            "verdict": "Holds",
+            "comments": 0,
+            "rules_changed": 0,
+        },
+        choices={
+            "rename": "git mv src/app.py src/moved/app.py, content byte-identical",
+            "dates": "sites T-200d, rename T, base advance T-2d",
+        },
+    )
+
+
+e_8 = e_8_renames
+
+
+# ---------------------------------------------------------------------------- AC-E.9
+E_9_RULE = "Use httpx for HTTP calls."
+
+
+def e_9_billing_move(root: Path, *, number: int = 1) -> Fixture:
+    """AC-E.9: moving the 3 requests sites out of the billing scope makes the rule Hold.
+
+    ``services/billing/CLAUDE.md`` line 2 prefers httpx. The 10 billing sites are 7 httpx
+    in ``api.py`` and 3 requests in ``client.py`` (70% overall and recent -> Contested).
+    The PR moves ``client.py`` unchanged to ``shared/client.py``, outside the scope, so at
+    head the rule has 7 sites, all httpx (100% -> Holds). Contested to Holds is not case
+    1, 2 or 3, so no comment entry and no annotation.
+    """
+    repo = GitRepo.init(root / "e_9")
+    repo.commit_files(
+        "billing rule and 10 sites (T-30d)",
+        {
+            "services/billing/CLAUDE.md": f"# Billing\n- {E_9_RULE}\n",
+            "services/billing/api.py": _http_module(
+                "Billing API.", ["httpx"], [(f"h{k}", "httpx") for k in range(7)]
+            ),
+            "services/billing/client.py": _http_module(
+                "Billing client.", ["requests"], [(f"r{k}", "requests") for k in range(3)]
+            ),
+        },
+        date=days_before(T, 30),
+    )
+    fork = repo.start_pr_branch("feature/move-client", "main")
+    repo.move("services/billing/client.py", "shared/client.py")
+    repo.commit("Move the client out of the billing scope", date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/move-client")
+    assert pr.merge_base == fork
+    return Fixture(
+        "e_9_billing_move",
+        repo,
+        pr,
+        facts={
+            "rule_file": "services/billing/CLAUDE.md",
+            "rule_line": 2,
+            "rule_text": E_9_RULE,
+            "base_overall": (7, 10),
+            "base_recent": (7, 10),
+            "base_verdict": "Contested",
+            "head_overall": (7, 7),
+            "head_verdict": "Holds",
+            "comments": 0,
+            "annotations": 0,
+        },
+        choices={
+            "sites": "7 httpx in billing/api.py, 3 requests in billing/client.py, all T-30d",
+            "move": "client.py moves to shared/client.py with identical content",
+        },
+    )
+
+
+e_9 = e_9_billing_move
+
+
+# ---------------------------------------------------------------------------- AC-E.10
+E_10_OTHER_RULES = [
+    "Use requests for HTTP calls.",
+    "Use f-strings for string formatting.",
+    "Use pytest, not unittest.",
+    "Always keep functions small",
+]
+
+
+def e_10_delete_agents(root: Path, *, number: int = 1) -> Fixture:
+    """AC-E.10: deleting AGENTS.md reports the one Stale rule as fixed and 4 as removed."""
+    repo = GitRepo.init(root / "e_10")
+    repo.commit_files(
+        "five rules and their sites (T-200d)",
+        {
+            "AGENTS.md": "".join(f"- {rule}\n" for rule in [F5_3_RULE, *E_10_OTHER_RULES]),
+            "src/log.py": _py(_print_lines("log", 20)),
+            "src/http.py": _http_module(
+                "HTTP.", ["requests"], [(f"r{k}", "requests") for k in range(20)]
+            ),
+            "src/fmt.py": _format_module("fmt", 20, 0),
+            "tests/test_app.py": _pytest_and_unittest_file(20, 0),
+        },
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/delete-agents", "main")
+    repo.delete("AGENTS.md")
+    repo.commit("Delete the instruction file", date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/delete-agents")
+    assert pr.merge_base == fork
+    return Fixture(
+        "e_10_delete_agents",
+        repo,
+        pr,
+        facts={
+            "fixed_rule": F5_3_RULE,
+            "fixed_line": 1,
+            "removed_rules": E_10_OTHER_RULES,
+            "removed_lines": (2, 3, 4, 5),
+            "comments": 1,
+            "warnings": 0,
+        },
+        choices={
+            "rules": "one Stale logging rule and four non-Stale rules (Holds, Holds, Holds, "
+            "Not verifiable)",
+            "dates": "base T-200d, delete T, base advance T-2d",
+        },
+    )
+
+
+e_10 = e_10_delete_agents
+
+
+# ---------------------------------------------------------------------------- AC-E.11
+def e_11_doc_only(root: Path, *, number: int = 1) -> Fixture:
+    """AC-E.11: an instruction-only PR lists only the added contradicted rule."""
+    repo = GitRepo.init(root / "e_11")
+    base_agents = "".join(f"- {rule}\n" for rule in F5_2_FILLER_RULES) + "- Be nice to reviewers.\n"
+    repo.commit_files(
+        "11 rules and an unrelated sentence (T-30d)",
+        {
+            "AGENTS.md": base_agents,
+            "src/app.py": "".join(
+                '"""App module."""\nimport logging\n\n'
+                "logger = logging.getLogger(__name__)\n\n\n"
+                + "".join(
+                    f"{line}\n"
+                    for line in [*_logger_lines("logged", 18), *_print_lines("debug", 2)]
+                )
+            ),
+        },
+        date=days_before(T, 30),
+    )
+    fork = repo.start_pr_branch("feature/print-rule", "main")
+    head_agents = (
+        "".join(f"- {rule}\n" for rule in F5_2_FILLER_RULES)
+        + f"- {F5_2_RULE}\n"
+        + "- Be kind to reviewers.\n"
+    )
+    repo.commit_files("Add the print rule and edit a sentence", {"AGENTS.md": head_agents}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/print-rule")
+    assert pr.merge_base == fork
+    return Fixture(
+        "e_11_doc_only",
+        repo,
+        pr,
+        facts={
+            "rule_file": "AGENTS.md",
+            "rule_line": 12,
+            "rule_text": F5_2_RULE,
+            "case": "stale-rule-added",
+            "edited_sentence": "Be kind to reviewers.",
+            "comments": 1,
+        },
+        choices={
+            "edit": "the unrelated sentence moves from line 12 to line 13 and changes wording",
+            "dates": "sites T-30d, PR head T, base advance T-2d",
+        },
+    )
+
+
+e_11 = e_11_doc_only
+
+
+# ---------------------------------------------------------------------------- AC-E.13
+def e_13_500_findings(root: Path) -> Fixture:
+    """AC-E.13: a generated in-memory fixture hook; the test builds 500 findings itself.
+
+    A 500-rule real repository would be dominated by extraction caps, so the renderer bound
+    is tested over a generated ``Result`` instead. The fixture carries no git repository.
+    """
+    return Fixture(
+        "e_13_500_findings",
+        GitRepo.init(root / "e_13"),
+        None,
+        facts={
+            "findings": 500,
+            "annotation_cap": 10,
+            "not_annotated": 490,
+            "not_annotated_text": "490 findings not annotated",
+            "max_comment_chars": 65_536,
+        },
+        choices={"shape": "500 in-memory findings; no repository is read"},
+    )
+
+
+e_13 = e_13_500_findings
+
+
+# ---------------------------------------------------------------------------- AC-E.20
+E_20_RULE = "Use httpx for HTTP calls"
+
+
+def e_20_dup_lines(root: Path, *, number: int = 1) -> Fixture:
+    """AC-E.20: the same rule on AGENTS.md lines 3 and 20 is one entry at line 3."""
+    repo = GitRepo.init(root / "e_20")
+    agents = "# Agent rules\n\n" + f"- {E_20_RULE}\n" + "\n" * 16 + f"- {E_20_RULE}\n"
+    repo.commit_files(
+        "duplicate rule and following sites (T-200d)",
+        {
+            "AGENTS.md": agents,
+            "src/api.py": _http_module("HTTP.", ["httpx"], [(f"h{k}", "httpx") for k in range(20)]),
+        },
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/dup", "main")
+    repo.commit_files(
+        "Make the duplicate rule stale",
+        {
+            "src/api.py": _http_module(
+                "HTTP.", ["requests"], [(f"r{k}", "requests") for k in range(20)]
+            )
+        },
+        date=T,
+    )
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/dup")
+    assert pr.merge_base == fork
+    return Fixture(
+        "e_20_dup_lines",
+        repo,
+        pr,
+        facts={
+            "rule_file": "AGENTS.md",
+            "rule_line": 3,
+            "also_at": 20,
+            "rule_text": E_20_RULE,
+            "case": "made-stale-by-code",
+            "comments": 1,
+            "entries": 1,
+        },
+        choices={
+            "lines": "line 1 is a heading, line 2 blank, the rule on line 3, 16 blank lines, "
+            "the same rule again on line 20",
+            "dates": "base T-200d, PR head T, base advance T-2d",
+        },
+    )
+
+
+e_20 = e_20_dup_lines
+
+
+# ---------------------------------------------------------------------------- AC-E.21
+E_21_USE = "Use requests for HTTP calls"
+E_21_NEVER = "Never use requests."
+
+
+def e_21_both_ways(root: Path, *, number: int = 1) -> Fixture:
+    """AC-E.21: one file states the rule both ways, so the pair conflicts with no warning."""
+    repo = GitRepo.init(root / "e_21")
+    agents = f"# Agent rules\n\n- {E_21_USE}\n" + "\n" * 4 + f"- {E_21_NEVER}\n"
+    repo.commit_files(
+        "both rule forms and requests sites (T-200d)",
+        {
+            "AGENTS.md": agents,
+            "src/api.py": _http_module(
+                "HTTP.", ["requests"], [(f"r{k}", "requests") for k in range(10)]
+            ),
+        },
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/docs", "main")
+    repo.commit_files("Docs only", {"docs/pr.md": "PR docs\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/docs")
+    assert pr.merge_base == fork
+    return Fixture(
+        "e_21_both_ways",
+        repo,
+        pr,
+        facts={
+            "use_line": 3,
+            "never_line": 8,
+            "use_text": E_21_USE,
+            "never_text": E_21_NEVER,
+            "comments": 0,
+            "annotations": 0,
+        },
+        choices={
+            "lines": "line 1 heading, line 2 blank, 'Use requests' line 3, four blank lines, "
+            "'Never use requests.' line 8",
+            "code": "10 requests calls; the prohibition rule is Stale but conflicts",
+        },
+    )
+
+
+e_21 = e_21_both_ways
+
+
+# ---------------------------------------------------------------------------- AC-F7.1/F7.2/F7.3
+F7_PREEXISTING_RULES = [
+    "Use logging, not print.",
+    "Use requests for HTTP calls.",
+    "Use pytest, not unittest.",
+]
+
+
+def f7_preexisting_only(root: Path, *, number: int = 1) -> Fixture:
+    """F7.1 to F7.3: only pre-existing stale rules, and the PR changes docs only."""
+    repo = GitRepo.init(root / "f7_preexisting")
+    repo.commit_files(
+        "three stale rules (T-200d)",
+        {
+            "AGENTS.md": "".join(f"- {rule}\n" for rule in F7_PREEXISTING_RULES),
+            "src/log.py": _py([*_logger_lines("old", 2), *_print_lines("old", 18)]),
+            "src/http.py": _http_module(
+                "HTTP.",
+                ["requests", "httpx"],
+                [(f"r{k}", "requests") for k in range(2)] + [(f"h{k}", "httpx") for k in range(18)],
+            ),
+            "tests/test_app.py": _pytest_and_unittest_file(2, 18),
+        },
+        date=days_before(T, 200),
+    )
+    fork = repo.start_pr_branch("feature/docs", "main")
+    repo.commit_files("Docs only", {"docs/pr.md": "PR docs\n"}, date=T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=days_before(T, 2))
+    pr = repo.pull_request(number=number, base_branch="main", head_branch="feature/docs")
+    assert pr.merge_base == fork
+    return Fixture(
+        "f7_preexisting_only",
+        repo,
+        pr,
+        facts={
+            "preexisting": 3,
+            "preexisting_text": "3 pre-existing stale rules",
+            "stale": 3,
+            "new_stale": 0,
+            "comments": 0,
+        },
+        choices={
+            "rules": "all three canonical rules are Stale at the merge base and at head",
+            "dates": "sites T-200d, PR head T (docs only), base advance T-2d",
+        },
+    )
+
+
+f7_preexisting = f7_preexisting_only

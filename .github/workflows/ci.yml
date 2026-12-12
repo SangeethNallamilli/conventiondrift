@@ -256,6 +256,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # AC-N1.4 resolves the published eval-set commit with git cat-file -e.
+      # The eval ran on the pre-squash branch, so the commit is not in this
+      # branch's ancestry; fetch that one object instead of all history. This
+      # anchor is shared by every lane that runs the full suite.
+      - &fetch_eval_commit
+        name: Fetch the published eval-set commit
+        run: |
+          sha=$(python3 -c "import json; print(json.load(open('eval/output.json'))['eval_set']['commit'])")
+          git fetch --quiet --no-tags --depth=1 origin "$sha"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
@@ -377,6 +386,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - *fetch_eval_commit
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
@@ -678,6 +688,7 @@ jobs:
         shell: bash
     steps:
       - *pr_checkout
+      - *fetch_eval_commit
       - *pr_python
       - *pr_uv
       - *pr_windows_install
@@ -899,6 +910,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The root container must trust the runner's checkout before any git call.
+      - name: Trust the workspace checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - *fetch_eval_commit
       - name: Install Git build dependencies
         run: |
           apt-get update

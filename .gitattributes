@@ -1,2 +1,6 @@
 # Approved snapshots are compared byte for byte (AC-F6.7, SC-2.58): keep LF on every OS.
 tests/snapshot/** text eol=lf
+# Eval fixtures and the manifest are compared byte for byte: keep LF on every OS.
+eval/** text eol=lf
+# The vendored SARIF schema is digest-pinned: keep LF so its SHA-256 is stable on every OS.
+tests/schema/** text eol=lf
