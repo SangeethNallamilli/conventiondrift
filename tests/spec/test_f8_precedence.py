@@ -36,9 +36,13 @@ SPEC_SENTENCE = (
 ATTRIBUTION_PARTS = ("Xu", "Wu", "arXiv:2610.30571")
 
 # AC-F8.1: at least one instruction-file location must be offered. These are the
-# default instruction files named in SPEC AC-F1.1; a variant path such as
-# ``docs/AGENTS.md`` is accepted by the pattern, but a bare name is not required.
-PLACEMENT = re.compile(r"(?:^|[/\\])(?:AGENTS\.md|AGENT\.md|CLAUDE\.md|copilot-instructions\.md)$")
+# default instruction files named in SPEC AC-F1.1. Match the name as a token on the
+# line, so a real product line with a trailing note such as
+# "Add it to AGENTS.md (repo root)" still counts; a longer name or suffix does not.
+PLACEMENT = re.compile(
+    r"(?<![\w.-])(?:AGENTS\.md|AGENT\.md|CLAUDE\.md|copilot-instructions\.md)"
+    r"(?![\w-]|\.\w)"
+)
 
 TIMEOUT_S = 60
 
