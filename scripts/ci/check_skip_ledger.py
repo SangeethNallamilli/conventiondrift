@@ -3,11 +3,13 @@
 
 Each test job writes JUnit XML; the ledger job downloads them all and sums the counts per
 OS. The expected numbers in ``tests/ci_shards.json`` are pinned to this tree: every OS
-executes 11,034 tests (the 11,007-test suite plus 27 tests for the gate checkers), and
-the skips are ubuntu 43, macOS 50, Windows 222, git-minimum 59 (the serial layout at
-``da19fdd``). Moving files between lanes must not change a total; a lost environment
-variable, a shard that did not run, or a group that silently stopped matching changes it
-and fails here.
+executes the same 11,340 tests, and the skips are ubuntu 43, macOS 50, Windows 222,
+git-minimum 59. The total has moved with every test-adding PR since the serial layout at
+``da19fdd`` (CON-33 eval fixtures, the T-053 harness, and the CON-34 repo-hygiene and
+docs-lint tests, all of which run on every OS), so it is bumped in the same PR that adds
+tests. Moving files between lanes must not change a total; a lost environment variable,
+a shard that did not run, or a group that silently stopped matching changes it and
+fails here.
 
 Both totals are checked from the same JUnit files: executed tests first, then skips, so a
 lane that loses tests without losing skips cannot pass. Fail closed: every expected JUnit

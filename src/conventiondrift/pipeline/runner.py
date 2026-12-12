@@ -176,12 +176,13 @@ def pipeline_run(
             if _return_result and isinstance(result, tuple):
                 return result
             return result
-        if facts.base_sha is None or facts.head_sha is None:
-            # The resolver cannot say "compare" without both revisions; this is a contract
-            # guard, not a reachable state.
-            raise AssertionError("compare mode needs both revisions")
+        if facts.base_sha is None or facts.head_sha is None or facts.merge_base is None:
+            # The resolver cannot say "compare" without both revisions and their merge base;
+            # this is a contract guard, not a reachable state.
+            raise AssertionError("compare mode needs both revisions and a merge base")
         result = run.compare(
-            base_sha=facts.base_sha,
+            base_sha=facts.merge_base,
+            base_tip_sha=facts.base_sha,
             head_sha=facts.head_sha,
             _return_result=_return_result,
         )
@@ -285,7 +286,12 @@ class _Run:
         return path, notes
 
     def compare(
-        self, *, base_sha: str, head_sha: str, _return_result: bool = False
+        self,
+        *,
+        base_sha: str,
+        base_tip_sha: str,
+        head_sha: str,
+        _return_result: bool = False,
     ) -> RunOutcome | tuple[RunOutcome, Assembled]:
         from conventiondrift.checkers import registry
         from conventiondrift.rules.mapping import RuleExtractor
@@ -302,6 +308,7 @@ class _Run:
             repo_root=self.repo_root,
             config_name=config_name,
             stats=self.stats,
+            policy_sha=base_tip_sha,
         )
         self.context.base_fail_on = base.config.fail_on if base.config is not None else None
         self.context.config_known_present = base.phase.base_config_known

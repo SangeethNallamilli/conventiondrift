@@ -45,7 +45,6 @@ from conventiondrift.rules.mapping import RuleExtractor
 
 SHA_BASE = "a" * 40
 SHA_HEAD = "b" * 40
-SHA_MERGE = "c" * 40
 WHEN = datetime(2026, 11, 12, 15, 4, 5, tzinfo=UTC)
 
 CONFIG = b"version: 1\nfail-on: none\n"
@@ -102,7 +101,9 @@ class TwoRevGit:
         return sha in self.files
 
     def merge_base(self, a: str, b: str) -> str | None:
-        return SHA_MERGE
+        # These doubles model a base branch with no commit after the fork, so the merge base is
+        # the base tip and both reads use SHA_BASE's tree.
+        return SHA_BASE
 
     def commit_date(self, sha: str) -> datetime:
         return WHEN

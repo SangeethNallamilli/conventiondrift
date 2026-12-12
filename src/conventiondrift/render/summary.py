@@ -238,7 +238,16 @@ def _rule_bullet(item: RuleResult, context: RenderContext) -> str:
 
 def _brief_bullet(item: RuleResult) -> str:
     rule = display_rule(item)
-    lead = f"{md(rule.file)} line {rule.line}: {md(rule.text)}"
+    where = f"line {rule.line}"
+    if rule.also_at:
+        # AC-E.20: one merged rule keeps every line it was stated on, and the summary
+        # lists all of them (the comment still has one entry, at the first line).
+        lines = [str(line) for line in rule.also_at]
+        if len(lines) == 1:
+            where += f" (also at line {lines[0]})"
+        else:
+            where += f" (also at lines {', '.join(lines[:-1])} and {lines[-1]})"
+    lead = f"{md(rule.file)} {where}: {md(rule.text)}"
     if rule.checker in EXPERIMENTAL_CHECKERS:
         lead += " (experimental)"
     return lead
