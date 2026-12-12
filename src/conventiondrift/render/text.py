@@ -49,7 +49,7 @@ def render_text(result: Result, context: RenderContext) -> str:
         lines.append(f"no-python {NO_PYTHON_FILES}")
     if not result.instruction_files:
         lines.append(f"no-instruction {NO_INSTRUCTION_FILES}")
-    kept, removed, ignored, not_verifiable = _classify(result.rule_results)
+    kept, removed, excluded, ignored, not_verifiable = _classify(result.rule_results)
     for item in kept:
         lines.append(_rule_line(item, context))
     for item in not_verifiable:
@@ -65,6 +65,8 @@ def render_text(result: Result, context: RenderContext) -> str:
         lines.append(conflict_line)
     for item in removed:
         lines.append(_removed_line(item))
+    for item in excluded:
+        lines.append(_excluded_line(item))
     for note in result.notes:
         lines.append(f"note {text_field(note)}")
     for note in result.policy.notes:
@@ -125,15 +127,23 @@ def _mode_header(result: Result, context: RenderContext) -> list[str]:
 def _classify(
     rule_results: Sequence[RuleResult],
 ) -> tuple[
-    tuple[RuleResult, ...], tuple[RuleResult, ...], tuple[RuleResult, ...], tuple[RuleResult, ...]
+    tuple[RuleResult, ...],
+    tuple[RuleResult, ...],
+    tuple[RuleResult, ...],
+    tuple[RuleResult, ...],
+    tuple[RuleResult, ...],
 ]:
     kept: list[RuleResult] = []
     removed: list[RuleResult] = []
+    excluded: list[RuleResult] = []
     ignored: list[RuleResult] = []
     not_verifiable: list[RuleResult] = []
     for item in rule_results:
         if item.case == "removed":
             removed.append(item)
+            continue
+        if item.case == "excluded":
+            excluded.append(item)
             continue
         kept.append(item)
         rule = display_rule(item)
@@ -142,7 +152,7 @@ def _classify(
         side = item.head or item.base
         if side is not None and str(side.verdict.value) == "Not verifiable":
             not_verifiable.append(item)
-    return tuple(kept), tuple(removed), tuple(ignored), tuple(not_verifiable)
+    return tuple(kept), tuple(removed), tuple(excluded), tuple(ignored), tuple(not_verifiable)
 
 
 def _brief(item: RuleResult) -> str:
@@ -174,6 +184,13 @@ def _removed_line(item: RuleResult) -> str:
     if item.base is None:
         return f"removed {lead}"
     return f"removed {lead} base {item.base.verdict.value} {text_counts(item.base)}"
+
+
+def _excluded_line(item: RuleResult) -> str:
+    lead = _brief(item)
+    if item.base is None:
+        return f"excluded {lead}"
+    return f"excluded {lead} base {item.base.verdict.value} {text_counts(item.base)}"
 
 
 def _conflict_lines(result: Result) -> list[str]:

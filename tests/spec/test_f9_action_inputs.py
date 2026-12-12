@@ -331,8 +331,8 @@ def test_ac_f9_5_sarif_toggle(sarif: str, tmp_path: Path) -> None:
 def test_ac_f9_7_config_default_override_missing(tmp_path: Path) -> None:
     """AC-F9.7: the root config is applied and a missing default file means defaults.
 
-    The ``config: ci/cd.yml`` override half has no behaviour at this head; the exact
-    source paths are on CON-41 and the test does not pretend to cover it.
+    The ``config`` override half is covered separately by
+    ``test_ac_f9_7_action_config_input_selects_file``.
     """
     custom = fx.f4_10_custom_config(tmp_path / "custom")
     assert custom.pr is not None
@@ -359,6 +359,40 @@ def test_ac_f9_7_config_default_override_missing(tmp_path: Path) -> None:
     assert out.rules(report)["AGENTS.md:1"]["head"]["verdict"] == "Insufficient data"
     assert report["policy"]["notes"] == []
     assert "error" not in summary.lower()
+
+
+def test_ac_f9_7_action_config_input_selects_file(tmp_path: Path) -> None:
+    """AC-F9.7: the Action config input chooses the file; empty keeps the root default."""
+    repo, pr = _repo(
+        tmp_path,
+        "config-input",
+        base={
+            "AGENTS.md": "- Use logging, not print.\n",
+            ".conventiondrift.yml": 'version: 1\nexclude: ["gen/"]\n',
+            "ci/cd.yml": 'version: 1\nexclude: ["legacy/"]\n',
+            "src/app.py": _prints(5),
+            "gen/old.py": _prints(5),
+            "legacy/old.py": _prints(5),
+        },
+    )
+
+    def analysed(inputs: dict[str, str], name: str) -> set[str]:
+        code, summary, report, _stdout, _outputs, _artifacts, _fake = _run(
+            tmp_path / name,
+            repo,
+            pr,
+            {"comment": "false", "sarif": "false", **inputs},
+        )
+        assert code == 0, summary
+        return {site["file"] for site in out.rules(report)["AGENTS.md:1"]["head"]["sites"]}
+
+    chosen = analysed({"config": "ci/cd.yml"}, "chosen")
+    assert "legacy/old.py" not in chosen, "the config input file's exclude applies"
+    assert "gen/old.py" in chosen, "the root default config was not read"
+
+    default = analysed({"config": ""}, "empty")
+    assert "gen/old.py" not in default, "an empty config keeps the root default"
+    assert "legacy/old.py" in default, "the named config file was not read"
 
 
 # --- AC-F9.8 ---------------------------------------------------------------------------------

@@ -38,7 +38,15 @@ from conventiondrift.model import (
 # --- spec lists, typed from the documents -------------------------------------------
 
 # I-9 `case`: "made-stale-by-code | stale-rule-added | fixed | pre-existing-stale | removed | null"
-SPEC_CASES = ("made-stale-by-code", "stale-rule-added", "fixed", "pre-existing-stale", "removed")
+# plus "excluded" (owner decision 2026-12-12: a head-policy exclusion is not a removal).
+SPEC_CASES = (
+    "made-stale-by-code",
+    "stale-rule-added",
+    "fixed",
+    "pre-existing-stale",
+    "removed",
+    "excluded",
+)
 # I-9 `suggestion.kind`: "replace | tie | remove-or-rewrite | none"
 SPEC_KINDS = ("replace", "tie", "remove-or-rewrite", "none")
 # I-9: "made-stale-by-code is case 1, stale-rule-added is case 2, fixed is case 3"
@@ -221,6 +229,7 @@ def test_every_case_value_is_reachable() -> None:
             seen.add(only(compare([(R1, side(b))], [(R1, head_side(h))], CODE_CHANGE)).case)
         seen.add(only(compare([], [(R1, side(b))], [])).case)
         seen.add(only(compare([(R1, side(b))], [], [])).case)
+        seen.add(only(compare([(R1, side(b))], [], [], excluded_paths={"AGENTS.md"})).case)
     assert seen == set(CASES) | {None}
 
 
