@@ -921,6 +921,9 @@ def test_excluded_base_rule_is_excluded_not_removed() -> None:
     assert "## Excluded" in body
     assert "## Removed" not in body
     assert "— excluded" in body
+    text = render_text(_result(results), _ctx())
+    assert 'excluded AGENTS.md:9 "Use requests for HTTP calls"' in text
+    assert "removed AGENTS.md" not in text
 
     deleted = excluded_base_instruction_paths(Tree(()), HEAD_SHA, base_files, no_skips, policy)
     assert deleted == frozenset()
