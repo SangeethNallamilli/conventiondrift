@@ -35,7 +35,7 @@ from conventiondrift.pipeline.stats import (
     stage_or_null,
 )
 from conventiondrift.pipeline.verdicts import compare_sides, side_results
-from conventiondrift.policy import DEFAULT_CONFIG_PATH, Inputs, PolicySide
+from conventiondrift.policy import Inputs, PolicySide
 from conventiondrift.policy.validate import checked_config_path
 
 __all__ = ["pipeline_run"]
@@ -276,7 +276,11 @@ class _Run:
         (AC-N3.9), so they keep the lexical check alone.
         """
         if self._parsed_cli is None:
-            return DEFAULT_CONFIG_PATH, []
+            path, note = checked_config_path(
+                self.env.get("INPUT_CONFIG"),
+                repo_root=self.repo_root if from_worktree else None,
+            )
+            return path, ([note] if note is not None else [])
         path, note = checked_config_path(
             self._parsed_cli.config, repo_root=self.repo_root if from_worktree else None
         )
@@ -358,6 +362,7 @@ class _Run:
             changes,
             base_conflicts=head.base_extraction.conflict_lookup,
             head_conflicts=head.extraction.conflict_lookup,
+            excluded_paths=head.excluded_base_paths,
         )
         report_started = mark(self.stats)
         assembled = assemble(
@@ -823,6 +828,7 @@ def _inputs(env: Mapping[str, str], parsed_cli: ParsedArgs | None = None) -> Inp
         history_days=env.get("INPUT_HISTORY_DAYS"),
         paths=(env["INPUT_PATHS"],) if env.get("INPUT_PATHS") else None,
         exclude=(env["INPUT_EXCLUDE"],) if env.get("INPUT_EXCLUDE") else None,
+        config=env.get("INPUT_CONFIG") or None,
     )
 
 

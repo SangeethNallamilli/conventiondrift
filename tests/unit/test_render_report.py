@@ -7,9 +7,11 @@ constants (D-TL-25), not from copied literals of those caps.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from types import MappingProxyType
 from typing import get_args
 
+from conventiondrift.compare import compare
 from conventiondrift.core import FailOn, RunContext
 from conventiondrift.fallback import WITHHELD
 from conventiondrift.model import (
@@ -886,3 +888,90 @@ def test_internal_error_outside_the_allowlist_is_replaced() -> None:
     assert hostile_message not in text
     assert "<img" not in text
     assert "\n::warning::" not in text
+
+
+def test_excluded_base_rule_is_excluded_not_removed() -> None:
+    # AC-F9.3: an excluded instruction file that still exists is "excluded", never "removed";
+    # a file the PR deleted still reads "removed".
+    from conventiondrift.discover import Discovery
+    from conventiondrift.pipeline.sides import excluded_base_instruction_paths
+
+    class Tree:
+        def __init__(self, paths: tuple[str, ...]) -> None:
+            self.paths = paths
+
+        def tree(self, sha: str) -> list[tuple[str, str, int, str]]:
+            return [("100644", "oid", 8, path) for path in self.paths]
+
+        def blob(self, oid: str, max_bytes: int) -> bytes:
+            return b"# rules\n"
+
+    rule = _rule()
+    base_files = {"AGENTS.md": b"# rules\n"}
+    no_skips = Discovery((), (), (), frozenset(), (), ())
+    policy = replace(_policy(), excludes=("AGENTS.md",))
+
+    still_there = excluded_base_instruction_paths(
+        Tree(("AGENTS.md",)), HEAD_SHA, base_files, no_skips, policy
+    )
+    assert still_there == frozenset({"AGENTS.md"})
+    results = compare([(rule, _side(2, 20))], [], [], excluded_paths=still_there)
+    assert results[0].case == "excluded"
+    body = render_summary(_result(results), _ctx())
+    assert "## Excluded" in body
+    assert "## Removed" not in body
+    assert "— excluded" in body
+    text = render_text(_result(results), _ctx())
+    assert 'excluded AGENTS.md:9 "Use requests for HTTP calls"' in text
+    assert "removed AGENTS.md" not in text
+
+    # A narrowed paths scope: the file exists, the policy just does not name it.
+    narrowed = replace(policy, paths=("docs/RULES.md",))
+    narrowed_paths = excluded_base_instruction_paths(
+        Tree(("AGENTS.md",)), HEAD_SHA, base_files, no_skips, narrowed
+    )
+    assert narrowed_paths == frozenset({"AGENTS.md"})
+    results = compare([(rule, _side(2, 20))], [], [], excluded_paths=narrowed_paths)
+    assert results[0].case == "excluded"
+
+    # The size limit: the file exists and is over the cap, so the policy skips it.
+    tiny_limit = replace(policy, max_file_bytes=4)
+    oversize = excluded_base_instruction_paths(
+        Tree(("AGENTS.md",)), HEAD_SHA, base_files, no_skips, tiny_limit
+    )
+    assert oversize == frozenset({"AGENTS.md"})
+    results = compare([(rule, _side(2, 20))], [], [], excluded_paths=oversize)
+    assert results[0].case == "excluded"
+
+    # A moved file: the base path is renamed to a head path the policy excludes.
+    moved = compare(
+        [(rule, _side(2, 20))],
+        [],
+        [("R", "AGENTS.md", "legacy/AGENTS.md")],
+        excluded_paths=frozenset({"legacy/AGENTS.md"}),
+    )
+    assert moved[0].case == "excluded", "the base path is matched by its head name"
+    body = render_summary(_result(moved), _ctx())
+    assert "## Excluded" in body
+    assert "## Removed" not in body
+    text = render_text(_result(moved), _ctx())
+    assert 'excluded AGENTS.md:9 "Use requests for HTTP calls"' in text
+    assert "removed AGENTS.md" not in text
+
+    deleted = excluded_base_instruction_paths(Tree(()), HEAD_SHA, base_files, no_skips, policy)
+    assert deleted == frozenset()
+    results = compare([(rule, _side(2, 20, verdict=Verdict.HOLDS))], [], [], excluded_paths=deleted)
+    assert results[0].case == "removed"
+    body = render_summary(_result(results), _ctx())
+    assert "## Removed" in body
+    assert "## Excluded" not in body
+
+
+def test_disabled_checker_note_distinguishes_experimental_from_policy_disabled() -> None:
+    # AC-F9.11: only a registry-experimental checker is called experimental.
+    body = render_summary(
+        _result(policy=_policy(disabled=frozenset({"money", "type-hints"}))), _ctx()
+    )
+    assert "Checker money is experimental, off by default." in body
+    assert "Checker type-hints is disabled, off by default." in body
+    assert "Checker type-hints is experimental" not in body

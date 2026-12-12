@@ -85,11 +85,13 @@ def compare_sides(
     *,
     base_conflicts: ConflictIndex | None = None,
     head_conflicts: ConflictIndex | None = None,
+    excluded_paths: Iterable[str] = (),
 ) -> tuple[RuleResult, ...]:
     """C10 over the two sides; ``base=None`` in head-only and scan modes.
 
     ``base_conflicts``/``head_conflicts`` are C6's indexes for each side. Without them every
     rule reports no conflicts, which reads as "checked and clean" when C6 simply never ran.
+    ``excluded_paths`` are base instruction paths the head policy excludes but did not delete.
     """
     return compare(
         base,
@@ -97,4 +99,5 @@ def compare_sides(
         changed_files,
         base_conflicts=base_conflicts,
         head_conflicts=head_conflicts,
+        excluded_paths=excluded_paths,
     )

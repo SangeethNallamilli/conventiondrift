@@ -16,6 +16,12 @@ from conventiondrift.components import Checker, Extractor
 from conventiondrift.core import BasePhaseDone
 from conventiondrift.defaults import DEFAULT_EXCLUDES
 from conventiondrift.discover import Discovery, TreeReader, discover_tree
+from conventiondrift.discover.globmatch import GlobSet
+from conventiondrift.discover.safefs import (
+    WALK_MAX_DEPTH,
+    has_hard_excluded_component,
+    size_limit,
+)
 from conventiondrift.model import Extraction, Policy
 from conventiondrift.pipeline.stats import RunStats, stage_or_null
 from conventiondrift.policy import DEFAULT_CONFIG_PATH, Inputs, Mode, PolicySide, build_policy
@@ -75,6 +81,58 @@ class HeadSide:
     ``None`` outside compare mode. C10 must compare base rules with base sites: reusing the
     head extraction for the base side silently reports head rules against base counts.
     """
+    excluded_base_paths: frozenset[str] = frozenset()
+    """Base instruction paths that still exist at the head but the final head policy excludes.
+
+    Only the three policy scope reasons are listed: exclude globs, a narrowed ``paths`` scope,
+    and the size limit. Everything else keeps C10's ``removed`` fallback (honesty rule).
+    """
+
+
+def excluded_base_instruction_paths(
+    git: TreeReader,
+    sha: str,
+    base_files: Mapping[str, bytes],
+    discovery: Discovery,
+    policy: Policy,
+) -> frozenset[str]:
+    """Base instruction paths the head policy excludes while the file still exists.
+
+    ``base_files`` is the base side's instruction material at the comparison base. A path is
+    returned only when the head tree still has it and the exclusion is one of the policy
+    scope reasons. A deletion, a hard ``.git``/``node_modules`` exclusion, a walk-depth or
+    cap skip, an unreadable entry, or any reason this check cannot prove falls back to
+    ``removed`` instead of guessing.
+    """
+    kept = {f.path for f in discovery.instruction_files}
+    skipped = {s.path: s.reason for s in discovery.skipped}
+    tree = {entry[3]: entry for entry in git.tree(sha)}
+    excludes = GlobSet(policy.excludes)
+    limit = size_limit("instruction", policy.max_file_bytes)
+    out: set[str] = set()
+    for path in base_files:
+        if path in kept:
+            continue
+        entry = tree.get(path)
+        if entry is None:
+            continue  # deleted in the PR: C10 says removed
+        mode, _oid, size, _ = entry
+        if mode not in ("100644", "100755") or size is None:
+            continue  # symlink or special file: not a policy exclusion
+        if has_hard_excluded_component(path) or path.count("/") > WALK_MAX_DEPTH:
+            continue  # not one of the policy reasons the owner named
+        reason = skipped.get(path)
+        if reason is not None:
+            if reason == "size limit":
+                out.add(path)
+            continue  # cap/walk/content/unreadable: fall back to removed
+        if size > limit:
+            out.add(path)
+        elif policy.paths:
+            out.add(path)  # narrowed paths scope: the file exists but was not named
+        elif excludes.excludes(path):
+            out.add(path)
+    return frozenset(out)
 
 
 def read_head(
@@ -241,6 +299,17 @@ def read_head(
                 manifests=discovery.manifest_files,
                 repo_root=repo_root,
             )
+    excluded_base_paths = (
+        excluded_base_instruction_paths(
+            git,
+            sha,
+            {f.path: f.data for f in base.discovery.instruction_files},
+            discovery,
+            policy,
+        )
+        if base is not None
+        else frozenset()
+    )
     return HeadSide(
         policy=policy,
         discovery=discovery,
@@ -248,6 +317,7 @@ def read_head(
         analysis=analysis,
         base=base,
         base_extraction=base_extraction,
+        excluded_base_paths=excluded_base_paths,
     )
 
 

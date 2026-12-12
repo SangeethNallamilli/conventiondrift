@@ -5,13 +5,12 @@ The Action's inputs and outputs are the user contract, so every case drives
 emulated by ``unit.action_support`` and the GitHub API served by the stateful
 ``FakeGitHub``. The CLI's own flags are not the subject here.
 
-One AC half is deliberately not claimed: AC-F9.7's ``config: ci/cd.yml`` override has
-no behaviour to test at this head. ``action.yml`` declares no ``config`` input, the
-Action branch of ``pipeline.runner._inputs`` never sets ``Inputs.config``, and
-``RunSession._config_path`` returns the default name whenever ``_parsed_cli`` is
-``None``. The exact paths are recorded on CON-41 as a source defect; the two halves
-that do exist (root ``.conventiondrift.yml`` applied, missing default file harmless)
-are tested below. AC-F9.6 stays in ``test_ac_f9_config.py`` and is not duplicated.
+AC-F9.7's ``config`` override is covered here: ``action.yml`` declares the ``config``
+input, the Action branch of ``pipeline.runner._inputs`` sets ``Inputs.config`` from
+``INPUT_CONFIG``, and ``RunSession._config_path`` resolves it through ``checked_config_path``,
+so ``test_ac_f9_7_action_config_input_selects_file`` below proves a chosen file changes the
+run while an empty input keeps the root ``.conventiondrift.yml``. AC-F9.6 stays in
+``test_ac_f9_config.py`` and is not duplicated.
 """
 
 from __future__ import annotations
@@ -187,6 +186,11 @@ def test_ac_f9_2_paths_input(tmp_path: Path) -> None:
     sites = rule["head"]["sites"]
     assert len(sites) == 10
     assert {site["file"] for site in sites} == {"src/app.py"}, "code outside docs/ is checked"
+    # The wiring, not just the helper: AGENTS.md still exists at the head, but the
+    # narrowed scope means the head policy stopped analysing it.
+    assert out.rules(report)["AGENTS.md:1"]["case"] == "excluded"
+    assert "## Excluded" in summary
+    assert "## Removed" not in summary
 
     code, summary, report, _stdout, _outputs, _artifacts, _fake = _run(
         tmp_path / "auto",
@@ -331,8 +335,8 @@ def test_ac_f9_5_sarif_toggle(sarif: str, tmp_path: Path) -> None:
 def test_ac_f9_7_config_default_override_missing(tmp_path: Path) -> None:
     """AC-F9.7: the root config is applied and a missing default file means defaults.
 
-    The ``config: ci/cd.yml`` override half has no behaviour at this head; the exact
-    source paths are on CON-41 and the test does not pretend to cover it.
+    The ``config`` override half is covered separately by
+    ``test_ac_f9_7_action_config_input_selects_file``.
     """
     custom = fx.f4_10_custom_config(tmp_path / "custom")
     assert custom.pr is not None
@@ -359,6 +363,40 @@ def test_ac_f9_7_config_default_override_missing(tmp_path: Path) -> None:
     assert out.rules(report)["AGENTS.md:1"]["head"]["verdict"] == "Insufficient data"
     assert report["policy"]["notes"] == []
     assert "error" not in summary.lower()
+
+
+def test_ac_f9_7_action_config_input_selects_file(tmp_path: Path) -> None:
+    """AC-F9.7: the Action config input chooses the file; empty keeps the root default."""
+    repo, pr = _repo(
+        tmp_path,
+        "config-input",
+        base={
+            "AGENTS.md": "- Use logging, not print.\n",
+            ".conventiondrift.yml": 'version: 1\nexclude: ["gen/"]\n',
+            "ci/cd.yml": 'version: 1\nexclude: ["legacy/"]\n',
+            "src/app.py": _prints(5),
+            "gen/old.py": _prints(5),
+            "legacy/old.py": _prints(5),
+        },
+    )
+
+    def analysed(inputs: dict[str, str], name: str) -> set[str]:
+        code, summary, report, _stdout, _outputs, _artifacts, _fake = _run(
+            tmp_path / name,
+            repo,
+            pr,
+            {"comment": "false", "sarif": "false", **inputs},
+        )
+        assert code == 0, summary
+        return {site["file"] for site in out.rules(report)["AGENTS.md:1"]["head"]["sites"]}
+
+    chosen = analysed({"config": "ci/cd.yml"}, "chosen")
+    assert "legacy/old.py" not in chosen, "the config input file's exclude applies"
+    assert "gen/old.py" in chosen, "the root default config was not read"
+
+    default = analysed({"config": ""}, "empty")
+    assert "gen/old.py" not in default, "an empty config keeps the root default"
+    assert "legacy/old.py" in default, "the named config file was not read"
 
 
 # --- AC-F9.8 ---------------------------------------------------------------------------------
