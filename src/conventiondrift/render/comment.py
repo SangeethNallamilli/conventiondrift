@@ -53,8 +53,8 @@ _FINDING_CASES: Final = frozenset({"made-stale-by-code", "stale-rule-added"})
 _WHY_LEAD: Final = "Agents treat this file as an instruction and will likely"
 _CONFIRMATION_HEADING: Final = "🧭 conventiondrift: this PR fixed {count} stale agent {noun}"
 """AC-F5.3 heading. The user signs off the exact copy; keep the wording here, in one place."""
-_CONFIRMATION_AFTER: Final = "After this PR:  the rule is fixed"
-"""AC-F5.3 outcome line. The user may prefer "the rule now holds"; change it here only."""
+_CONFIRMATION_AFTER: Final = "After this PR: the rule now holds"
+"""AC-F5.3 outcome line. Owner decision 2026-12-12: this "holds" copy is fixed here."""
 
 
 def _rules(count: int) -> str:
