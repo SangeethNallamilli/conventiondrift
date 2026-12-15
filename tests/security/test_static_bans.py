@@ -366,11 +366,19 @@ def test_sec_t02_toml_parsed_by_stdlib_only(tmp_path: Path) -> None:
         "import tomli\n\ndef demo(handle: object) -> object:\n    return tomli.load(handle)\n",
         encoding="utf-8",
     )
+    # ``toml`` is planted next to ``tomli``: dropping either name from the ban set has to
+    # redden this test, and one third-party spelling would not prove the other.
+    (planted / "bad_toml.py").write_text(
+        "import toml\n\ndef demo(text: str) -> object:\n    return toml.loads(text)\n",
+        encoding="utf-8",
+    )
     assert {(v.path, v.line, v.name) for v in toml_import_violations(tmp_path / "src")} == {
         ("toml/bad.py", 1, "tomli"),
+        ("toml/bad_toml.py", 1, "toml"),
     }
     assert {(v.path, v.line, v.name) for v in toml_parse_sites(tmp_path / "src")} == {
         ("toml/bad.py", 4, "tomli.load"),
+        ("toml/bad_toml.py", 4, "toml.loads"),
         ("toml/good.py", 4, "tomllib.load"),
         ("toml/good.py", 4, "tomllib.loads"),
     }
