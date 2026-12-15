@@ -47,11 +47,11 @@ def test_sec_t13_canary_absent_everywhere(tmp_path: Path) -> None:
     assert capture.artifacts.get("report.json"), "no report.json artifact"
     assert capture.sarif.strip(), "no SARIF document"
 
+    # A real token is [A-Za-z0-9_], so its URL-encoded form is itself; the encoded leg
+    # below therefore searches a value with reserved characters, not the same bytes twice.
     for surface, text in _surfaces(capture).items():
-        for encoding, encode in sec.ENCODINGS.items():
-            assert encode(CANARY) not in text, (
-                f"the token appears in the {surface} as {encoding}: {encode(CANARY)}"
-            )
+        for encoding, needle in sec.needles(CANARY):
+            assert needle not in text, f"the token appears in the {surface} as {encoding}: {needle}"
 
 
 def test_sec_t13_token_not_in_argv(tmp_path: Path, monkeypatch: Any) -> None:
@@ -82,8 +82,7 @@ def test_sec_t13_token_not_in_argv(tmp_path: Path, monkeypatch: Any) -> None:
         f"no git child was recorded: {recorded[:3]}"
     )
 
-    for encoding, encode in sec.ENCODINGS.items():
-        needle = encode(CANARY)
+    for encoding, needle in sec.needles(CANARY):
         leaked = [
             (Path(argv[0]).name, part) for argv in recorded for part in argv if needle in part
         ]

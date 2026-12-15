@@ -34,6 +34,25 @@ ENCODINGS: dict[str, Any] = {
 }
 """The three encodings a token could survive in: as written, percent-encoded, base64."""
 
+ENCODED_CANARY = "ghp_canary+with/reserved?chars&and=more"
+"""A canary that needs percent-encoding, so the encoded leg exercises the encoder.
+
+A GitHub token is ``[A-Za-z0-9_]``, and ``quote`` escapes none of those, so encoding the real
+token shape would repeat the raw leg byte for byte. Raw and base64 keep the token shape; the
+URL-encoded leg searches this value instead, which contains ``+ / ? & =``.
+"""
+
+
+def needles(canary: str) -> list[tuple[str, str]]:
+    """The three needles to search for, with a URL-encoded leg that is genuinely encoded."""
+    url_needle = ENCODINGS["url-encoded"](ENCODED_CANARY)
+    assert url_needle != ENCODED_CANARY, "the URL-encoded leg must really encode its value"
+    return [
+        ("raw", ENCODINGS["raw"](canary)),
+        ("base64", ENCODINGS["base64"](canary)),
+        ("url-encoded", url_needle),
+    ]
+
 
 @dataclass(slots=True)
 class RunCapture:

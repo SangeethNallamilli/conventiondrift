@@ -71,6 +71,11 @@ def test_sec_t12_other_comment_bodies_never_rendered(tmp_path: Path) -> None:
     assert clean_spy.results and decoy_spy.results
     assert "conventiondrift" in decoy.comment
     assert decoy.summary.strip()
+    # The two artefact surfaces are read with an empty default, so assert they exist:
+    # an absent report or SARIF would otherwise pass every search below.
+    for label, run in (("clean", clean), ("decoy", decoy)):
+        assert run.artifacts.get("report.json"), f"the {label} run wrote no report.json"
+        assert run.sarif.strip(), f"the {label} run wrote no SARIF document"
 
     # The renderer is the only consumer of the body, and it never received it.
     assert DECOY_NEEDLE not in decoy_spy.seen_text()
