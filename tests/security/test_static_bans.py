@@ -208,7 +208,8 @@ def vendor_pin_problem(root: Path) -> str | None:
     if actual != expected:
         return (
             f"{PINNED_VENDOR_FILE}: sha256 {actual} != MANIFEST {expected}; "
-            "the pinned __import__ exception only covers the unmodified vendored file"
+            "the pinned __import__ exception only covers the unmodified vendored file "
+            "(a CRLF checkout breaks the pin too: .gitattributes keeps the vendor tree LF)"
         )
     return None
 
