@@ -273,12 +273,22 @@ def test_ac_f9_3_git_and_node_modules_always_excluded(tmp_path: Path) -> None:
 
 def test_ac_f9_3_moved_rule_under_excluded_directory_is_excluded(tmp_path: Path) -> None:
     """AC-F9.3: a rule moved into an excluded head directory is excluded, never fixed."""
+    # 5 logging calls follow the logging rule (Holds); 6 urllib calls contradict the
+    # requests rule (Stale). Both need enough sites to clear the min-sites threshold,
+    # otherwise they read Insufficient data and the excluded assertions prove nothing.
+    logging_calls = "".join(f"logger.info('line {index}')\n" for index in range(5))
+    urllib_calls = "".join(
+        f"urllib.request.urlopen('http://example.test/{index}')\n" for index in range(6)
+    )
     repo = GitRepo.init(tmp_path / "moved")
     repo.commit_files(
         "base",
         {
-            "AGENTS.md": "- Use requests for HTTP calls.\n- Use logging, not print.\n",
-            "src/app.py": "import requests\nprint('hello')\n",
+            "AGENTS.md": "- Use logging, not print.\n- Use requests for HTTP calls.\n",
+            "src/app.py": (
+                "import logging\nimport urllib.request\n\n"
+                f"logger = logging.getLogger(__name__)\n{logging_calls}{urllib_calls}"
+            ),
         },
         date=fx.days_before(fx.T, 200),
     )
@@ -301,8 +311,14 @@ def test_ac_f9_3_moved_rule_under_excluded_directory_is_excluded(tmp_path: Path)
 
     assert code == 0, summary
     rules = out.rules(report)
-    assert rules["AGENTS.md:1"]["case"] == "excluded", "the moved Holds rule is not removed"
-    assert rules["AGENTS.md:2"]["case"] == "excluded", "the moved Stale rule is not fixed"
+    base_holds = rules["AGENTS.md:1"]
+    assert base_holds["base"]["verdict"] == "Holds", "5 logging calls follow the logging rule"
+    assert base_holds["base"]["overall"]["following"] == 5
+    assert base_holds["case"] == "excluded", "the moved Holds rule is not removed"
+    base_stale = rules["AGENTS.md:2"]
+    assert base_stale["base"]["verdict"] == "Stale", "6 urllib calls contradict the requests rule"
+    assert base_stale["base"]["overall"]["contradicting"] == 6
+    assert base_stale["case"] == "excluded", "the moved Stale rule is not fixed"
     assert "## Excluded" in summary
     assert "## Removed" not in summary
     assert " — fixed" not in summary

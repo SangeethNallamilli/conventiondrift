@@ -265,8 +265,9 @@ def compare(
     - ``base_conflicts`` / ``head_conflicts``: each side's ``Extraction.conflict_lookup``,
       or None for no conflicts. A result takes ``conflict_with`` and ``conflict_with_total``
       from the side its ``rule_id`` comes from; ``conflict_incomplete`` is the OR of both.
-    - ``excluded_paths``: base instruction paths that the head policy excludes while the
-      file still exists at the head (see the case bullet above). Empty means none proved.
+    - ``excluded_paths``: head-tree instruction paths that the head policy excludes while
+      the file still exists at the head (a renamed rule is matched by its head name; see the
+      case bullet above). Empty means none proved.
 
     Disabled rules must already be dropped (I-13, T-028).
     """

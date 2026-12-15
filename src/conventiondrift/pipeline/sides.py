@@ -97,7 +97,7 @@ def excluded_base_instruction_paths(
     policy: Policy,
     renames: Mapping[str, str] | None = None,
 ) -> frozenset[str]:
-    """Base instruction paths the head policy excludes while the file still exists.
+    """Head-tree instruction paths the head policy excludes while the file still exists.
 
     ``base_files`` is the base side's instruction material at the comparison base. A path is
     returned only when the head tree still has it and the exclusion is one of the policy
