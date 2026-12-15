@@ -45,6 +45,7 @@ ci, vendor, sdist = (Path(argument) for argument in sys.argv[1:4])
 sys.path.insert(0, str(ci))
 import check_vendor as cv
 
+cv.REPO = vendor.parent.parent
 cv.VENDOR = vendor
 cv.MANIFEST = vendor / "MANIFEST"
 cv.EXPECTED_SDIST_SHA256 = hashlib.sha256(sdist.read_bytes()).hexdigest()
@@ -214,7 +215,9 @@ def test_ac_r_8_required_files() -> None:
 def _vendor_copy(tmp_path: Path) -> Path:
     """A writable copy of the vendored payload and MANIFEST, never ``src/`` itself."""
     copy = tmp_path / "_vendor"
-    shutil.copytree(VENDOR, copy)
+    # The imported vendored package leaves __pycache__ here; it is not payload and the
+    # production check refuses it, so it must not reach the copied tree.
+    shutil.copytree(VENDOR, copy, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     return copy
 
 
