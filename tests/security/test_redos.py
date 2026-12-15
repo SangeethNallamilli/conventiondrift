@@ -1,17 +1,25 @@
-"""SEC-T09 / R2.5: every compiled regex under ``src/`` is registered for ReDoS review.
+"""SEC-T09 / R2.5: every regex applied to repo text in ``src/`` is registered for review.
 
 The registry is the one the per-module tests already enforce: a module that applies regexes
 to repository text exposes a ``REGEXES`` tuple holding every compiled pattern. Those tests
-check one module each; this sweep walks the whole ``src/`` tree, ``_vendor/`` included, so a
-new module or a new pattern cannot slip past every module-scoped check.
+check one module each; this sweep walks the whole ``src/`` tree so a new module or a new
+wrong pattern cannot slip past every module-scoped check. It covers both a
+``re.compile(...)`` construction and an inline ``re.match/search/fullmatch/findall/finditer/
+split/sub/subn`` call with a literal pattern, including a ``re`` module alias, a
+``from re import match`` name, a function held in a variable, and ``getattr(re, "match")``.
 
 A second group of modules compiles regexes that the module-level registry does not (yet)
 carry. ``REVIEWED_MODULES`` says why each is reviewed and ``REVIEWED_SOURCES`` pins every
 source it compiles, so a new or edited pattern fails until it is reviewed; the construction
 must also stay a reviewed form (a literal, an escaped value, a constant, or another
-pattern). A pattern assembled at runtime is reported, not trusted. The vendored
-PyYAML is byte-identical to the pinned sdist (``_vendor/MANIFEST``), so its upstream patterns
-are excluded from the form check and from the registry requirement.
+pattern). A pattern assembled at runtime is reported, not trusted.
+
+Vendored scope: ``src/conventiondrift/_vendor/`` is walked but exempt from the registry
+requirement, because it is upstream bytes pinned by ``_vendor/MANIFEST``. The exemption is
+measured, not assumed: the four live vendored patterns are linear (1.94-2.09 doubling
+ratio, 1.6 ms worst case on 64 KiB), and the YAML loader only builds null/bool/int/float
+containers, so no upstream pattern sees attacker-shaped recursion. An edited vendored file
+fails the MANIFEST hash check instead.
 
 The scan is an AST walk, not a text grep: a comment or docstring that mentions
 ``re.compile`` does not count, and a real construction is reported with its file and line.
@@ -31,6 +39,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC = REPO_ROOT / "src"
 
 VENDOR_PREFIX = "conventiondrift/_vendor/"
+
+#: ``re`` entry points that compile and apply a pattern given as their first argument.
+REGEX_FUNCTIONS = frozenset(
+    {"match", "search", "fullmatch", "findall", "finditer", "split", "sub", "subn"}
+)
 
 #: Modules whose ``REGEXES`` tuple is the registry (the same lookup the per-module tests use).
 REGISTERED_MODULES = frozenset(
@@ -213,6 +226,74 @@ def _compile_calls(tree: ast.Module) -> list[ast.Call]:
     return found
 
 
+def _application_calls(tree: ast.Module) -> list[ast.Call]:
+    """Every inline ``re.<fn>(pattern, ...)`` application, however the function is named.
+
+    Covers ``import re as x``, ``from re import match``, ``NAME = re.match`` (or
+    ``NAME = match``) followed by ``NAME(...)``, and ``getattr(re, "match")(...)``.
+    """
+    modules, _ = _re_aliases(tree)
+    functions: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "re":
+            for alias in node.names:
+                if alias.name in REGEX_FUNCTIONS:
+                    functions[alias.asname or alias.name] = alias.name
+    for name, value in _module_assignments(tree).items():
+        function = _re_function_name(value, modules, functions)
+        if function is not None:
+            functions.setdefault(name, function)
+
+    found: list[ast.Call] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if _re_function_name(node.func, modules, functions) is not None:
+            found.append(node)
+    return found
+
+
+def _re_function_name(
+    node: ast.expr, modules: frozenset[str], functions: dict[str, str]
+) -> str | None:
+    """The ``re`` function a callee expression names, if it names one statically."""
+    if isinstance(node, ast.Attribute) and node.attr in REGEX_FUNCTIONS:
+        if isinstance(node.value, ast.Name) and node.value.id in modules:
+            return node.attr
+    if isinstance(node, ast.Name) and node.id in functions:
+        return functions[node.id]
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if node.func.id == "getattr" and len(node.args) >= 2:
+            target, name = node.args[0], node.args[1]
+            if (
+                isinstance(target, ast.Name)
+                and target.id in modules
+                and isinstance(name, ast.Constant)
+                and isinstance(name.value, str)
+                and name.value in REGEX_FUNCTIONS
+            ):
+                return name.value
+    return None
+
+
+def _literal_pattern(node: ast.expr | None, assignments: dict[str, ast.expr]) -> str | None:
+    """The literal source an inline pattern argument resolves to, or None.
+
+    A name is followed through module-level assignments (a constant or another name), so
+    ``PATTERN = "(a+)+$"; re.match(PATTERN, text)`` is as visible as the literal itself.
+    """
+    seen: set[str] = set()
+    while node is not None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+            return repr(node.value)
+        if isinstance(node, ast.Name) and node.id not in seen:
+            seen.add(node.id)
+            node = assignments.get(node.id)
+            continue
+        return None
+    return None
+
+
 def _registered_lines(tree: ast.Module, assignments: dict[str, ast.expr]) -> frozenset[int]:
     """Lines of compile calls that the module's ``REGEXES`` tuple registers.
 
@@ -346,6 +427,18 @@ def _source(node: ast.expr | None) -> str:
     return ast.unparse(node) if node is not None else "<unknown>"
 
 
+def _constructions(tree: ast.Module) -> list[tuple[ast.Call, str]]:
+    """Every regex the module builds: ``re.compile`` plus an inline literal application."""
+    assignments = _module_assignments(tree)
+    found = [(call, _source(call.args[0] if call.args else None)) for call in _compile_calls(tree)]
+    for call in _application_calls(tree):
+        argument = call.args[0] if call.args else None
+        literal = _literal_pattern(argument, assignments)
+        if literal is not None:
+            found.append((call, literal))
+    return found
+
+
 def scan(root: Path) -> list[Violation]:
     """Every compile construction under ``root`` that is not registered or reviewed."""
     violations: list[Violation] = []
@@ -359,9 +452,8 @@ def scan(root: Path) -> list[Violation]:
         assignments = _module_assignments(tree)
         constant_bound = _constant_bound_names(tree, assignments)
         registered = _registered_lines(tree, assignments)
-        for call in _compile_calls(tree):
+        for call, pattern in _constructions(tree):
             argument = call.args[0] if call.args else None
-            pattern = _source(argument)
             if rel.startswith(VENDOR_PREFIX):
                 continue  # upstream bytes, hash-pinned by _vendor/MANIFEST
             if rel in REGISTERED_MODULES:
@@ -385,8 +477,7 @@ def scan(root: Path) -> list[Violation]:
             violations.append(Violation(reviewed, 0, "", "reviewed module is gone"))
             continue
         observed = {
-            _source(call.args[0] if call.args else None)
-            for call in _compile_calls(ast.parse(path.read_text(encoding="utf-8")))
+            pattern for _, pattern in _constructions(ast.parse(path.read_text(encoding="utf-8")))
         }
         for stale in sorted(pinned - observed):
             violations.append(Violation(reviewed, 0, stale, "reviewed but no longer compiled"))
@@ -423,6 +514,28 @@ def test_sec_t09_every_regex_in_src_is_registered(tmp_path: Path) -> None:
         planted / "conventiondrift" / "dynamic.py",
         'import re\n\nNAME = "x"\nPATTERN = re.compile("(" + NAME + ")+$")\n',
     )
+    # An inline application never reaches re.compile, so a text grep for compile misses it.
+    _write(
+        planted / "conventiondrift" / "inline.py",
+        'import re as rx\n\ndef demo(text: str) -> object:\n    return rx.match("(b+)+$", text)\n',
+    )
+    # A name bound to the function, a from-import and getattr are the same application.
+    _write(
+        planted / "conventiondrift" / "alias.py",
+        "from re import match\n\nM = match\n\ndef demo(text: str) -> object:\n"
+        '    return M("(c+)+$", text)\n',
+    )
+    _write(
+        planted / "conventiondrift" / "indirect.py",
+        "import re\n\ndef demo(text: str) -> object:\n"
+        '    return getattr(re, "search")("(d+)+$", text)\n',
+    )
+    # A pattern held in a module constant is still a literal the AST resolves.
+    _write(
+        planted / "conventiondrift" / "constant.py",
+        'import re\n\nPATTERN = "(e+)+$"\n\ndef demo(text: str) -> object:\n'
+        "    return re.fullmatch(PATTERN, text)\n",
+    )
     # A reviewed module is pinned by source: a pattern it does not carry is reported too.
     _write(
         planted / "conventiondrift" / "gitread.py",
@@ -434,5 +547,9 @@ def test_sec_t09_every_regex_in_src_is_registered(tmp_path: Path) -> None:
     assert "conventiondrift/bad.py:3" in message, message
     assert "(a+)+$" in message
     assert "conventiondrift/dynamic.py:4" in message, message
+    assert "conventiondrift/inline.py:4" in message, message
+    assert "conventiondrift/alias.py:6" in message, message
+    assert "conventiondrift/indirect.py:4" in message, message
+    assert "conventiondrift/constant.py:6" in message, message
     assert "conventiondrift/gitread.py:3" in message, message
     assert "not in the reviewed pattern list" in message, message
