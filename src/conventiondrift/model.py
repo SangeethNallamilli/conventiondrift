@@ -43,7 +43,14 @@ SkipReason = Literal[
     "unsupported path",
     "unreadable",
 ]
-Case = Literal["made-stale-by-code", "stale-rule-added", "fixed", "pre-existing-stale", "removed"]
+Case = Literal[
+    "made-stale-by-code",
+    "stale-rule-added",
+    "fixed",
+    "pre-existing-stale",
+    "removed",
+    "excluded",
+]
 
 _CHECKER_IDS = frozenset(get_args(CheckerId))
 

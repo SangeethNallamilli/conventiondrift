@@ -219,8 +219,10 @@ def partners_phrase(count: int, *, incomplete: bool) -> str:
     return f"{count} {noun}"
 
 
-def disabled_checker_line(checker_id: str) -> str:
-    return f"Checker {checker_id} is experimental, off by default."
+def disabled_checker_line(checker_id: str, *, experimental: bool) -> str:
+    """The note for a checker that is off: experimental only when the registry says so."""
+    reason = "experimental" if experimental else "disabled"
+    return f"Checker {checker_id} is {reason}, off by default."
 
 
 def unattached_marker_line(file_shown: str, line: int) -> str:

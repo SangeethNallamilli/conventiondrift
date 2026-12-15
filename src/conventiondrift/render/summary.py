@@ -55,6 +55,7 @@ _SECTION = {
     "ignored": "## Ignored",
     "conflicts": "## Conflicting rules",
     "removed": "## Removed",
+    "excluded": "## Excluded",
     "notes": "## Notes",
     "after-merge": "## Takes effect after merge",
     "head-only": "## Head-only report",
@@ -97,7 +98,7 @@ def render_summary(result: Result, context: RenderContext) -> str:
     flags = _discovery_flags(result, context)
     if flags:
         parts.append(flags)
-    kept, removed, ignored, not_verifiable = _classify(result.rule_results)
+    kept, removed, excluded, ignored, not_verifiable = _classify(result.rule_results)
     if kept:
         parts.append(_bullets(_SECTION["rules"], [_rule_bullet(item, context) for item in kept]))
     if not_verifiable:
@@ -118,6 +119,8 @@ def render_summary(result: Result, context: RenderContext) -> str:
         parts.append(_bullets(_SECTION["conflicts"], conflict_lines))
     if removed:
         parts.append(_bullets(_SECTION["removed"], [_removed_bullet(item) for item in removed]))
+    if excluded:
+        parts.append(_bullets(_SECTION["excluded"], [_excluded_bullet(item) for item in excluded]))
     notes = _notes_lines(result)
     if notes:
         parts.append(_bullets(_SECTION["notes"], notes))
@@ -193,15 +196,23 @@ def _discovery_flags(result: Result, context: RenderContext) -> str:
 def _classify(
     rule_results: Sequence[RuleResult],
 ) -> tuple[
-    tuple[RuleResult, ...], tuple[RuleResult, ...], tuple[RuleResult, ...], tuple[RuleResult, ...]
+    tuple[RuleResult, ...],
+    tuple[RuleResult, ...],
+    tuple[RuleResult, ...],
+    tuple[RuleResult, ...],
+    tuple[RuleResult, ...],
 ]:
     kept: list[RuleResult] = []
     removed: list[RuleResult] = []
+    excluded: list[RuleResult] = []
     ignored: list[RuleResult] = []
     not_verifiable: list[RuleResult] = []
     for item in rule_results:
         if item.case == "removed":
             removed.append(item)
+            continue
+        if item.case == "excluded":
+            excluded.append(item)
             continue
         kept.append(item)
         rule = display_rule(item)
@@ -216,7 +227,7 @@ def _classify(
             and str(item.base.verdict.value) == "Not verifiable"
         ):
             not_verifiable.append(item)
-    return tuple(kept), tuple(removed), tuple(ignored), tuple(not_verifiable)
+    return tuple(kept), tuple(removed), tuple(excluded), tuple(ignored), tuple(not_verifiable)
 
 
 def _rule_bullet(item: RuleResult, context: RenderContext) -> str:
@@ -258,6 +269,10 @@ def _removed_bullet(item: RuleResult) -> str:
     if item.base is None:
         return f"{lead} — removed"
     return f"{lead} — removed; base {summary_side(item.base)}"
+
+
+def _excluded_bullet(item: RuleResult) -> str:
+    return f"{_brief_bullet(item)} — excluded"
 
 
 def _skipped_bullet(item: SkippedFile) -> str:
@@ -331,7 +346,9 @@ def _notes_lines(result: Result) -> list[str]:
         lines.append(unattached_marker_line(md(path), line))
     for checker_id, policy in sorted(result.policy.checkers.items()):
         if not policy.enabled:
-            lines.append(disabled_checker_line(checker_id))
+            lines.append(
+                disabled_checker_line(checker_id, experimental=checker_id in EXPERIMENTAL_CHECKERS)
+            )
     return lines
 
 
