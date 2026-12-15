@@ -17,6 +17,7 @@ from hypothesis import strategies as st
 
 import conventiondrift
 from conventiondrift import policy
+from conventiondrift._vendor import yaml
 from conventiondrift.policy import yamlsafe
 from conventiondrift.policy.yamlsafe import (
     CORE_TAGS,
@@ -438,6 +439,22 @@ def test_only_yamlsafe_imports_vendored_yaml() -> None:
                 importers.add(path.relative_to(root).as_posix())
     assert importers == {"policy/yamlsafe.py"}
     assert Path(yamlsafe.__file__).resolve() == (root / "policy" / "yamlsafe.py").resolve()
+
+    # The import boundary alone would not prove the loader is safe: scan repo code for the
+    # unsafe entry points and loader classes, and pin the one loader that is used.
+    unsafe: list[str] = []
+    for path in root.rglob("*.py"):
+        if "_vendor" in path.relative_to(root).parts:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            where = f"{path.relative_to(root).as_posix()}:{getattr(node, 'lineno', 0)}"
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr in {"load", "unsafe_load", "load_all"}:
+                    unsafe.append(f"{where}: yaml.{node.func.attr}")
+            if isinstance(node, ast.Attribute) and node.attr in {"FullLoader", "UnsafeLoader"}:
+                unsafe.append(f"{where}: {node.attr}")
+    assert unsafe == [], "\n".join(unsafe)
+    assert issubclass(CoreLoader, yaml.SafeLoader)
 
 
 # --- totality: any input is a value or a YamlRejected, nothing else -------------------
