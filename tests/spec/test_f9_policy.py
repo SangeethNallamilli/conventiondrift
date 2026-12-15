@@ -179,7 +179,7 @@ def test_ac_f9_9_config_effects(tmp_path: Path) -> None:
 
     # disabled type-hints: the checker never runs, so its rule falls to Not verifiable and
     # the summary carries the existing checker-off note; no warning is produced.
-    assert "Checker type-hints is experimental, off by default." in summary
+    assert "Checker type-hints is disabled, off by default." in summary
     assert rules["AGENTS.md:2"]["head"]["verdict"] == "Not verifiable"
 
     # per-rule ignore by file and line: no warning, listed under Ignored, never counted.

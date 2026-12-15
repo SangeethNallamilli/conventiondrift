@@ -524,6 +524,7 @@ def test_cases() -> None:
         "fixed",
         "pre-existing-stale",
         "removed",
+        "excluded",
     )
 
 

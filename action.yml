@@ -19,6 +19,9 @@ inputs:
   exclude:
     description: Comma-separated glob patterns to leave out. Empty adds nothing to the policy.
     default: ""
+  config:
+    description: Path to a config file. Empty uses .conventiondrift.yml in the repository root.
+    default: ""
 outputs:
   stale-count:
     description: Number of stale rules after this pull request.
@@ -44,6 +47,7 @@ runs:
         INPUT_HISTORY_DAYS: ${{ inputs.history-days }}
         INPUT_PATHS: ${{ inputs.paths }}
         INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_CONFIG: ${{ inputs.config }}
       run: |
         set -euo pipefail
         PY="$(bash "$GITHUB_ACTION_PATH/entry/pick-python.sh")"
