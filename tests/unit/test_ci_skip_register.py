@@ -69,6 +69,7 @@ def _manifest(
     path: Path,
     *,
     legs: dict[str, dict[str, object]] | None = None,
+    events: dict[str, list[str]] | None = None,
     os_name: str = "ubuntu",
     python: str = "3.11",
     git: str | None = None,
@@ -87,7 +88,10 @@ def _manifest(
         if git is not None:
             leg["git_version"] = git
         legs = {"leg": leg}
-    path.write_text(json.dumps({"skip_ledger": legs}) + "\n", encoding="utf-8")
+    data: dict[str, object] = {"skip_ledger": legs}
+    if events is not None:
+        data["events"] = events
+    path.write_text(json.dumps(data) + "\n", encoding="utf-8")
     return path
 
 
@@ -444,3 +448,161 @@ def test_docs_5_7_leg_column_mutation_is_caught() -> None:
     assert any("windows-no-posix-sessions" in error and "macOS" in error for error in errors), (
         errors
     )
+
+
+def _event_manifest(
+    path: Path,
+    *,
+    events: dict[str, list[str]],
+    legs: dict[str, dict[str, object]],
+) -> Path:
+    return _manifest(path, legs=legs, events=events)
+
+
+def test_register_checks_only_the_legs_the_selected_event_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _junit(tmp_path / "pr.xml", [("tests.unit.test_x", "test_x", "skipped")])
+    legs: dict[str, dict[str, object]] = {
+        "pr-leg": {
+            "total": 1,
+            "tests": 1,
+            "junit": ["pr.xml"],
+            "os": "ubuntu",
+            "python": "3.11",
+        },
+        "serial-leg": {
+            "total": 1,
+            "tests": 1,
+            "junit": ["serial.xml"],
+            "os": "ubuntu",
+            "python": "3.12",
+        },
+    }
+    manifest = _event_manifest(
+        tmp_path / "manifest.json",
+        legs=legs,
+        events={"pull_request": ["pr-leg"], "push": ["serial-leg"]},
+    )
+    register = _register(tmp_path / "register.json", [_entry()])
+    base = ["--dir", str(tmp_path), "--manifest", str(manifest), "--register", str(register)]
+    assert sr.main([*base, "--event", "pull_request"]) == 0
+    assert sr.main([*base, "--event", "push"]) == 1
+    assert "missing JUnit file serial.xml" in capsys.readouterr().err
+
+
+def test_register_unknown_event_is_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _junit(tmp_path / "junit.xml", [("tests.unit.test_x", "test_x", "skipped")])
+    legs: dict[str, dict[str, object]] = {
+        "leg": {"total": 1, "tests": 1, "junit": ["junit.xml"], "os": "ubuntu", "python": "3.11"}
+    }
+    manifest = _event_manifest(
+        tmp_path / "manifest.json", legs=legs, events={"pull_request": ["leg"]}
+    )
+    register = _register(tmp_path / "register.json", [_entry()])
+    rc = sr.main(
+        [
+            "--dir",
+            str(tmp_path),
+            "--manifest",
+            str(manifest),
+            "--register",
+            str(register),
+            "--event",
+            "bogus",
+        ]
+    )
+    assert rc == 2
+    assert "unknown CI event 'bogus'" in capsys.readouterr().err
+
+
+def test_register_events_must_name_existing_legs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _junit(tmp_path / "junit.xml", [("tests.unit.test_x", "test_x", "skipped")])
+    legs: dict[str, dict[str, object]] = {
+        "leg": {"total": 1, "tests": 1, "junit": ["junit.xml"], "os": "ubuntu", "python": "3.11"}
+    }
+    manifest = _event_manifest(
+        tmp_path / "manifest.json", legs=legs, events={"pull_request": ["leg", "ghost"]}
+    )
+    register = _register(tmp_path / "register.json", [_entry()])
+    rc = sr.main(["--dir", str(tmp_path), "--manifest", str(manifest), "--register", str(register)])
+    assert rc == 2
+    assert "unknown legs" in capsys.readouterr().err
+
+
+def test_register_summary_appends_a_markdown_table(tmp_path: Path) -> None:
+    summary = tmp_path / "summary.md"
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    junit = _junit(tmp_path / "junit.xml", [("tests.unit.test_x", "test_x", "skipped")])
+    manifest = _manifest(tmp_path / "manifest.json", junit=(junit.name,))
+    register = _register(tmp_path / "register.json", [_entry()])
+    rc = sr.main(
+        [
+            "--dir",
+            str(tmp_path),
+            "--manifest",
+            str(manifest),
+            "--register",
+            str(register),
+            "--summary",
+            str(summary),
+        ]
+    )
+    assert rc == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "### CI leg skip identities (pull_request)" in text
+    assert "| leg | ubuntu | 3.11 | - | 1 | 1 | 0 |" in text
+
+
+def test_real_manifest_declares_the_legs_each_event_runs() -> None:
+    manifest = json.loads((REPO / "tests" / "ci_shards.json").read_text(encoding="utf-8"))
+    legs = manifest["skip_ledger"]
+    events = manifest["events"]
+    assert events["pull_request"] == ["ubuntu", "windows", "macos", "git-minimum"]
+    assert events["push"] == [
+        "serial-ubuntu-3.11",
+        "serial-windows-3.11",
+        "serial-macos-3.11",
+        "git-minimum-all",
+    ]
+    full = [
+        f"serial-{os_name}-{python}"
+        for os_name in ("ubuntu", "windows", "macos")
+        for python in ("3.11", "3.12", "3.13", "3.14", "3.15")
+    ] + ["git-minimum-all"]
+    assert events["schedule"] == full
+    assert events["workflow_dispatch"] == full
+    pr_files = [name for leg in events["pull_request"] for name in legs[leg]["junit"]]
+    assert len(pr_files) == 12
+    assert pr_files[:3] == [
+        "junit-ubuntu-timing.xml",
+        "junit-ubuntu-traced-all.xml",
+        "junit-ubuntu-untraced.xml",
+    ]
+    for leg in events["push"]:
+        if leg.startswith("serial-"):
+            _, os_name, python = leg.split("-")
+            assert legs[leg]["junit"] == [
+                f"junit-serial-{os_name}-{python}-timing.xml",
+                f"junit-serial-{os_name}-{python}-traced.xml",
+            ]
+    for event_legs in events.values():
+        for leg in event_legs:
+            assert leg in legs
+            assert "os" in legs[leg] and "python" in legs[leg]
+    for os_name, skips in {
+        "ubuntu": (43, 42, 39, 39, 39),
+        "windows": (222, 221, 218, 218, 218),
+        "macos": (50, 49, 46, 46, 46),
+    }.items():
+        assert legs[os_name]["total"] == skips[0]
+        for python, expected in zip(("3.11", "3.12", "3.13", "3.14", "3.15"), skips, strict=True):
+            assert legs[f"serial-{os_name}-{python}"]["total"] == expected
+    assert legs["git-minimum"]["total"] == 59
+    assert legs["git-minimum-all"]["total"] == 59
+    totals = {leg["tests"] for leg in legs.values()}
+    assert len(totals) == 1
