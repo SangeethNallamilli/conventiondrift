@@ -1,0 +1,887 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "bench-host-only",
+      "class": "host-gated",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "windows",
+          "macos",
+          "linux"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/bench/test_bench_near_cap.py",
+        "tests/bench/test_benchmarks.py"
+      ],
+      "tests": [
+        "test_a3_7_b10k_near_cap_discovery_stage_within_125pct",
+        "test_a3_7_stock_python_gitignore_near_walk_cap_has_no_note",
+        "test_ac_e_12_large_pr_under_60s",
+        "test_ac_n2_1_b10k_under_60s",
+        "test_ac_n2_2_b500_under_15s",
+        "test_ac_n2_3_regression_gate"
+      ],
+      "reason": "the benchmark tests need the dedicated bench job (CD_BENCH=1); a regular test leg has no bench repo, so a timing there would measure the runner",
+      "guarantee": "Wall-clock and near-cap timing budgets (AC-N2.1, AC-N2.2, AC-N2.3, AC-E.12) on the four test legs; the bench job verifies them",
+      "optional": false
+    },
+    {
+      "id": "pep701-below-3.12",
+      "class": "version-gated",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "windows",
+          "macos",
+          "linux"
+        ],
+        "python": "<3.12",
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_checkers_string_format.py"
+      ],
+      "tests": [
+        "test_pep_701_nesting"
+      ],
+      "reason": "PEP 701 syntax needs Python 3.12",
+      "guarantee": "Parsing of the nested f-string forms on the 3.11 legs; the 3.12 git-minimum leg runs them",
+      "optional": false
+    },
+    {
+      "id": "ntpath-isreserved-below-3.13",
+      "class": "version-gated",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "windows",
+          "macos",
+          "linux"
+        ],
+        "python": "<3.13",
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_paths.py"
+      ],
+      "tests": [
+        "test_tree_name_agrees_with_ntpath_isreserved"
+      ],
+      "reason": "ntpath.isreserved is 3.13+",
+      "guarantee": "Agreement with ntpath.isreserved on the 3.11 and 3.12 legs; a 3.13+ leg checks it",
+      "optional": false
+    },
+    {
+      "id": "ac-e2-summary-line-unbuilt",
+      "class": "test-intent",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "windows",
+          "macos",
+          "linux"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/spec/test_ac_e_discovery_edges.py"
+      ],
+      "tests": [
+        "test_ac_e_2_prose_only_instruction_file"
+      ],
+      "reason": "AC-E.2 needs the '0 rules recognized' summary line, which CON-85 has not built yet",
+      "guarantee": "The prose-only instruction-file summary line (AC-E.2)",
+      "optional": false
+    },
+    {
+      "id": "windows-only-behaviour",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "macos",
+          "linux"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/security/test_git_path_hijack.py",
+        "tests/unit/test_fallback.py",
+        "tests/unit/test_gitread_close_followups.py",
+        "tests/unit/test_gitread_job.py",
+        "tests/unit/test_paths.py",
+        "tests/unit/test_safefs.py",
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_symlinks_can_be_created_on_windows_ci",
+        "test_the_real_nt_close_path_returns_and_closes",
+        "test_windows_fallback_reads_an_unchanged_ntfs_file",
+        "test_windows_fallback_refuses_a_real_swap_before_open",
+        "test_windows_git_cmd_and_git_bat_are_never_chosen",
+        "test_windows_git_is_really_in_a_kill_on_close_job",
+        "test_windows_real_alternate_data_stream_is_never_opened",
+        "test_windows_real_device_names_are_never_opened",
+        "test_windows_real_junction_is_never_entered",
+        "test_windows_real_junction_is_symlink"
+      ],
+      "reason": "the test exercises a real Windows fact (NTFS or junction behaviour, the real NT close path, the Windows job object, PATHEXT git resolution, or the Windows symlink capability), which a POSIX runner cannot set up",
+      "guarantee": "NTFS and junction handling, the real NT close path, the Windows job object, and PATHEXT git resolution off Windows; the Windows leg verifies them",
+      "optional": false
+    },
+    {
+      "id": "windows-dir-fd-and-o-nofollow",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_safefs.py",
+        "tests/unit/test_scan_walk_filter.py",
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_a_dropped_deep_folder_is_not_a_walk_limit",
+        "test_a_dropped_file_is_not_listed",
+        "test_a_dropped_folder_is_not_entered",
+        "test_a_dropped_symlink_is_not_reported",
+        "test_an_unlistable_entry_is_offered_as_a_file",
+        "test_check_ignores_the_absolute_root",
+        "test_depth_cap",
+        "test_dir_fd_strategy_lists_through_handles",
+        "test_directory_where_file_expected",
+        "test_eftype_where_it_exists_is_symlink",
+        "test_empty_file_reads_empty",
+        "test_enter_sees_each_folder_before_its_entries",
+        "test_entry_cap",
+        "test_file_growing_after_fstat_is_still_size_limit",
+        "test_file_used_as_parent_is_special_file",
+        "test_folder_swapped_for_a_symlink_after_lstat",
+        "test_fstat_must_show_regular_file",
+        "test_git_symlinks_are_skipped_silently",
+        "test_gitlink_file_is_skipped_silently",
+        "test_hard_excluded_folders_are_never_entered",
+        "test_hard_excluded_names_count_toward_the_entry_cap",
+        "test_junction_is_symlink",
+        "test_links_and_special_files_are_never_opened",
+        "test_lists_regular_files_sorted",
+        "test_lowered_limit_applies_to_reads",
+        "test_lstat_error_is_a_fixed_reason",
+        "test_missing_file_is_unreadable",
+        "test_name_too_long_split_by_origin",
+        "test_no_fd_leak",
+        "test_non_oserror_propagates",
+        "test_normal_nested_read",
+        "test_oserror_without_errno_is_unreadable",
+        "test_race_lstat_then_open_is_unreadable_not_symlink",
+        "test_read_never_requests_more_than_limit_plus_one",
+        "test_read_size_limit_boundary",
+        "test_read_then_decode_end_to_end",
+        "test_real_depth_cap_is_64",
+        "test_realpath_containment_defence_in_depth",
+        "test_realpath_failure_on_the_root_is_a_discover_error",
+        "test_realpath_outside_for_a_missing_file_is_outside_repository",
+        "test_reparse_point_attribute_is_symlink",
+        "test_root_over_the_entry_cap",
+        "test_root_that_cannot_be_listed",
+        "test_size_checked_on_handle_before_any_read",
+        "test_symlinks_and_special_files_are_skipped",
+        "test_without_a_filter_nothing_changes"
+      ],
+      "reason": "Windows has no dir_fd or O_NOFOLLOW, so the dir_fd variants cannot run; the by_path variants of the same test skip there because by_path opens only the final component",
+      "guarantee": "The dir_fd strategy (openat/O_NOFOLLOW containment) on Windows; it runs on every POSIX leg",
+      "optional": false
+    },
+    {
+      "id": "windows-no-openat",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_discover_worktree.py",
+        "tests/unit/test_safefs.py"
+      ],
+      "tests": [
+        "test_cached_folder_handle_does_not_follow_a_swapped_folder",
+        "test_cached_folder_moved_outside_via_a_symlinked_ancestor_is_refused",
+        "test_dir_fd_cache_is_bounded_and_evicts_the_oldest",
+        "test_dir_fd_cache_never_grows_past_its_bound",
+        "test_dir_fd_cache_opens_a_folder_once_until_closed",
+        "test_dir_fd_cache_releases_the_root_handle_when_a_component_is_a_link",
+        "test_enotdir_relstat_failure_is_unreadable",
+        "test_folder_swapped_for_file_after_lstat_is_special_file",
+        "test_race_on_parent_folder_is_unreadable_not_symlink",
+        "test_scan_mode_reuses_folder_handles_instead_of_reopening_per_file",
+        "test_swap_to_symlink_after_lstat_dir",
+        "test_swap_to_symlink_after_lstat_final"
+      ],
+      "reason": "Windows has no openat, so the cached-folder-handle race tests cannot run",
+      "guarantee": "Folder-handle cache containment and swap races on Windows; every POSIX leg verifies them",
+      "optional": false
+    },
+    {
+      "id": "windows-no-o-nofollow",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_fallback.py"
+      ],
+      "tests": [
+        "test_a_symlink_to_a_regular_file_is_refused",
+        "test_with_o_nofollow_there_is_no_lstat_before_the_open"
+      ],
+      "reason": "Windows has no O_NOFOLLOW, so the symlink-refusal test cannot set the precondition",
+      "guarantee": "O_NOFOLLOW refusal of a symlinked summary file on Windows; POSIX legs verify it",
+      "optional": false
+    },
+    {
+      "id": "windows-no-posix-symlinks",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_safefs.py"
+      ],
+      "tests": [
+        "test_config_symlink_to_outside",
+        "test_dangling_symlink",
+        "test_deep_component_symlink",
+        "test_entry_kind_symlink",
+        "test_fallback_detects_swapped_inode",
+        "test_repo_root_given_through_symlink_is_fine",
+        "test_symlink_kinds_skipped",
+        "test_symlinked_parent_inside_repo_is_still_symlink"
+      ],
+      "reason": "Windows has no POSIX symlink semantics for these containment checks",
+      "guarantee": "Symlink containment (config, dangling, deep component, entry kind, linked parent) on Windows; the Windows variant of the walk tests covers its reparse-point model",
+      "optional": false
+    },
+    {
+      "id": "windows-no-fifos",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_discover_worktree.py",
+        "tests/unit/test_fallback.py",
+        "tests/unit/test_safefs.py",
+        "tests/unit/test_scan_walk_filter.py",
+        "tests/unit/test_sinks.py"
+      ],
+      "tests": [
+        "test_a_dropped_special_file_is_not_reported",
+        "test_a_fifo_exclude_file_is_refused_without_opening",
+        "test_a_fifo_is_refused_with_or_without_a_reader",
+        "test_a_special_info_exclude_is_silent",
+        "test_artifact_refuses_a_fifo_without_blocking",
+        "test_fifo_skipped_without_opening",
+        "test_fifo_swapped_in_before_open_does_not_hang",
+        "test_fifo_used_as_parent_is_special_file",
+        "test_summary_refuses_a_fifo_without_blocking"
+      ],
+      "reason": "Windows has no FIFOs, so a FIFO fixture cannot be created",
+      "guarantee": "FIFO refusal without blocking on Windows; POSIX legs verify it",
+      "optional": false
+    },
+    {
+      "id": "windows-no-af-unix",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_safefs.py",
+        "tests/unit/test_testkit_net_monitor.py",
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_an_af_unix_path_is_not_egress",
+        "test_getaddrinfo_with_the_unix_family_skips_the_host_check",
+        "test_socket_is_special_file",
+        "test_socket_skipped"
+      ],
+      "reason": "Windows has no AF_UNIX sockets, so a socket fixture cannot be created",
+      "guarantee": "Socket and AF_UNIX handling on Windows; POSIX legs verify it",
+      "optional": false
+    },
+    {
+      "id": "windows-no-dev-null",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_safefs.py"
+      ],
+      "tests": [
+        "test_entry_kind"
+      ],
+      "reason": "Windows has no /dev/null character device",
+      "guarantee": "The character-device entry-kind branch on Windows; POSIX legs verify it",
+      "optional": false
+    },
+    {
+      "id": "no-proc-descriptor-count",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "macos",
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_safefs.py"
+      ],
+      "tests": [
+        "test_no_fd_leak"
+      ],
+      "reason": "macOS and Windows have no /proc, so open descriptors cannot be counted",
+      "guarantee": "Descriptor-leak counting on macOS and Windows; the Linux legs verify it",
+      "optional": false
+    },
+    {
+      "id": "no-proc-zombie-detection",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "macos",
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_liveness_probe.py"
+      ],
+      "tests": [
+        "test_a_zombie_reads_gone"
+      ],
+      "reason": "macOS and Windows have no /proc, so the helper cannot tell a zombie from a live process",
+      "guarantee": "Zombie detection (fail-safe: a zombie reads as running, never a fake pass) on macOS and Windows; Linux verifies it",
+      "optional": false
+    },
+    {
+      "id": "windows-no-dev-fd",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_every_folder_handle_is_closed"
+      ],
+      "reason": "Windows has no /dev/fd, so open folder handles cannot be counted",
+      "guarantee": "Folder-handle closing on Windows; POSIX legs verify it",
+      "optional": false
+    },
+    {
+      "id": "windows-no-posix-sessions",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_gitread_kill.py"
+      ],
+      "tests": [
+        "test_git_runs_in_its_own_session"
+      ],
+      "reason": "Windows has no POSIX sessions (os.getsid)",
+      "guarantee": "That git runs in its own POSIX session on Windows; the Windows process-group test covers CREATE_NEW_PROCESS_GROUP",
+      "optional": false
+    },
+    {
+      "id": "windows-filename-syntax",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_action_annotations.py",
+        "tests/unit/test_discover_worktree.py",
+        "tests/unit/test_gitread_listing.py",
+        "tests/unit/test_paths.py",
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_a_colon_in_a_code_filename_cannot_inject_a_command",
+        "test_names_with_a_colon_are_walked_read_and_ignored_on_posix",
+        "test_ntfs_stream_style_names_are_not_entered",
+        "test_read_colon_tree_name_on_posix",
+        "test_tree_keeps_ntfs_illegal_names"
+      ],
+      "reason": "NTFS and Win32 forbid ':', tab, newline and a raw 0xff byte in file names, so these fixtures cannot be checked out",
+      "guarantee": "Escaping and refusal of such file names on Windows runners (they cannot occur there)",
+      "optional": false
+    },
+    {
+      "id": "windows-reserved-device-names",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_discover_worktree.py",
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_a_name_the_walk_refuses_is_not_dropped_by_a_folder_gitignore",
+        "test_windows_only_tree_names_are_unsupported"
+      ],
+      "reason": "Windows cannot hold a reserved device name (CON, NUL, ...) on disk",
+      "guarantee": "Reserved-name refusal on Windows; POSIX legs verify the same bytes",
+      "optional": false
+    },
+    {
+      "id": "windows-backslash-separator",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_scan_walk_filter.py"
+      ],
+      "tests": [
+        "test_a_bad_name_is_offered_as_a_file"
+      ],
+      "reason": "a backslash is a path separator on Windows, so the fixture name cannot exist there",
+      "guarantee": "The backslash-name branch on Windows; POSIX legs verify it",
+      "optional": false
+    },
+    {
+      "id": "windows-long-path-support",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_discover_worktree.py"
+      ],
+      "tests": [
+        "test_hostile_patterns_add_little_on_the_longest_file_names"
+      ],
+      "reason": "255-character file names need long-path support that the Windows runner does not enable",
+      "guarantee": "The 255-character-name walk on Windows; macOS verifies it",
+      "optional": false
+    },
+    {
+      "id": "windows-dir-fd-tree-builder",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_discover_worktree.py",
+        "tests/unit/test_long_paths.py"
+      ],
+      "tests": [
+        "test_a_refused_name_fails_on_the_legs_that_must_build",
+        "test_a_refused_name_skips_where_the_tree_may_be_skipped",
+        "test_any_other_error_fails_even_where_skips_are_allowed",
+        "test_files_are_made_below_the_chain_with_their_folders",
+        "test_hostile_patterns_add_little_on_very_long_paths",
+        "test_paths_past_path_max_are_built",
+        "test_the_legs_that_must_build_are_ubuntu_and_macos_ci_only"
+      ],
+      "reason": "the long-path test tree is built with dir_fd, which Windows does not have",
+      "guarantee": "The long-path walk and its refusal branches on Windows; POSIX legs verify them",
+      "optional": false
+    },
+    {
+      "id": "windows-non-utf-8-names",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_discover_worktree.py",
+        "tests/unit/test_paths.py",
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_non_utf8_tree_name_is_unsupported_path",
+        "test_real_non_utf8_tree_name_is_unsupported",
+        "test_walk_limits_sort_with_names_that_are_not_utf8"
+      ],
+      "reason": "Windows names are UTF-16, so a name made of raw non-UTF-8 bytes cannot be created",
+      "guarantee": "Unsupported-path reporting for a real non-UTF-8 name on Windows (such a name cannot occur there); Linux verifies it",
+      "optional": false
+    },
+    {
+      "id": "macos-non-utf-8-names",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "macos"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_discover_worktree.py",
+        "tests/unit/test_paths.py",
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_non_utf8_tree_name_is_unsupported_path",
+        "test_real_non_utf8_tree_name_is_unsupported",
+        "test_walk_limits_sort_with_names_that_are_not_utf8"
+      ],
+      "reason": "APFS rejects non-UTF-8 file names (EILSEQ, errno 92)",
+      "guarantee": "Unsupported-path reporting for a real non-UTF-8 name on macOS (such a name cannot occur there); Linux verifies it",
+      "optional": false
+    },
+    {
+      "id": "windows-posix-permissions",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_fallback.py",
+        "tests/unit/test_safefs.py",
+        "tests/unit/test_sinks.py",
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_a_created_summary_file_gets_the_same_mode_as_before",
+        "test_a_new_summary_file_gets_the_same_mode_as_before",
+        "test_a_read_only_summary_file_is_refused_and_left_unchanged",
+        "test_artifact_directory_and_file_modes",
+        "test_unlistable_root_is_a_discover_error",
+        "test_unreadable_file_chmod_000",
+        "test_unreadable_folder",
+        "test_unreadable_folder_chmod_000"
+      ],
+      "reason": "Windows has no POSIX mode bits, so POSIX permission, read-only and chmod 000 fixtures cannot deny access",
+      "guarantee": "POSIX permission enforcement and mode preservation on Windows; POSIX non-root legs verify it",
+      "optional": false
+    },
+    {
+      "id": "git-minimum-runs-as-root",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "linux"
+        ],
+        "python": "3.12",
+        "git": "2.30.9"
+      },
+      "files": [
+        "tests/unit/test_fallback.py",
+        "tests/unit/test_safefs.py",
+        "tests/unit/test_worktree_walk.py"
+      ],
+      "tests": [
+        "test_a_read_only_summary_file_is_refused_and_left_unchanged",
+        "test_unlistable_root_is_a_discover_error",
+        "test_unreadable_file_chmod_000",
+        "test_unreadable_folder",
+        "test_unreadable_folder_chmod_000"
+      ],
+      "reason": "the git-minimum container runs as root, so POSIX permission, read-only and chmod 000 fixtures cannot deny access",
+      "guarantee": "POSIX permission enforcement and mode preservation on the root git-minimum container; the non-root legs verify it",
+      "optional": false
+    },
+    {
+      "id": "windows-git-execute-bit",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_gitread.py"
+      ],
+      "tests": [
+        "test_non_executable_posix_git_is_skipped_for_a_later_folder"
+      ],
+      "reason": "Windows has no execute bit, so a non-executable POSIX git cannot be set up; I-14 accepts any git.exe file there",
+      "guarantee": "Skipping a non-executable POSIX git for a later PATH folder on Windows; the Windows exact-name test covers its contract",
+      "optional": false
+    },
+    {
+      "id": "git-diffmerges-below-2.31",
+      "class": "version-gated",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "windows",
+          "macos",
+          "linux"
+        ],
+        "python": null,
+        "git": "<2.31"
+      },
+      "files": [
+        "tests/unit/test_gitread_pins.py"
+      ],
+      "tests": [
+        "test_hostile_log_diff_merges_keeps_first_parent_diff"
+      ],
+      "reason": "log.diffMerges needs git 2.31; the key is unknown on 2.30",
+      "guarantee": "That a planted log.diffMerges is defeated by the pin on git 2.30; the pin and the floor test still run there",
+      "optional": false
+    },
+    {
+      "id": "git-safe-bare-below-2.38",
+      "class": "version-gated",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "windows",
+          "macos",
+          "linux"
+        ],
+        "python": null,
+        "git": "<2.38"
+      },
+      "files": [
+        "tests/unit/test_gitread.py"
+      ],
+      "tests": [
+        "test_safe_bare_repository_is_load_bearing"
+      ],
+      "reason": "safe.bareRepository needs git 2.38",
+      "guarantee": "That safe.bareRepository stops a bare-repository escape on git 2.30; the floor test covers the 2.30 contract",
+      "optional": false
+    },
+    {
+      "id": "git-lazy-fetch-below-2.44",
+      "class": "version-gated",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "windows",
+          "macos",
+          "linux"
+        ],
+        "python": null,
+        "git": "<2.44"
+      },
+      "files": [
+        "tests/unit/test_gitread.py"
+      ],
+      "tests": [
+        "test_lazy_fetch_is_blocked_by_each_setting_alone"
+      ],
+      "reason": "GIT_NO_LAZY_FETCH needs git 2.44",
+      "guarantee": "That GIT_NO_LAZY_FETCH alone blocks a lazy fetch on git 2.30; the other settings and the floor test cover it there",
+      "optional": false
+    },
+    {
+      "id": "cpython-quadratic-fstring-parse",
+      "class": "version-gated",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "windows",
+          "macos",
+          "linux"
+        ],
+        "python": ">=3.12,<3.13",
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_checkers_string_format.py"
+      ],
+      "tests": [
+        "test_the_site_handlers_are_linear_in_a_run"
+      ],
+      "reason": "CPython gh-155525 makes ast.parse of f-string-heavy modules quadratic on 3.12.x (also 3.13 before 3.13.16 and 3.14 before 3.14.8), so the linearity budget cannot hold there",
+      "guarantee": "The linear-time budget for the string-format site walk on CPython 3.12; 3.11 legs and fixed CPython releases verify it",
+      "optional": false
+    },
+    {
+      "id": "safefs-by-path-parent-open",
+      "class": "test-intent",
+      "legs": {
+        "os": [
+          "ubuntu",
+          "macos",
+          "linux"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_safefs.py"
+      ],
+      "tests": [
+        "test_every_errno_maps_to_a_fixed_reason"
+      ],
+      "reason": "by_path opens only the final component, so a parent-open errno cannot be produced through it; the dir_fd variants cover that branch",
+      "guarantee": "Parent-component open errors under the by_path strategy; the dir_fd variants verify that branch",
+      "optional": false
+    },
+    {
+      "id": "team-docs-not-checked-out",
+      "class": "host-gated",
+      "legs": {
+        "os": [
+          "linux"
+        ],
+        "python": "3.12",
+        "git": "2.30.9"
+      },
+      "files": [
+        "tests/release/test_traceability_tool.py"
+      ],
+      "tests": [
+        "test_planned_mode_on_real_docs"
+      ],
+      "reason": "the test needs a checkout holding SPEC.md and TRACEABILITY.md (CD_TEAM_DOCS), which a test job does not have",
+      "guarantee": "The traceability tool's --planned mode against the real docs on the git-minimum job; project CI and local runs verify it",
+      "optional": false
+    },
+    {
+      "id": "windows-safefs-fd-strategies",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_safefs.py"
+      ],
+      "tests": [
+        "test_every_errno_maps_to_a_fixed_reason"
+      ],
+      "reason": "Windows has no dir_fd/O_NOFOLLOW, so the dir_fd variants cannot run; the by_path variants of the same errno matrix skip there because by_path opens only the final component",
+      "guarantee": "The errno-to-reason matrix for both read strategies on Windows; every POSIX leg verifies it",
+      "optional": false
+    },
+    {
+      "id": "git-minimum-filesystem-name-limit",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "linux"
+        ],
+        "python": "3.12",
+        "git": "2.30.9"
+      },
+      "files": [
+        "tests/unit/test_discover_worktree.py"
+      ],
+      "tests": [
+        "test_hostile_patterns_add_little_on_very_long_paths"
+      ],
+      "reason": "the git-minimum container filesystem refuses the tree's long names or paths (ENAMETOOLONG), so the fixture cannot be built",
+      "guarantee": "The very-long-path walk on that container; the ubuntu and macOS legs verify it",
+      "optional": false
+    },
+    {
+      "id": "windows-symlink-capability",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "windows"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/fixtures/test_gitrepo.py",
+        "tests/unit/test_gitread_listing.py",
+        "tests/unit/test_gitread_pins.py"
+      ],
+      "tests": [
+        "test_symlink_is_recorded_in_the_index",
+        "test_tree_keeps_symlinks_odd_names_and_gitlinks",
+        "test_changed_files_type_change",
+        "test_a_planted_orderfile_is_refused_not_reused",
+        "test_a_planted_graft_file_is_refused_not_reused"
+      ],
+      "reason": "Windows runners without Developer Mode cannot create symlinks, so a symlink fixture may not be creatable",
+      "guarantee": "Symlink (mode 120000) entries, gitlink listings and planted orderfile/graft refusal on such runners",
+      "optional": true
+    }
+  ]
+}
