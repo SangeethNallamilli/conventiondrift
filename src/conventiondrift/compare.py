@@ -67,7 +67,7 @@ from conventiondrift.model import (
     Verdict,
 )
 
-__all__ = ["CASES", "SUGGESTION_KINDS", "compare", "suggest"]
+__all__ = ["CASES", "SUGGESTION_KINDS", "compare", "rename_map", "suggest"]
 
 SuggestionKind = Literal["replace", "tie", "remove-or-rewrite", "none"]
 
@@ -86,7 +86,7 @@ _Key = tuple[str, str]
 _STALE = Verdict.STALE
 
 
-def _rename_map(changed_files: Iterable[ChangedFile]) -> dict[str, str]:
+def rename_map(changed_files: Iterable[ChangedFile]) -> dict[str, str]:
     """Old path -> new path for every rename in the PR."""
     return {
         old: new
@@ -271,7 +271,7 @@ def compare(
     Disabled rules must already be dropped (I-13, T-028).
     """
     excluded = frozenset(excluded_paths)
-    renames = _rename_map(changed_files)
+    renames = rename_map(changed_files)
     changed = _changed_paths(changed_files)
     heads = _index(head, {}, "head")
     bases = _index(base or (), renames, "base")

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from conventiondrift.checkers.pool import Analysis
+from conventiondrift.compare import rename_map
 from conventiondrift.components import Components, GitReaderProtocol
 from conventiondrift.core import (
     AnalysisOutcome,
@@ -275,14 +276,12 @@ class _Run:
         from the git tree, where a committed link is content, not a path
         (AC-N3.9), so they keep the lexical check alone.
         """
-        if self._parsed_cli is None:
-            path, note = checked_config_path(
-                self.env.get("INPUT_CONFIG"),
-                repo_root=self.repo_root if from_worktree else None,
-            )
-            return path, ([note] if note is not None else [])
+        # ``Inputs.config`` is the single source: ``_inputs`` reads ``INPUT_CONFIG``
+        # for an Action run and the parsed flag for the CLI, and ``build_policy``
+        # consumes the same value. There is no second env read here.
+        inputs = _inputs(self.env, self._parsed_cli)
         path, note = checked_config_path(
-            self._parsed_cli.config, repo_root=self.repo_root if from_worktree else None
+            inputs.config, repo_root=self.repo_root if from_worktree else None
         )
         notes: list[str] = []
         if note is not None:
@@ -316,6 +315,9 @@ class _Run:
         )
         self.context.base_fail_on = base.config.fail_on if base.config is not None else None
         self.context.config_known_present = base.phase.base_config_known
+        # One ChangedFile list, one rename map: read_head uses it to name a moved
+        # instruction file by its head path, and compare_sides gets the same list.
+        changes = self.git.changed_files(base_sha, head_sha)
         head = read_head(
             git=self.git,
             sha=head_sha,
@@ -326,6 +328,7 @@ class _Run:
             extractor=extractor,
             base=base,
             repo_root=self.repo_root,
+            renames=rename_map(changes),
             stats=self.stats,
         )
         self._count_analysis(base.analysis, head.analysis)
@@ -341,7 +344,6 @@ class _Run:
             tips={"base": base_sha, "head": head_sha},
         )
         add_stage(self.stats, "history", history_started)
-        changes = self.git.changed_files(base_sha, head_sha)
         if self.stats is not None:
             self.stats.counters.changed_files = len(changes)
         rows = compare_sides(

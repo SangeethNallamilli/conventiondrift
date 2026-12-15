@@ -271,6 +271,45 @@ def test_ac_f9_3_git_and_node_modules_always_excluded(tmp_path: Path) -> None:
         assert f"`{name}` is always excluded" in summary, summary
 
 
+def test_ac_f9_3_moved_rule_under_excluded_directory_is_excluded(tmp_path: Path) -> None:
+    """AC-F9.3: a rule moved into an excluded head directory is excluded, never fixed."""
+    repo = GitRepo.init(tmp_path / "moved")
+    repo.commit_files(
+        "base",
+        {
+            "AGENTS.md": "- Use requests for HTTP calls.\n- Use logging, not print.\n",
+            "src/app.py": "import requests\nprint('hello')\n",
+        },
+        date=fx.days_before(fx.T, 200),
+    )
+    repo.start_pr_branch("feature", "main")
+    repo.move("AGENTS.md", "legacy/AGENTS.md")
+    repo.write(".conventiondrift.yml", 'version: 1\nexclude: ["legacy/**"]\n')
+    repo.commit("PR head", date=fx.T)
+    repo.advance_base("main", {"docs/base.md": "base moved on\n"}, date=fx.days_before(fx.T, 2))
+    pr = repo.pull_request(number=1, base_branch="main", head_branch="feature")
+
+    fake = FakeGitHub(head_sha=pr.head, pr_number=pr.number)
+    fake.expect_write("POST", "/comments")
+    code, summary, report, _stdout, _outputs, _artifacts, fake = _run(
+        tmp_path / "run",
+        repo.path,
+        pr,
+        {"comment": "true", "sarif": "false"},
+        fake=fake,
+    )
+
+    assert code == 0, summary
+    rules = out.rules(report)
+    assert rules["AGENTS.md:1"]["case"] == "excluded", "the moved Holds rule is not removed"
+    assert rules["AGENTS.md:2"]["case"] == "excluded", "the moved Stale rule is not fixed"
+    assert "## Excluded" in summary
+    assert "## Removed" not in summary
+    assert " — fixed" not in summary
+    assert "now holds" not in summary
+    assert fake.comments == [], "an excluded rule must not post a false 'the rule now holds'"
+
+
 # --- AC-F9.4 ---------------------------------------------------------------------------------
 
 

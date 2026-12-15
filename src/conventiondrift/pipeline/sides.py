@@ -95,6 +95,7 @@ def excluded_base_instruction_paths(
     base_files: Mapping[str, bytes],
     discovery: Discovery,
     policy: Policy,
+    renames: Mapping[str, str] | None = None,
 ) -> frozenset[str]:
     """Base instruction paths the head policy excludes while the file still exists.
 
@@ -103,19 +104,26 @@ def excluded_base_instruction_paths(
     scope reasons. A deletion, a hard ``.git``/``node_modules`` exclusion, a walk-depth or
     cap skip, an unreadable entry, or any reason this check cannot prove falls back to
     ``removed`` instead of guessing.
+
+    ``renames`` is the same old-path -> head-path map ``compare`` builds from the PR's
+    changed files. A moved instruction file is looked up under its head name, so an
+    excluded destination is excluded rather than reported as fixed; the returned set holds
+    head paths, which is what ``compare(..., excluded_paths=...)`` matches.
     """
+    rename = renames or {}
     kept = {f.path for f in discovery.instruction_files}
     skipped = {s.path: s.reason for s in discovery.skipped}
     tree = {entry[3]: entry for entry in git.tree(sha)}
     excludes = GlobSet(policy.excludes)
     limit = size_limit("instruction", policy.max_file_bytes)
     out: set[str] = set()
-    for path in base_files:
+    for base_path in base_files:
+        path = rename.get(base_path, base_path)
         if path in kept:
             continue
         entry = tree.get(path)
         if entry is None:
-            continue  # deleted in the PR: C10 says removed
+            continue  # deleted in the PR (or moved away): C10 says removed
         mode, _oid, size, _ = entry
         if mode not in ("100644", "100755") or size is None:
             continue  # symlink or special file: not a policy exclusion
@@ -149,6 +157,7 @@ def read_head(
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
     paths: Sequence[str] | None = None,
     max_file_bytes: int | None = None,
+    renames: Mapping[str, str] | None = None,
     stats: RunStats | None = None,
 ) -> HeadSide:
     """Read the head side, build the policy exactly once, then extract and analyse.
@@ -157,6 +166,9 @@ def read_head(
     does not choose a file, the chosen name, or ``None`` when that choice was rejected
     as outside the repository — then no config blob is read at all and the built-in
     defaults govern the run, exactly as the rejection note says.
+
+    ``renames`` is the PR's old-path -> head-path map, so a base instruction file moved
+    under an excluded head path is listed in ``excluded_base_paths`` by its head name.
     """
     entries = {entry[3]: entry for entry in git.tree(sha)}
     blob = entries.get(config_name) if config_name is not None else None
@@ -306,6 +318,7 @@ def read_head(
             {f.path: f.data for f in base.discovery.instruction_files},
             discovery,
             policy,
+            renames,
         )
         if base is not None
         else frozenset()

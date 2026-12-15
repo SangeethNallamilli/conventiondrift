@@ -69,7 +69,13 @@ def test_suggestion_kinds_match_spec_list_and_model() -> None:
 
 
 def test_public_names() -> None:
-    assert set(compare_module.__all__) == {"CASES", "SUGGESTION_KINDS", "compare", "suggest"}
+    assert set(compare_module.__all__) == {
+        "CASES",
+        "SUGGESTION_KINDS",
+        "compare",
+        "rename_map",
+        "suggest",
+    }
     for name in compare_module.__all__:
         assert hasattr(compare_module, name)
 
