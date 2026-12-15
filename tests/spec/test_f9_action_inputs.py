@@ -7,7 +7,7 @@ emulated by ``unit.action_support`` and the GitHub API served by the stateful
 
 AC-F9.7's ``config`` override is covered here: ``action.yml`` declares the ``config``
 input, the Action branch of ``pipeline.runner._inputs`` sets ``Inputs.config`` from
-``INPUT_CONFIG``, and ``RunSession._config_path`` resolves it through ``checked_config_path``,
+``INPUT_CONFIG``, and ``_Run._config_path`` resolves it through ``checked_config_path``,
 so ``test_ac_f9_7_action_config_input_selects_file`` below proves a chosen file changes the
 run while an empty input keeps the root ``.conventiondrift.yml``. AC-F9.6 stays in
 ``test_ac_f9_config.py`` and is not duplicated.
