@@ -218,6 +218,13 @@ def _vendor_copy(tmp_path: Path) -> Path:
     # The imported vendored package leaves __pycache__ here; it is not payload and the
     # production check refuses it, so it must not reach the copied tree.
     shutil.copytree(VENDOR, copy, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    # A Windows checkout may hold CRLF; the committed payload and the MANIFEST hashes are
+    # LF, so the copy is normalised to what the repository stores.
+    for path in [*(copy / "yaml").glob("*.py"), copy / "LICENSE"]:
+        data = path.read_bytes()
+        normalised = data.replace(b"\r\n", b"\n")
+        if normalised != data:
+            path.write_bytes(normalised)
     return copy
 
 
