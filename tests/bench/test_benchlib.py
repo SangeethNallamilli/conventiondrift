@@ -90,6 +90,30 @@ def test_budget_tables_match_design_totals() -> None:
         assert sum(budget.values()) == benchlib.TOTAL_BUDGET_S[profile]
 
 
+def test_near_cap_ceiling_fails_a_run_at_twice_the_baseline() -> None:
+    """A 2.0x run fails on the ratio, and the boundary is exactly 1.60x."""
+    baseline = 4.0
+    assert benchlib.discovery_ceiling_problem(6.4, baseline) is None
+    problem = benchlib.discovery_ceiling_problem(8.0, baseline)
+    assert problem is not None
+    assert problem.startswith("discovery 8.00 s > 6.40 s")
+    assert "1.60x the same-run empty-ignore baseline of 4.00 s" in problem
+    assert "absolute guard" not in problem
+    assert benchlib.discovery_ceiling(baseline).basis == "ratio"
+
+
+def test_near_cap_absolute_guard_fails_a_slow_run_the_ratio_would_pass() -> None:
+    """15 s on a 12.5 s baseline is 1.2x, inside the ratio, and still fails the 10 s guard."""
+    baseline = 12.5
+    assert 15.0 < baseline * benchlib.NEAR_CAP_RATIO_LIMIT  # the ratio alone would pass it
+    problem = benchlib.discovery_ceiling_problem(15.0, baseline)
+    assert problem is not None
+    assert problem.startswith("discovery 15.00 s > 10.00 s")
+    assert "absolute guard 10 s" in problem
+    assert benchlib.discovery_ceiling(baseline).basis == "absolute-guard"
+    assert benchlib.discovery_ceiling_problem(10.0, baseline) is None
+
+
 def test_regression_statistic_median_vs_median() -> None:
     main = [10.0, 10.0, 10.0, 10.0, 10.0]
     assert benchlib.regression_verdict([12.0] * 5, main)[0]  # exactly 20% slower passes
