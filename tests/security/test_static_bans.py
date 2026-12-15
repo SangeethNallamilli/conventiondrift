@@ -2,13 +2,22 @@
 
 The scan is an AST walk over ``src/``, not a text grep: comments and docstrings that
 mention a banned name do not count, and a real call or import is reported with its file
-and line. The same scanner runs over a planted temporary tree so the ban cannot rot into
-a test that always passes.
+and line. The same scanners run over a planted temporary tree so a ban cannot rot into a
+test that always passes.
+
+Limit of the walk, stated so nobody reads more into it than it proves: an AST sees names
+and attribute chains, not values. ``getattr(builtins, "eval")`` and
+``getattr(builtins, "exec")`` are matched as the constant-string form of a banned builtin,
+but a callable reached through a plain alias (``f = builtins.eval``), a module reached
+through ``importlib`` indirection, or a name assembled at runtime is not resolved here.
+Those forms still need a human review; this suite covers the direct and constant-string
+spellings that a mechanical rewrite would introduce.
 """
 
 from __future__ import annotations
 
 import ast
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,14 +33,22 @@ BANNED_MODULES = frozenset(
 BANNED_IMPORTS = frozenset({"importlib.import_module", "importlib.metadata", "os.system"})
 THIRD_PARTY_TOML = frozenset({"tomli", "toml", "tomlkit", "pytoml", "rtoml", "qtoml"})
 
-# The vendored PyYAML is byte-identical to the pinned sdist (its hash is in _vendor/MANIFEST)
-# and its UnsafeConstructor is never selected. Its two upstream ``__import__`` definitions are
-# therefore the only allowed exception, pinned by exact path, line and name: a new vendored use,
-# a moved line, or a patched vendor all fail the test and force a new review.
+# ``getattr`` on the builtins namespace with a constant banned name is the same call.
+BANNED_GETATTR_NAMES = frozenset({"exec", "eval", "compile", "__import__"})
+BUILTINS_ROOTS = frozenset({"builtins", "__builtins__"})
+
+# The vendored PyYAML is byte-identical to the pinned sdist, and its UnsafeConstructor is
+# never selected. Its two upstream ``__import__`` definitions are therefore the only allowed
+# exception, pinned by exact path, line and name. The exception is only valid while the file
+# still matches the sha256 recorded in ``_vendor/MANIFEST``: a patched vendor (even one byte
+# on an excused line) fails the scan offline instead of waiting for the network vendor job.
+PINNED_VENDOR_FILE = "conventiondrift/_vendor/yaml/constructor.py"
+VENDOR_MANIFEST = "conventiondrift/_vendor/MANIFEST"
+VENDOR_MANIFEST_NAME = "yaml/constructor.py"
 _PINNED_VENDOR = frozenset(
     {
-        ("conventiondrift/_vendor/yaml/constructor.py", 531, "__import__"),
-        ("conventiondrift/_vendor/yaml/constructor.py", 551, "__import__"),
+        (PINNED_VENDOR_FILE, 531, "__import__"),
+        (PINNED_VENDOR_FILE, 551, "__import__"),
     }
 )
 
@@ -60,6 +77,20 @@ def _dotted(node: ast.AST) -> str | None:
 def _call_name(node: ast.Call) -> str | None:
     """The dotted callee name for a Name or Attribute call, else None."""
     return _dotted(node.func)
+
+
+def _getattr_banned_name(node: ast.Call) -> str | None:
+    """The banned builtin named by ``getattr(builtins, "eval")``, else None."""
+    if _dotted(node.func) != "getattr" or len(node.args) < 2:
+        return None
+    namespace = _dotted(node.args[0])
+    constant = node.args[1]
+    if namespace not in BUILTINS_ROOTS or not isinstance(constant, ast.Constant):
+        return None
+    value = constant.value
+    if isinstance(value, str) and value in BANNED_GETATTR_NAMES:
+        return f"getattr({namespace}, {value!r})"
+    return None
 
 
 def _import_violations(tree: ast.AST) -> list[tuple[int, str]]:
@@ -96,12 +127,14 @@ def _violations_in(source: str, path: str, *, subprocess_exempt: bool = False) -
         if not isinstance(node, ast.Call):
             continue
         name = _call_name(node)
-        if name is None:
-            continue
         if name in BANNED_CALL_NAMES or name in BANNED_IMPORTS:
             found.append(Violation(path, node.lineno, name))
-        elif name.split(".")[0] == "subprocess" and not subprocess_exempt:
+        elif name is not None and name.split(".")[0] == "subprocess" and not subprocess_exempt:
             found.append(Violation(path, node.lineno, name))
+        else:
+            getattr_name = _getattr_banned_name(node)
+            if getattr_name is not None:
+                found.append(Violation(path, node.lineno, getattr_name))
     return sorted(found, key=lambda item: (item.path, item.line, item.name))
 
 
@@ -147,6 +180,37 @@ def subprocess_violations(root: Path) -> list[Violation]:
                             )
                         )
     return sorted(found, key=lambda item: (item.path, item.line, item.name))
+
+
+def manifest_hash(manifest: Path, name: str) -> str | None:
+    """The sha256 recorded for ``name`` in a ``_vendor/MANIFEST`` file, or None."""
+    for raw in manifest.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == name:
+            return parts[0].lower()
+    return None
+
+
+def vendor_pin_problem(root: Path) -> str | None:
+    """None when the vendored file still matches its MANIFEST hash, else the mismatch.
+
+    ``root`` is a source root, so a copied tree can be checked without touching ``src/``.
+    """
+    manifest = root / VENDOR_MANIFEST
+    vendored = root / PINNED_VENDOR_FILE
+    expected = manifest_hash(manifest, VENDOR_MANIFEST_NAME)
+    if expected is None:
+        return f"{VENDOR_MANIFEST}: no sha256 entry for {VENDOR_MANIFEST_NAME}"
+    actual = hashlib.sha256(vendored.read_bytes()).hexdigest()
+    if actual != expected:
+        return (
+            f"{PINNED_VENDOR_FILE}: sha256 {actual} != MANIFEST {expected}; "
+            "the pinned __import__ exception only covers the unmodified vendored file"
+        )
+    return None
 
 
 def toml_import_violations(root: Path) -> list[Violation]:
@@ -198,10 +262,16 @@ def test_sec_t01_banned_calls_in_src() -> None:
     """SEC-T01: no banned call or import form in src/, the vendored tree included."""
     assert SRC.is_dir()
     found = scan(SRC)
-    pinned = {(v.path, v.line, v.name) for v in found} & _PINNED_VENDOR
     unexpected = [v for v in found if (v.path, v.line, v.name) not in _PINNED_VENDOR]
     assert unexpected == [], "\n".join(f"{v.path}:{v.line}: {v.name}" for v in unexpected)
-    assert pinned == _PINNED_VENDOR, "the pinned vendor exception changed; review it"
+    pinned = {(v.path, v.line, v.name) for v in found} & _PINNED_VENDOR
+    assert pinned == _PINNED_VENDOR, (
+        f"the vendor exception must excuse exactly {sorted(_PINNED_VENDOR)}, not {sorted(pinned)}"
+    )
+    # The exception is a content pin, not an allowlist: the file must still be the
+    # vendored bytes whose hash MANIFEST records, or the excused lines may have changed.
+    problem = vendor_pin_problem(SRC)
+    assert problem is None, problem
 
 
 def test_sec_t01_subprocess_only_in_gitread() -> None:
@@ -211,27 +281,95 @@ def test_sec_t01_subprocess_only_in_gitread() -> None:
 
 
 def test_sec_t01_ban_scanner_detects_planted_violations(tmp_path: Path) -> None:
-    """SEC-T01: the scanner reports planted calls and imports with file and line."""
-    planted = tmp_path / "src" / "planted" / "bad.py"
-    planted.parent.mkdir(parents=True)
-    planted.write_text(
-        "import subprocess\n\ndef demo() -> None:\n    eval('1')\n    os.system('x')\n",
+    """SEC-T01: the scanners report planted calls and imports with file and line."""
+    planted = tmp_path / "src" / "planted"
+    planted.mkdir(parents=True)
+    (planted / "bad.py").write_text(
+        "import os\n"
+        "import builtins\n"
+        "\n"
+        "def demo() -> None:\n"
+        "    eval('1')\n"
+        "    os.system('x')\n"
+        "    getattr(builtins, 'eval')('2')\n"
+        "    getattr(builtins, 'compile')\n",
+        encoding="utf-8",
+    )
+    (planted / "imports_subprocess.py").write_text(
+        "import subprocess\n"
+        "\n"
+        "def demo() -> None:\n"
+        "    subprocess.run(['git', 'status'], check=True)\n"
+        "    subprocess.run('git status', shell=True)\n",
+        encoding="utf-8",
+    )
+    gitread = tmp_path / "src" / "conventiondrift" / "gitread.py"
+    gitread.parent.mkdir(parents=True)
+    gitread.write_text(
+        "import subprocess\n"
+        "\n"
+        "def demo() -> None:\n"
+        "    subprocess.run(['git', 'rev-parse'], check=True)\n",
         encoding="utf-8",
     )
 
     found = scan(tmp_path / "src")
 
     assert {(v.path, v.line, v.name) for v in found} == {
-        ("planted/bad.py", 1, "subprocess"),
-        ("planted/bad.py", 4, "eval"),
-        ("planted/bad.py", 5, "os.system"),
+        ("planted/bad.py", 5, "eval"),
+        ("planted/bad.py", 6, "os.system"),
+        ("planted/bad.py", 7, "getattr(builtins, 'eval')"),
+        ("planted/bad.py", 8, "getattr(builtins, 'compile')"),
+        ("planted/imports_subprocess.py", 1, "subprocess"),
+        ("planted/imports_subprocess.py", 4, "subprocess.run"),
+        ("planted/imports_subprocess.py", 5, "subprocess.run"),
+    }
+
+    # The exclusivity helper needs its own planted tree, or a broken helper would also
+    # pass: only the non-gitread subprocess use and the shell=True call may be reported.
+    exclusivity = subprocess_violations(tmp_path / "src")
+    assert {(v.path, v.line, v.name) for v in exclusivity} == {
+        ("planted/imports_subprocess.py", 1, "subprocess"),
+        ("planted/imports_subprocess.py", 5, "shell=True"),
     }
 
 
-def test_sec_t02_toml_parsed_by_stdlib_only() -> None:
+def test_sec_t02_toml_parsed_by_stdlib_only(tmp_path: Path) -> None:
     """SEC-T02: no third-party TOML package, and every TOML parse uses tomllib."""
     imported = toml_import_violations(SRC)
     assert imported == [], "\n".join(f"{v.path}:{v.line}: {v.name}" for v in imported)
     parses = toml_parse_sites(SRC)
     assert parses, "no TOML parser call found: the test would be vacuous"
-    assert {v.name for v in parses} == {"tomllib.loads"}, parses
+    not_stdlib = [v for v in parses if not v.name.startswith("tomllib.")]
+    assert not_stdlib == [], "\n".join(f"{v.path}:{v.line}: {v.name}" for v in not_stdlib)
+    assert {v.name for v in parses} <= {"tomllib.load", "tomllib.loads"}, parses
+
+    # Both stdlib entry points are legal, and both third-party spellings are reported:
+    # ``tomllib.load`` was rejected by an exact equality before this self-test existed.
+    planted = tmp_path / "src" / "toml"
+    planted.mkdir(parents=True)
+    (planted / "good.py").write_text(
+        "import tomllib\n"
+        "\n"
+        "def demo(handle: object) -> object:\n"
+        "    return tomllib.load(handle), tomllib.loads('a = 1')\n",
+        encoding="utf-8",
+    )
+    assert toml_import_violations(tmp_path / "src") == []
+    assert {(v.path, v.line, v.name) for v in toml_parse_sites(tmp_path / "src")} == {
+        ("toml/good.py", 4, "tomllib.load"),
+        ("toml/good.py", 4, "tomllib.loads"),
+    }
+
+    (planted / "bad.py").write_text(
+        "import tomli\n\ndef demo(handle: object) -> object:\n    return tomli.load(handle)\n",
+        encoding="utf-8",
+    )
+    assert {(v.path, v.line, v.name) for v in toml_import_violations(tmp_path / "src")} == {
+        ("toml/bad.py", 1, "tomli"),
+    }
+    assert {(v.path, v.line, v.name) for v in toml_parse_sites(tmp_path / "src")} == {
+        ("toml/bad.py", 4, "tomli.load"),
+        ("toml/good.py", 4, "tomllib.load"),
+        ("toml/good.py", 4, "tomllib.loads"),
+    }
