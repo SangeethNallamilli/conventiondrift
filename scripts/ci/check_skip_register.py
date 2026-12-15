@@ -3,9 +3,12 @@
 
 ``scripts/ci/skip_register.json`` is the source of truth for why a test may be skipped on a
 leg. Each entry scopes an allow-list to legs (OS, optional Python version range, optional git
-version range), to test files and to test names (glob patterns; parameters are matched by the
-part before ``[``). This checker reads the same JUnit XML as ``check_skip_ledger.py``, resolves
-each leg's OS, Python and git version from ``tests/ci_shards.json``, and fails on:
+version range), to test files and to test names and parameters (glob patterns: a parameterized
+test's name is matched on the part before ``[``, and the bracketed parameter text is matched
+separately against ``params``; an unparametrized test has empty parameter text). This checker
+reads the same JUnit XML as ``check_skip_ledger.py``, selects the legs the CI event ran from
+``events`` in ``tests/ci_shards.json``, resolves each leg's OS, Python and git version there,
+and fails on:
 
 * a skipped testcase that no entry allows (an identity swap, a new skip, a wrong leg),
 * a required entry that matches no skip in the supplied tree (a stale register row),
@@ -34,6 +37,11 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+
+_SCRIPTS_DIR: Final = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+from ci_events import select_legs  # noqa: E402
 
 REPO: Final = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST: Final = REPO / "tests" / "ci_shards.json"
@@ -274,13 +282,14 @@ class Leg:
     junit: tuple[str, ...]
 
 
-def load_legs(path: Path) -> tuple[Leg, ...]:
+def load_legs(path: Path, event: str = "pull_request") -> tuple[Leg, ...]:
     data = _read_json(path)
     if not isinstance(data, dict):
         raise RegisterError(f"{path} must contain a JSON object")
-    raw = data.get("skip_ledger")
-    if not isinstance(raw, dict) or not raw:
-        raise RegisterError(f"{path}: skip_ledger must be a non-empty object")
+    try:
+        raw = select_legs(data, event)
+    except ValueError as error:
+        raise RegisterError(f"{path}: {error}") from error
     legs: list[Leg] = []
     for name, entry in raw.items():
         where = f"{path}: skip_ledger.{name}"
@@ -375,9 +384,15 @@ def read_junit(path: Path) -> tuple[list[Skip], list[str], list[str]]:
     return skips, anomalies, failures
 
 
-def check(directory: Path, manifest: Path, register: Path) -> int:
+def check(
+    directory: Path,
+    manifest: Path,
+    register: Path,
+    event: str = "pull_request",
+    summary: Path | None = None,
+) -> int:
     entries = load_register(register)
-    legs = load_legs(manifest)
+    legs = load_legs(manifest, event)
     per_leg: dict[str, dict[str, int]] = {}
     problems: list[str] = []
     anomalies: list[str] = []
@@ -424,12 +439,26 @@ def check(directory: Path, manifest: Path, register: Path) -> int:
         if not entry.optional and entry.applies_to(leg) and entry.id not in matched_by_leg[leg.name]
     ]
 
-    print(f"{'leg':<14} {'skips':>6} {'matched':>8} {'unmatched':>10}")
+    print(f"{'leg':<20} {'skips':>6} {'matched':>8} {'unmatched':>10}")
+    summary_rows = [
+        f"### CI leg skip identities ({event})",
+        "",
+        "| Leg | OS | Python | git | Skips | Matched | Unmatched |",
+        "|---|---|---|---|---:|---:|---:|",
+    ]
     for leg in legs:
         counts = per_leg[leg.name]
         print(
-            f"{leg.name:<14} {counts['skips']:>6} {counts['matched']:>8} {counts['unmatched']:>10}"
+            f"{leg.name:<20} {counts['skips']:>6} {counts['matched']:>8} {counts['unmatched']:>10}"
         )
+        summary_rows.append(
+            f"| {leg.name} | {leg.os} | {', '.join(leg.pythons) or '-'} | "
+            f"{', '.join(leg.gits) or '-'} | {counts['skips']} | {counts['matched']} | "
+            f"{counts['unmatched']} |"
+        )
+    if summary is not None:
+        with summary.open("a", encoding="utf-8") as handle:
+            handle.write("\n".join(summary_rows) + "\n\n")
 
     def show(label: str, items: list[str]) -> None:
         print(f"{label} ({len(items)}):", file=sys.stderr)
@@ -463,9 +492,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dir", type=Path, required=True, help="directory of JUnit XML files")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--register", type=Path, default=DEFAULT_REGISTER)
+    parser.add_argument(
+        "--event",
+        default="pull_request",
+        help="CI event whose legs are expected (pull_request, push, schedule, workflow_dispatch)",
+    )
+    parser.add_argument(
+        "--summary", type=Path, default=None, help="append a markdown per-leg table to this file"
+    )
     args = parser.parse_args(argv)
     try:
-        return check(args.dir, args.manifest, args.register)
+        return check(args.dir, args.manifest, args.register, args.event, args.summary)
     except RegisterError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
