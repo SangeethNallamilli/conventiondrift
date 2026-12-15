@@ -29,6 +29,7 @@ EXPECTED_INPUTS: dict[str, str] = {
     "history-days": "",
     "paths": "",
     "exclude": "",
+    "config": "",
 }
 
 EXPECTED_RUN_LINES = [

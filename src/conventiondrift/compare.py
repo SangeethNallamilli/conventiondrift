@@ -18,7 +18,10 @@ renames, ``normalized_text``). A base rule's file is mapped through the PR's
 - head only (new or edited): Stale at head is ``stale-rule-added`` (case 2),
   otherwise ``None``.
 - base only (deleted, edited away, or its file deleted): Stale at base with no
-  Stale rule replacing it is ``fixed`` (case 3); otherwise ``removed``.
+  Stale rule replacing it is ``fixed`` (case 3); otherwise ``removed``. A base
+  rule whose instruction file still exists at the head but is excluded there by
+  the policy (exclude globs, a narrowed ``paths`` scope, or the size limit) is
+  ``excluded`` instead; when the two cannot be told apart it stays ``removed``.
 - no base side at all (head-only and scan modes): every case is ``None``.
 
 **causing_files** (I-9, DESIGN §10 B5): per-file site deltas (head minus base)
@@ -64,7 +67,7 @@ from conventiondrift.model import (
     Verdict,
 )
 
-__all__ = ["CASES", "SUGGESTION_KINDS", "compare", "suggest"]
+__all__ = ["CASES", "SUGGESTION_KINDS", "compare", "rename_map", "suggest"]
 
 SuggestionKind = Literal["replace", "tie", "remove-or-rewrite", "none"]
 
@@ -83,7 +86,7 @@ _Key = tuple[str, str]
 _STALE = Verdict.STALE
 
 
-def _rename_map(changed_files: Iterable[ChangedFile]) -> dict[str, str]:
+def rename_map(changed_files: Iterable[ChangedFile]) -> dict[str, str]:
     """Old path -> new path for every rename in the PR."""
     return {
         old: new
@@ -250,6 +253,7 @@ def compare(
     *,
     base_conflicts: ConflictIndex | None = None,
     head_conflicts: ConflictIndex | None = None,
+    excluded_paths: Iterable[str] = (),
 ) -> tuple[RuleResult, ...]:
     """Build one ``RuleResult`` per rule identity (I-11 C10).
 
@@ -261,10 +265,14 @@ def compare(
     - ``base_conflicts`` / ``head_conflicts``: each side's ``Extraction.conflict_lookup``,
       or None for no conflicts. A result takes ``conflict_with`` and ``conflict_with_total``
       from the side its ``rule_id`` comes from; ``conflict_incomplete`` is the OR of both.
+    - ``excluded_paths``: head-tree instruction paths that the head policy excludes while
+      the file still exists at the head (a renamed rule is matched by its head name; see the
+      case bullet above). Empty means none proved.
 
     Disabled rules must already be dropped (I-13, T-028).
     """
-    renames = _rename_map(changed_files)
+    excluded = frozenset(excluded_paths)
+    renames = rename_map(changed_files)
     changed = _changed_paths(changed_files)
     heads = _index(head, {}, "head")
     bases = _index(base or (), renames, "base")
@@ -306,6 +314,9 @@ def compare(
             continue
         # D-PM-05 #3 and #4: deleted, edited away, or its file deleted.
         replaced = (key[0], rule.checker) in stale_new
+        # ``excluded_paths`` are head-tree paths, so a renamed rule must be looked up
+        # under its head name; the rendered rule keeps the base path.
+        head_path = renames.get(rule.file, rule.file)
         with_, total, incomplete = _conflicts_of(base_conflicts, rule.id)
         results.append(
             RuleResult(
@@ -317,7 +328,13 @@ def compare(
                 conflict_with=with_,
                 conflict_with_total=total,
                 conflict_incomplete=incomplete,
-                case="fixed" if _is_stale(side) and not replaced else "removed",
+                case=(
+                    "excluded"
+                    if head_path in excluded
+                    else "fixed"
+                    if _is_stale(side) and not replaced
+                    else "removed"
+                ),
                 causing_files=(),
                 suggestion=suggest(rule, None),
             )
