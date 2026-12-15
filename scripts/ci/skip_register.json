@@ -26,6 +26,16 @@
         "test_ac_n2_2_b500_under_15s",
         "test_ac_n2_3_regression_gate"
       ],
+      "params": [
+        "",
+        "b10k",
+        "b500",
+        "cr",
+        "cr-*",
+        "sr",
+        "sr-l761",
+        "te"
+      ],
       "reason": "the benchmark tests need the dedicated bench job (CD_BENCH=1); a regular test leg has no bench repo, so a timing there would measure the runner",
       "guarantee": "Wall-clock and near-cap timing budgets (AC-N2.1, AC-N2.2, AC-N2.3, AC-E.12) on the four test legs; the bench job verifies them",
       "optional": false
@@ -48,6 +58,10 @@
       ],
       "tests": [
         "test_pep_701_nesting"
+      ],
+      "params": [
+        "x = f\"{a:{w:>{z}}}\"\\n-1",
+        "x = f\"{f\"{a:.1f}\"}\"\\n-2"
       ],
       "reason": "PEP 701 syntax needs Python 3.12",
       "guarantee": "Parsing of the nested f-string forms on the 3.11 legs; the 3.12 git-minimum leg runs them",
@@ -72,6 +86,10 @@
       "tests": [
         "test_tree_name_agrees_with_ntpath_isreserved"
       ],
+      "params": [
+        "nt",
+        "posix"
+      ],
       "reason": "ntpath.isreserved is 3.13+",
       "guarantee": "Agreement with ntpath.isreserved on the 3.11 and 3.12 legs; a 3.13+ leg checks it",
       "optional": false
@@ -94,6 +112,9 @@
       ],
       "tests": [
         "test_ac_e_2_prose_only_instruction_file"
+      ],
+      "params": [
+        ""
       ],
       "reason": "AC-E.2 needs the '0 rules recognized' summary line, which CON-85 has not built yet",
       "guarantee": "The prose-only instruction-file summary line (AC-E.2)",
@@ -132,6 +153,14 @@
         "test_windows_real_junction_is_never_entered",
         "test_windows_real_junction_is_symlink"
       ],
+      "params": [
+        "",
+        "file",
+        "inside-*",
+        "junction",
+        "other dir",
+        "outside-*"
+      ],
       "reason": "the test exercises a real Windows fact (NTFS or junction behaviour, the real NT close path, the Windows job object, PATHEXT git resolution, or the Windows symlink capability), which a POSIX runner cannot set up",
       "guarantee": "NTFS and junction handling, the real NT close path, the Windows job object, and PATHEXT git resolution off Windows; the Windows leg verifies them",
       "optional": false
@@ -165,6 +194,7 @@
         "test_empty_file_reads_empty",
         "test_enter_sees_each_folder_before_its_entries",
         "test_entry_cap",
+        "test_every_errno_maps_to_a_fixed_reason",
         "test_file_growing_after_fstat_is_still_size_limit",
         "test_file_used_as_parent_is_special_file",
         "test_folder_swapped_for_a_symlink_after_lstat",
@@ -199,8 +229,13 @@
         "test_symlinks_and_special_files_are_skipped",
         "test_without_a_filter_nothing_changes"
       ],
-      "reason": "Windows has no dir_fd or O_NOFOLLOW, so the dir_fd variants cannot run; the by_path variants of the same test skip there because by_path opens only the final component",
-      "guarantee": "The dir_fd strategy (openat/O_NOFOLLOW containment) on Windows; it runs on every POSIX leg",
+      "params": [
+        "",
+        "dir_fd",
+        "dir_fd-*"
+      ],
+      "reason": "Windows has no dir_fd or O_NOFOLLOW, so the dir_fd parameter variants cannot run there",
+      "guarantee": "The dir_fd strategy (openat/O_NOFOLLOW containment) for these tests on Windows; it runs on every POSIX leg",
       "optional": false
     },
     {
@@ -231,6 +266,14 @@
         "test_swap_to_symlink_after_lstat_dir",
         "test_swap_to_symlink_after_lstat_final"
       ],
+      "params": [
+        "",
+        "EACCES",
+        "ELOOP",
+        "ENAMETOOLONG",
+        "ENOENT",
+        "ENOTDIR"
+      ],
       "reason": "Windows has no openat, so the cached-folder-handle race tests cannot run",
       "guarantee": "Folder-handle cache containment and swap races on Windows; every POSIX leg verifies them",
       "optional": false
@@ -251,6 +294,9 @@
       "tests": [
         "test_a_symlink_to_a_regular_file_is_refused",
         "test_with_o_nofollow_there_is_no_lstat_before_the_open"
+      ],
+      "params": [
+        ""
       ],
       "reason": "Windows has no O_NOFOLLOW, so the symlink-refusal test cannot set the precondition",
       "guarantee": "O_NOFOLLOW refusal of a symlinked summary file on Windows; POSIX legs verify it",
@@ -278,6 +324,13 @@
         "test_repo_root_given_through_symlink_is_fine",
         "test_symlink_kinds_skipped",
         "test_symlinked_parent_inside_repo_is_still_symlink"
+      ],
+      "params": [
+        "",
+        "by_path",
+        "by_path-*",
+        "dir_fd",
+        "dir_fd-*"
       ],
       "reason": "Windows has no POSIX symlink semantics for these containment checks",
       "guarantee": "Symlink containment (config, dangling, deep component, entry kind, linked parent) on Windows; the Windows variant of the walk tests covers its reparse-point model",
@@ -311,6 +364,11 @@
         "test_fifo_used_as_parent_is_special_file",
         "test_summary_refuses_a_fifo_without_blocking"
       ],
+      "params": [
+        "",
+        "by_path",
+        "dir_fd"
+      ],
       "reason": "Windows has no FIFOs, so a FIFO fixture cannot be created",
       "guarantee": "FIFO refusal without blocking on Windows; POSIX legs verify it",
       "optional": false
@@ -336,6 +394,11 @@
         "test_socket_is_special_file",
         "test_socket_skipped"
       ],
+      "params": [
+        "",
+        "by_path",
+        "dir_fd"
+      ],
       "reason": "Windows has no AF_UNIX sockets, so a socket fixture cannot be created",
       "guarantee": "Socket and AF_UNIX handling on Windows; POSIX legs verify it",
       "optional": false
@@ -356,16 +419,18 @@
       "tests": [
         "test_entry_kind"
       ],
+      "params": [
+        "/dev/null-other"
+      ],
       "reason": "Windows has no /dev/null character device",
       "guarantee": "The character-device entry-kind branch on Windows; POSIX legs verify it",
       "optional": false
     },
     {
-      "id": "no-proc-descriptor-count",
+      "id": "windows-no-proc-by-path",
       "class": "platform-precondition",
       "legs": {
         "os": [
-          "macos",
           "windows"
         ],
         "python": null,
@@ -377,8 +442,35 @@
       "tests": [
         "test_no_fd_leak"
       ],
-      "reason": "macOS and Windows have no /proc, so open descriptors cannot be counted",
-      "guarantee": "Descriptor-leak counting on macOS and Windows; the Linux legs verify it",
+      "params": [
+        "by_path"
+      ],
+      "reason": "Windows has no /proc, so the by_path read strategy cannot count open descriptors; the dir_fd variant skips earlier for missing dir_fd",
+      "guarantee": "Descriptor-leak counting for the by_path strategy on Windows; the Linux legs verify it",
+      "optional": false
+    },
+    {
+      "id": "macos-no-proc-descriptor-count",
+      "class": "platform-precondition",
+      "legs": {
+        "os": [
+          "macos"
+        ],
+        "python": null,
+        "git": null
+      },
+      "files": [
+        "tests/unit/test_safefs.py"
+      ],
+      "tests": [
+        "test_no_fd_leak"
+      ],
+      "params": [
+        "by_path",
+        "dir_fd"
+      ],
+      "reason": "macOS has no /proc, so open descriptors cannot be counted for either read strategy",
+      "guarantee": "Descriptor-leak counting on macOS; the Linux legs verify it",
       "optional": false
     },
     {
@@ -397,6 +489,9 @@
       ],
       "tests": [
         "test_a_zombie_reads_gone"
+      ],
+      "params": [
+        ""
       ],
       "reason": "macOS and Windows have no /proc, so the helper cannot tell a zombie from a live process",
       "guarantee": "Zombie detection (fail-safe: a zombie reads as running, never a fake pass) on macOS and Windows; Linux verifies it",
@@ -418,6 +513,10 @@
       "tests": [
         "test_every_folder_handle_is_closed"
       ],
+      "params": [
+        "by_path",
+        "dir_fd"
+      ],
       "reason": "Windows has no /dev/fd, so open folder handles cannot be counted",
       "guarantee": "Folder-handle closing on Windows; POSIX legs verify it",
       "optional": false
@@ -437,6 +536,9 @@
       ],
       "tests": [
         "test_git_runs_in_its_own_session"
+      ],
+      "params": [
+        ""
       ],
       "reason": "Windows has no POSIX sessions (os.getsid)",
       "guarantee": "That git runs in its own POSIX session on Windows; the Windows process-group test covers CREATE_NEW_PROCESS_GROUP",
@@ -466,6 +568,14 @@
         "test_read_colon_tree_name_on_posix",
         "test_tree_keeps_ntfs_illegal_names"
       ],
+      "params": [
+        "",
+        "::warning::%0A.py",
+        "by_path",
+        "c:x.py",
+        "dir_fd",
+        "x.py:s"
+      ],
       "reason": "NTFS and Win32 forbid ':', tab, newline and a raw 0xff byte in file names, so these fixtures cannot be checked out",
       "guarantee": "Escaping and refusal of such file names on Windows runners (they cannot occur there)",
       "optional": false
@@ -488,6 +598,11 @@
         "test_a_name_the_walk_refuses_is_not_dropped_by_a_folder_gitignore",
         "test_windows_only_tree_names_are_unsupported"
       ],
+      "params": [
+        "",
+        "by_path",
+        "dir_fd"
+      ],
       "reason": "Windows cannot hold a reserved device name (CON, NUL, ...) on disk",
       "guarantee": "Reserved-name refusal on Windows; POSIX legs verify the same bytes",
       "optional": false
@@ -508,6 +623,10 @@
       "tests": [
         "test_a_bad_name_is_offered_as_a_file"
       ],
+      "params": [
+        "by_path",
+        "dir_fd"
+      ],
       "reason": "a backslash is a path separator on Windows, so the fixture name cannot exist there",
       "guarantee": "The backslash-name branch on Windows; POSIX legs verify it",
       "optional": false
@@ -527,6 +646,9 @@
       ],
       "tests": [
         "test_hostile_patterns_add_little_on_the_longest_file_names"
+      ],
+      "params": [
+        ""
       ],
       "reason": "255-character file names need long-path support that the Windows runner does not enable",
       "guarantee": "The 255-character-name walk on Windows; macOS verifies it",
@@ -555,6 +677,9 @@
         "test_paths_past_path_max_are_built",
         "test_the_legs_that_must_build_are_ubuntu_and_macos_ci_only"
       ],
+      "params": [
+        ""
+      ],
       "reason": "the long-path test tree is built with dir_fd, which Windows does not have",
       "guarantee": "The long-path walk and its refusal branches on Windows; POSIX legs verify them",
       "optional": false
@@ -579,6 +704,11 @@
         "test_real_non_utf8_tree_name_is_unsupported",
         "test_walk_limits_sort_with_names_that_are_not_utf8"
       ],
+      "params": [
+        "",
+        "by_path",
+        "dir_fd"
+      ],
       "reason": "Windows names are UTF-16, so a name made of raw non-UTF-8 bytes cannot be created",
       "guarantee": "Unsupported-path reporting for a real non-UTF-8 name on Windows (such a name cannot occur there); Linux verifies it",
       "optional": false
@@ -602,6 +732,11 @@
         "test_non_utf8_tree_name_is_unsupported_path",
         "test_real_non_utf8_tree_name_is_unsupported",
         "test_walk_limits_sort_with_names_that_are_not_utf8"
+      ],
+      "params": [
+        "",
+        "by_path",
+        "dir_fd"
       ],
       "reason": "APFS rejects non-UTF-8 file names (EILSEQ, errno 92)",
       "guarantee": "Unsupported-path reporting for a real non-UTF-8 name on macOS (such a name cannot occur there); Linux verifies it",
@@ -633,6 +768,11 @@
         "test_unreadable_folder",
         "test_unreadable_folder_chmod_000"
       ],
+      "params": [
+        "",
+        "by_path",
+        "dir_fd"
+      ],
       "reason": "Windows has no POSIX mode bits, so POSIX permission, read-only and chmod 000 fixtures cannot deny access",
       "guarantee": "POSIX permission enforcement and mode preservation on Windows; POSIX non-root legs verify it",
       "optional": false
@@ -659,6 +799,11 @@
         "test_unreadable_folder",
         "test_unreadable_folder_chmod_000"
       ],
+      "params": [
+        "",
+        "by_path",
+        "dir_fd"
+      ],
       "reason": "the git-minimum container runs as root, so POSIX permission, read-only and chmod 000 fixtures cannot deny access",
       "guarantee": "POSIX permission enforcement and mode preservation on the root git-minimum container; the non-root legs verify it",
       "optional": false
@@ -678,6 +823,9 @@
       ],
       "tests": [
         "test_non_executable_posix_git_is_skipped_for_a_later_folder"
+      ],
+      "params": [
+        ""
       ],
       "reason": "Windows has no execute bit, so a non-executable POSIX git cannot be set up; I-14 accepts any git.exe file there",
       "guarantee": "Skipping a non-executable POSIX git for a later PATH folder on Windows; the Windows exact-name test covers its contract",
@@ -702,6 +850,12 @@
       "tests": [
         "test_hostile_log_diff_merges_keeps_first_parent_diff"
       ],
+      "params": [
+        "combined",
+        "off",
+        "remerge",
+        "separate"
+      ],
       "reason": "log.diffMerges needs git 2.31; the key is unknown on 2.30",
       "guarantee": "That a planted log.diffMerges is defeated by the pin on git 2.30; the pin and the floor test still run there",
       "optional": false
@@ -724,6 +878,9 @@
       ],
       "tests": [
         "test_safe_bare_repository_is_load_bearing"
+      ],
+      "params": [
+        ""
       ],
       "reason": "safe.bareRepository needs git 2.38",
       "guarantee": "That safe.bareRepository stops a bare-repository escape on git 2.30; the floor test covers the 2.30 contract",
@@ -748,6 +905,9 @@
       "tests": [
         "test_lazy_fetch_is_blocked_by_each_setting_alone"
       ],
+      "params": [
+        ""
+      ],
       "reason": "GIT_NO_LAZY_FETCH needs git 2.44",
       "guarantee": "That GIT_NO_LAZY_FETCH alone blocks a lazy fetch on git 2.30; the other settings and the floor test cover it there",
       "optional": false
@@ -771,6 +931,9 @@
       "tests": [
         "test_the_site_handlers_are_linear_in_a_run"
       ],
+      "params": [
+        "specs"
+      ],
       "reason": "CPython gh-155525 makes ast.parse of f-string-heavy modules quadratic on 3.12.x (also 3.13 before 3.13.16 and 3.14 before 3.14.8), so the linearity budget cannot hold there",
       "guarantee": "The linear-time budget for the string-format site walk on CPython 3.12; 3.11 legs and fixed CPython releases verify it",
       "optional": false
@@ -781,6 +944,7 @@
       "legs": {
         "os": [
           "ubuntu",
+          "windows",
           "macos",
           "linux"
         ],
@@ -792,6 +956,9 @@
       ],
       "tests": [
         "test_every_errno_maps_to_a_fixed_reason"
+      ],
+      "params": [
+        "by_path-parent open-*"
       ],
       "reason": "by_path opens only the final component, so a parent-open errno cannot be produced through it; the dir_fd variants cover that branch",
       "guarantee": "Parent-component open errors under the by_path strategy; the dir_fd variants verify that branch",
@@ -813,28 +980,11 @@
       "tests": [
         "test_planned_mode_on_real_docs"
       ],
+      "params": [
+        ""
+      ],
       "reason": "the test needs a checkout holding SPEC.md and TRACEABILITY.md (CD_TEAM_DOCS), which a test job does not have",
       "guarantee": "The traceability tool's --planned mode against the real docs on the git-minimum job; project CI and local runs verify it",
-      "optional": false
-    },
-    {
-      "id": "windows-safefs-fd-strategies",
-      "class": "platform-precondition",
-      "legs": {
-        "os": [
-          "windows"
-        ],
-        "python": null,
-        "git": null
-      },
-      "files": [
-        "tests/unit/test_safefs.py"
-      ],
-      "tests": [
-        "test_every_errno_maps_to_a_fixed_reason"
-      ],
-      "reason": "Windows has no dir_fd/O_NOFOLLOW, so the dir_fd variants cannot run; the by_path variants of the same errno matrix skip there because by_path opens only the final component",
-      "guarantee": "The errno-to-reason matrix for both read strategies on Windows; every POSIX leg verifies it",
       "optional": false
     },
     {
@@ -852,6 +1002,9 @@
       ],
       "tests": [
         "test_hostile_patterns_add_little_on_very_long_paths"
+      ],
+      "params": [
+        ""
       ],
       "reason": "the git-minimum container filesystem refuses the tree's long names or paths (ENAMETOOLONG), so the fixture cannot be built",
       "guarantee": "The very-long-path walk on that container; the ubuntu and macOS legs verify it",
@@ -878,6 +1031,9 @@
         "test_changed_files_type_change",
         "test_a_planted_orderfile_is_refused_not_reused",
         "test_a_planted_graft_file_is_refused_not_reused"
+      ],
+      "params": [
+        ""
       ],
       "reason": "Windows runners without Developer Mode cannot create symlinks, so a symlink fixture may not be creatable",
       "guarantee": "Symlink (mode 120000) entries, gitlink listings and planted orderfile/graft refusal on such runners",

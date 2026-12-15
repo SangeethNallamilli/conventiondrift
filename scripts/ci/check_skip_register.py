@@ -14,6 +14,13 @@ each leg's OS, Python and git version from ``tests/ci_shards.json``, and fails o
 The skip/failure/error semantics mirror ``check_skip_ledger.py``: a ``<skipped>`` element marks
 a skip, a testcase that is both skipped and failing/erroring is not a usable skip, and a file
 must hold a ``<testsuite>``. Exit codes: 0 ok, 1 register mismatch, 2 unusable input.
+
+Policy, not identity: the register declares which legs a skip may occur on, code proves each
+claim leg by leg, and a fabricated JUnit is indistinguishable from a real one, so artifact
+provenance (CI-generated, keyed to the run) is the control for that, not the detector. Entries
+may only claim legs where the skip is observed; widening a leg is a policy change reviewed in
+the diff. A required entry whose scope covers a leg with no matching skip there fails, naming
+the entry and the leg.
 """
 
 from __future__ import annotations
@@ -41,6 +48,7 @@ ENTRY_KEYS: Final = {
     "legs",
     "files",
     "tests",
+    "params",
     "reason",
     "guarantee",
     "optional",
@@ -74,6 +82,18 @@ def _string_list(value: object, name: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not value:
         raise RegisterError(f"{name} must be a non-empty list of strings")
     return tuple(_string(item, f"{name}[]") for item in value)
+
+
+def _param_list(value: object, name: str) -> tuple[str, ...]:
+    """Parameter globs; ``""`` is a valid pattern (it means an unparametrized test)."""
+    if not isinstance(value, list) or not value:
+        raise RegisterError(f"{name} must be a non-empty list of strings")
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise RegisterError(f"{name}[] must be a string")
+        out.append(item)
+    return tuple(out)
 
 
 @dataclass(frozen=True)
@@ -126,11 +146,13 @@ class Entry:
     git_constraint: tuple[Constraint, ...] | None
     files: tuple[str, ...]
     tests: tuple[str, ...]
+    params: tuple[str, ...]
     reason: str
     guarantee: str
     optional: bool
 
-    def allows(self, leg: Leg, file: str, test: str) -> bool:
+    def applies_to(self, leg: Leg) -> bool:
+        """True when this entry's leg scope (OS, Python, git) covers *leg*."""
         if leg.os not in self.os:
             return False
         if self.python_constraint is not None:
@@ -152,8 +174,15 @@ class Entry:
                 for v in leg.gits
             ):
                 return False
-        return any(fnmatch.fnmatchcase(file, pattern) for pattern in self.files) and any(
-            fnmatch.fnmatchcase(test, pattern) for pattern in self.tests
+        return True
+
+    def allows(self, leg: Leg, file: str, test: str, param: str) -> bool:
+        if not self.applies_to(leg):
+            return False
+        return (
+            any(fnmatch.fnmatchcase(file, pattern) for pattern in self.files)
+            and any(fnmatch.fnmatchcase(test, pattern) for pattern in self.tests)
+            and any(fnmatch.fnmatchcase(param, pattern) for pattern in self.params)
         )
 
 
@@ -227,6 +256,7 @@ def load_register(path: Path) -> tuple[Entry, ...]:
                 git_constraint=git_constraint,
                 files=_string_list(raw["files"], f"{where}.files"),
                 tests=_string_list(raw["tests"], f"{where}.tests"),
+                params=_param_list(raw["params"], f"{where}.params"),
                 reason=_string(raw["reason"], f"{where}.reason"),
                 guarantee=_string(raw["guarantee"], f"{where}.guarantee"),
                 optional=optional,
@@ -298,6 +328,7 @@ def load_legs(path: Path) -> tuple[Leg, ...]:
 class Skip:
     file: str
     test: str
+    param: str
     nodeid: str
 
 
@@ -329,7 +360,8 @@ def read_junit(path: Path) -> tuple[list[Skip], list[str], list[str]]:
         name = case.get("name", "")
         if not classname or not name:
             raise RegisterError(f"{path} has a testcase without classname or name")
-        test = re.split(r"\[", name, maxsplit=1)[0]
+        test, _sep, rest = name.partition("[")
+        param = rest[:-1] if _sep and rest.endswith("]") else ("[" + rest if _sep else "")
         file = _case_file(classname)
         nodeid = f"{file}::{name}"
         failed = case.find("failure") is not None or case.find("error") is not None
@@ -339,7 +371,7 @@ def read_junit(path: Path) -> tuple[list[Skip], list[str], list[str]]:
             if failed:
                 anomalies.append(nodeid)
             else:
-                skips.append(Skip(file=file, test=test, nodeid=nodeid))
+                skips.append(Skip(file=file, test=test, param=param, nodeid=nodeid))
     return skips, anomalies, failures
 
 
@@ -350,8 +382,9 @@ def check(directory: Path, manifest: Path, register: Path) -> int:
     problems: list[str] = []
     anomalies: list[str] = []
     failures: list[str] = []
-    matched_ids: set[str] = set()
+    matched_by_leg: dict[str, set[str]] = {leg.name: set() for leg in legs}
     unmatched: list[str] = []
+    ambiguous: list[str] = []
 
     for leg in legs:
         counts = {"skips": 0, "matched": 0, "unmatched": 0}
@@ -365,19 +398,31 @@ def check(directory: Path, manifest: Path, register: Path) -> int:
             failures.extend(f"{leg.name}: {nodeid}" for nodeid in leg_failures)
             for skip in skips:
                 counts["skips"] += 1
-                hit = next(
-                    (entry for entry in entries if entry.allows(leg, skip.file, skip.test)),
-                    None,
-                )
-                if hit is None:
+                hits = [
+                    entry
+                    for entry in entries
+                    if entry.allows(leg, skip.file, skip.test, skip.param)
+                ]
+                if not hits:
                     counts["unmatched"] += 1
                     unmatched.append(f"{leg.name}: {skip.nodeid}")
+                elif len(hits) > 1:
+                    counts["unmatched"] += 1
+                    ids = ", ".join(sorted(entry.id for entry in hits))
+                    ambiguous.append(f"{leg.name}: {skip.nodeid} matches [{ids}]")
                 else:
                     counts["matched"] += 1
-                    matched_ids.add(hit.id)
+                    matched_by_leg[leg.name].add(hits[0].id)
         per_leg[leg.name] = counts
 
-    stale = [entry.id for entry in entries if not entry.optional and entry.id not in matched_ids]
+    # Per entry and per leg: an entry that claims a leg must be observed on that leg. An
+    # entry observed on one leg should narrow its legs; that register edit is the review.
+    stale = [
+        f"{entry.id} ({leg.name})"
+        for leg in legs
+        for entry in entries
+        if not entry.optional and entry.applies_to(leg) and entry.id not in matched_by_leg[leg.name]
+    ]
 
     print(f"{'leg':<14} {'skips':>6} {'matched':>8} {'unmatched':>10}")
     for leg in legs:
@@ -395,8 +440,10 @@ def check(directory: Path, manifest: Path, register: Path) -> int:
 
     if unmatched:
         show("skips with no register entry", unmatched)
+    if ambiguous:
+        show("skips matching more than one register entry", ambiguous)
     if stale:
-        show("required register entries with no matching skip", stale)
+        show("required register entries with no matching skip on a claimed leg", stale)
     if anomalies:
         show("testcases both skipped and failing/erroring", anomalies)
     if failures:
@@ -404,10 +451,10 @@ def check(directory: Path, manifest: Path, register: Path) -> int:
     if problems:
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
-    if unmatched or stale or anomalies or failures or problems:
+    if unmatched or ambiguous or stale or anomalies or failures or problems:
         print("skip register failed:", file=sys.stderr)
         return 1
-    print(f"ok: every skip matches one of {len(entries)} register entries")
+    print(f"ok: every skip matches exactly one of {len(entries)} register entries")
     return 0
 
 

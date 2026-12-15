@@ -1,9 +1,10 @@
 """Unit tests for the CON-51 skip register (``scripts/ci/skip_register.json``) and its checker.
 
 The register is the machine-readable form of TRACEABILITY §5.7, so the tests here cover the
-identity rules that keep it honest: exact and glob matches, leg scoping by OS, Python and git,
-the stale-entry and unmatched-skip failures, and the fail-closed schema. One test also pins
-the register to §5.7 so the docs and the JSON cannot drift apart.
+identity rules that keep it honest: exact and glob matches on file, test and parameter,
+leg scoping by OS, Python and git, the per-leg stale-entry rule, ambiguity as a hard error,
+and the fail-closed schema. One test pins the register to §5.7, including the "Skipped on"
+column, so the docs and the JSON cannot drift apart.
 """
 
 from __future__ import annotations
@@ -22,6 +23,10 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts" / "ci"
 REGISTER = SCRIPTS / "skip_register.json"
 TRACEABILITY = REPO / "docs" / "TRACEABILITY.md"
+
+OS_NAMES = {"ubuntu": "ubuntu", "windows": "Windows", "macos": "macOS", "linux": "Linux"}
+ALL_OS = {"ubuntu", "windows", "macos", "linux"}
+POSIX_OS = {"ubuntu", "macos", "linux"}
 
 
 def _load(name: str, filename: str) -> Any:
@@ -63,6 +68,7 @@ def _junit(path: Path, cases: Iterable[Case]) -> Path:
 def _manifest(
     path: Path,
     *,
+    legs: dict[str, dict[str, object]] | None = None,
     os_name: str = "ubuntu",
     python: str = "3.11",
     git: str | None = None,
@@ -70,16 +76,18 @@ def _manifest(
     tests: int = 1,
     skipped: int = 1,
 ) -> Path:
-    leg: dict[str, object] = {
-        "total": skipped,
-        "tests": tests,
-        "junit": list(junit),
-        "os": os_name,
-        "python": python,
-    }
-    if git is not None:
-        leg["git_version"] = git
-    path.write_text(json.dumps({"skip_ledger": {"leg": leg}}) + "\n", encoding="utf-8")
+    if legs is None:
+        leg: dict[str, object] = {
+            "total": skipped,
+            "tests": tests,
+            "junit": list(junit),
+            "os": os_name,
+            "python": python,
+        }
+        if git is not None:
+            leg["git_version"] = git
+        legs = {"leg": leg}
+    path.write_text(json.dumps({"skip_ledger": legs}) + "\n", encoding="utf-8")
     return path
 
 
@@ -90,6 +98,7 @@ def _entry(**overrides: object) -> dict[str, object]:
         "legs": {"os": ["ubuntu"], "python": None, "git": None},
         "files": ["tests/unit/test_x.py"],
         "tests": ["test_x"],
+        "params": [""],
         "reason": "a measured precondition cannot hold on that leg",
         "guarantee": "the behaviour that leg does not verify",
         "optional": False,
@@ -114,8 +123,8 @@ def _run(
     junit_name: str = "junit.xml",
 ) -> int:
     cases = cases if cases is not None else [("tests.unit.test_x", "test_x", "skipped")]
-    tmp_path.mkdir(parents=True, exist_ok=True)
     entries = entries if entries is not None else [_entry()]
+    tmp_path.mkdir(parents=True, exist_ok=True)
     junit = _junit(tmp_path / junit_name, cases)
     manifest = _manifest(
         tmp_path / "manifest.json",
@@ -142,26 +151,65 @@ def test_exact_and_glob_matches_pass(tmp_path: Path) -> None:
         cases=[
             ("tests.unit.test_x", "test_x", "skipped"),
             ("tests.unit.test_globbed", "test_globbed", "skipped"),
-            ("tests.unit.test_globbed", "test_globbed_two[c]", "skipped"),
+            ("tests.unit.test_globbed", "test_globbed_two", "skipped"),
         ],
         entries=entries,
     )
     assert rc == 0
 
 
-def test_a_parameterized_id_matches_by_its_test_name(tmp_path: Path) -> None:
-    junit = tmp_path / "junit.xml"
-    root = ET.Element("testsuites")
-    suite = ET.SubElement(root, "testsuite")
-    case = ET.SubElement(suite, "testcase", classname="tests.unit.test_x", name="test_x[a-b]")
-    ET.SubElement(case, "skipped", message="reason")
-    junit.write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
-    manifest = _manifest(tmp_path / "manifest.json")
-    register = _register(tmp_path / "register.json", [_entry(tests=["test_x"])])
-    assert (
-        sr.main(["--dir", str(tmp_path), "--manifest", str(manifest), "--register", str(register)])
-        == 0
+def test_a_parameter_matches_its_param_glob(tmp_path: Path) -> None:
+    entries = [_entry(id="dir-fd", tests=["test_x"], params=["dir_fd*"])]
+    rc = _run(
+        tmp_path,
+        cases=[
+            ("tests.unit.test_x", "test_x[dir_fd]", "skipped"),
+            ("tests.unit.test_x", "test_x[by_path]", "passed"),
+        ],
+        entries=entries,
     )
+    assert rc == 0
+
+
+def test_a_registered_base_with_an_unregistered_parameter_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    entries = [_entry(id="dir-fd", tests=["test_x"], params=["dir_fd"])]
+    rc = _run(
+        tmp_path,
+        cases=[
+            ("tests.unit.test_x", "test_x[dir_fd]", "skipped"),
+            ("tests.unit.test_x", "test_x[by_path]", "skipped"),
+        ],
+        entries=entries,
+    )
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "tests/unit/test_x.py::test_x[by_path]" in err
+    assert "test_x[dir_fd]" not in err
+
+
+def test_a_skip_matching_two_entries_is_an_ambiguity_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    entries = [
+        _entry(id="wide", tests=["test_x"], params=["dir_*"]),
+        _entry(id="narrow", tests=["test_x"], params=["dir_fd"]),
+    ]
+    rc = _run(tmp_path, cases=[("tests.unit.test_x", "test_x[dir_fd]", "skipped")], entries=entries)
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "more than one register entry" in err
+    assert "tests/unit/test_x.py::test_x[dir_fd] matches [narrow, wide]" in err
+
+
+def test_unparametrized_entry_does_not_cover_a_parameterized_skip(tmp_path: Path) -> None:
+    rc = _run(
+        tmp_path,
+        cases=[("tests.unit.test_x", "test_x[extra]", "skipped")],
+        entries=[_entry(tests=["test_x"], params=[""])],
+    )
+    assert rc == 1
 
 
 def test_os_scope_rejects_a_windows_entry_on_ubuntu(
@@ -210,12 +258,64 @@ def test_a_stale_required_entry_fails_with_its_id(
     assert "stale" in capsys.readouterr().err
 
 
+def test_a_leg_claimed_without_evidence_fails_naming_entry_and_leg(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _junit(tmp_path / "win.xml", [("tests.unit.test_x", "test_x", "skipped")])
+    _junit(tmp_path / "ubu.xml", [("tests.unit.test_x", "test_x", "passed")])
+    manifest = _manifest(
+        tmp_path / "manifest.json",
+        legs={
+            "win": {
+                "total": 1,
+                "tests": 1,
+                "junit": ["win.xml"],
+                "os": "windows",
+                "python": "3.11",
+            },
+            "ubu": {"total": 1, "tests": 1, "junit": ["ubu.xml"], "os": "ubuntu", "python": "3.11"},
+        },
+    )
+    entries = [
+        _entry(id="claims-both", legs={"os": ["windows", "ubuntu"], "python": None, "git": None})
+    ]
+    register = _register(tmp_path / "register.json", entries)
+    rc = sr.main(["--dir", str(tmp_path), "--manifest", str(manifest), "--register", str(register)])
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert "claims-both (ubu)" in err
+    assert "claims-both (win)" not in err
+
+
 def test_an_optional_entry_with_no_skip_passes(tmp_path: Path) -> None:
     entries = [
         _entry(id="live"),
         _entry(id="capability", files=["tests/unit/test_gone.py"], optional=True),
     ]
     assert _run(tmp_path, entries=entries) == 0
+
+
+def test_an_optional_entry_does_not_become_a_blank_cheque(tmp_path: Path) -> None:
+    entries = [
+        _entry(id="live"),
+        _entry(
+            id="capability",
+            files=["tests/unit/test_gone.py"],
+            tests=["test_gone"],
+            params=[""],
+            optional=True,
+        ),
+    ]
+    assert _run(tmp_path, entries=entries) == 0
+    rc = _run(
+        tmp_path / "b",
+        cases=[
+            ("tests.unit.test_x", "test_x", "skipped"),
+            ("tests.unit.test_gone", "test_gone[new-param]", "skipped"),
+        ],
+        entries=entries,
+    )
+    assert rc == 1
 
 
 def test_unknown_schema_key_is_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -244,7 +344,7 @@ def test_a_missing_junit_file_fails(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert "missing JUnit file absent.xml" in capsys.readouterr().err
 
 
-def test_a_failing_testcase_is_not_a_matched_skip(
+def test_a_skipped_and_failing_testcase_still_fails_with_a_matching_entry(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     rc = _run(tmp_path, cases=[("tests.unit.test_x", "test_x", "skipped-failed")])
@@ -256,17 +356,91 @@ def test_a_failing_testcase_is_not_a_matched_skip(
 
 def test_register_reasons_are_not_placeholders() -> None:
     register = json.loads(REGISTER.read_text(encoding="utf-8"))
-    for entry in register["entries"]:
-        assert entry["reason"].strip().lower() not in {"", "unspecified", "todo", "n/a"}
+    reasons = [entry["reason"] for entry in register["entries"]]
+    assert len(reasons) == len(set(reasons)), "reasons must be unique to locate their docs row"
+    for reason in reasons:
+        assert reason.strip().lower() not in {"", "unspecified", "todo", "n/a"}
 
 
-def test_docs_5_7_lists_every_required_entry() -> None:
-    section = TRACEABILITY.read_text(encoding="utf-8").split("### 5.7", 1)[1].split("### 5.6", 1)[0]
-    register = json.loads(REGISTER.read_text(encoding="utf-8"))
-    assert "skip_register.json" in section
-    for entry in register["entries"]:
+def _skipped_on(entry: dict[str, Any]) -> str:
+    """The same leg statement the §5.7 generator writes, recomputed from the JSON entry."""
+    legs = entry["legs"]
+    oses = set(legs["os"])
+    if oses == ALL_OS:
+        base = "every leg"
+    elif oses == POSIX_OS:
+        base = "every POSIX leg (ubuntu, macOS, git-minimum)"
+    elif len(oses) == 1:
+        base = OS_NAMES[next(iter(oses))]
+    else:
+        base = " and ".join(OS_NAMES[name] for name in legs["os"])
+    extra = []
+    if legs["python"] is not None:
+        extra.append(f"Python {legs['python']}")
+    if legs["git"] is not None:
+        extra.append(f"git {legs['git']}")
+    if extra:
+        if oses == ALL_OS:
+            base = "any leg"
+        elif oses == POSIX_OS:
+            base = "any POSIX leg"
+        return f"{base} with {' and '.join(extra)}"
+    return base
+
+
+def _doc_errors(section: str, entries: list[dict[str, Any]]) -> list[str]:
+    errors: list[str] = []
+    lines = section.splitlines()
+    for entry in entries:
         if entry["optional"]:
             continue
-        assert entry["reason"] in section, entry["id"]
+        marker = f"| {entry['reason']} |"
+        rows = [line for line in lines if line.startswith("| ") and marker in line]
+        if len(rows) != 1:
+            errors.append(f"{entry['id']}: found {len(rows)} docs rows for its reason")
+            continue
+        cells = [cell.strip() for cell in rows[0].strip("|").split("|")]
+        if len(cells) != 4:
+            errors.append(f"{entry['id']}: row has {len(cells)} cells, expected 4")
+            continue
+        tests_cell, leg_cell, _reason, _guarantee = cells
+        expected_leg = _skipped_on(entry)
+        if leg_cell != expected_leg:
+            errors.append(
+                f"{entry['id']}: docs says {leg_cell!r}, register implies {expected_leg!r}"
+            )
         for pattern in entry["tests"]:
-            assert pattern in section, f"{entry['id']}: {pattern}"
+            if f"`{pattern}`" not in tests_cell:
+                errors.append(f"{entry['id']}: test glob {pattern!r} missing from docs")
+        for pattern in entry["params"]:
+            if f"`{pattern}`" not in tests_cell:
+                errors.append(f"{entry['id']}: param glob {pattern!r} missing from docs")
+    return errors
+
+
+def _section_5_7() -> str:
+    text = TRACEABILITY.read_text(encoding="utf-8")
+    return text.split("### 5.7", 1)[1].split("### 5.6", 1)[0]
+
+
+def test_docs_5_7_lists_every_required_entry_and_its_legs() -> None:
+    section = _section_5_7()
+    register = json.loads(REGISTER.read_text(encoding="utf-8"))
+    assert "skip_register.json" in section
+    assert _doc_errors(section, register["entries"]) == []
+
+
+def test_docs_5_7_leg_column_mutation_is_caught() -> None:
+    section = _section_5_7()
+    register = json.loads(REGISTER.read_text(encoding="utf-8"))
+    assert _doc_errors(section, register["entries"]) == []
+    mutated = section.replace(
+        "| Windows | Windows has no POSIX sessions (os.getsid) |",
+        "| macOS | Windows has no POSIX sessions (os.getsid) |",
+        1,
+    )
+    assert mutated != section
+    errors = _doc_errors(mutated, register["entries"])
+    assert any("windows-no-posix-sessions" in error and "macOS" in error for error in errors), (
+        errors
+    )

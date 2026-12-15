@@ -31,7 +31,7 @@
         "junit-ubuntu-traced-all.xml",
         "junit-ubuntu-untraced.xml"
       ],
-      "tests": 11384,
+      "tests": 11390,
       "os": "ubuntu",
       "python": "3.11"
     },
@@ -45,7 +45,7 @@
         "junit-windows-traced-b.xml",
         "junit-windows-untraced.xml"
       ],
-      "tests": 11384,
+      "tests": 11390,
       "os": "windows",
       "python": "3.11"
     },
@@ -58,7 +58,7 @@
         "junit-macos-traced-all.xml",
         "junit-macos-untraced.xml"
       ],
-      "tests": 11384,
+      "tests": 11390,
       "os": "macos",
       "python": "3.11"
     },
@@ -68,7 +68,7 @@
         "junit-git-minimum-a.xml",
         "junit-git-minimum-b.xml"
       ],
-      "tests": 11384,
+      "tests": 11390,
       "os": "linux",
       "python": "3.12",
       "git_version": "2.30.9"
