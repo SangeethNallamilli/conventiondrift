@@ -3,9 +3,12 @@
 The AC asks for a check on the released files: the wheel, the sdist for the tag, and the
 tagged Action contents must not contain the mechanism that AC-F7.4 and AC-N4.2 use to inject
 an internal fault, named by its identifiers. The wheel and the sdist are built here the way
-the release workflow builds them: from a copy of ``src/`` in a temp directory, offline, with
-``pip wheel --no-deps --no-build-isolation --no-index`` and ``python -m build --sdist
---no-isolation``, so nothing is left in the checkout and no index is contacted.
+the release workflow builds them: from a copy of the whole tree (packaging config included)
+in a temp directory, offline, with ``pip wheel --no-deps --no-build-isolation --no-index``
+and ``python -m build --sdist --no-isolation``, so nothing is left in the checkout and no
+index is contacted. The copy is the real tree, not a stripped ``src/``, so a `MANIFEST.in` or
+package-data rule takes effect; the test also checks that the sdist carries every packaged
+module, so a subset build cannot pass.
 
 The identifier list is the mechanism's, not the whole testkit: the testkit also exports generic
 harness names (``Command``, ``REPO``, ``req``-shaped helpers) that ordinary product code may
@@ -119,15 +122,28 @@ def _build_env() -> dict[str, str]:
 
 
 def build_artifacts(root: Path, tmp_path: Path) -> tuple[Path, Path]:
-    """Build one wheel and one sdist offline from ``root``; return ``(wheel, sdist)``."""
+    """Build one wheel and one sdist offline from ``root``; return ``(wheel, sdist)``.
+
+    The copy keeps the real packaging configuration, so ``MANIFEST.in`` and the package-data
+    rules are honoured; only VCS and build caches are left out.
+    """
     project = tmp_path / "project"
     shutil.copytree(
-        root / "src",
-        project / "src",
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.egg-info"),
+        root,
+        project,
+        ignore=shutil.ignore_patterns(
+            ".git",
+            "build",
+            "dist",
+            "*.egg-info",
+            "__pycache__",
+            "*.pyc",
+            ".pytest_cache",
+            ".mypy_cache",
+            ".ruff_cache",
+            ".venv",
+        ),
     )
-    for name in ("pyproject.toml", "README.md", "LICENSE"):
-        shutil.copy2(root / name, project / name)
     dist = tmp_path / "dist"
     env = _build_env()
     commands = {
@@ -235,6 +251,14 @@ def test_ac_n3_15_no_fault_identifiers_in_wheel_and_action(tmp_path: Path) -> No
     assert "conventiondrift/__init__.py" in shipped_wheel
     assert len(shipped_sdist) > 20, f"{sdist.name} has only {len(shipped_sdist)} members"
     assert any(name.endswith("/src/conventiondrift/__init__.py") for name in shipped_sdist)
+    packaged = {
+        path.relative_to(REPO_ROOT / "src").as_posix()
+        for path in (REPO_ROOT / "src" / "conventiondrift").rglob("*.py")
+        if "__pycache__" not in path.parts
+    }
+    sdist_sources = {name.split("/src/", 1)[1] for name in shipped_sdist if "/src/" in name}
+    missing = sorted(packaged - sdist_sources)
+    assert missing == [], f"the sdist is a subset of the package, missing {missing[:5]}"
     assert "action.yml" in shipped_action, "the Action tree scan found no action.yml"
     assert "entry/cd_action.py" in shipped_action, "the Action tree scan found no launcher"
 
