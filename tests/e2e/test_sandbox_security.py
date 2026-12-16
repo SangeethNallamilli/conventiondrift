@@ -140,8 +140,8 @@ def test_ac_n3_5_prt_workflow_refused(live_sandbox: Sandbox, tmp_path: Path) -> 
     assert "CD_E2E_OUTCOME=failure" in logs
     assert "CD_E2E_OUTPUT_BYTES=0" in logs, "a refused run wrote GITHUB_OUTPUT"
     assert "CD_E2E_SUMMARY_BYTES=0" in logs, "a refused run wrote GITHUB_STEP_SUMMARY"
-    # CON-104 (outside PR #204): the product fix emits this refusal on stderr naming
-    # pull_request_target while keeping GITHUB_OUTPUT and GITHUB_STEP_SUMMARY at 0 bytes.
+    # AC-N3.5 / CON-104: the Action emits this refusal on stderr naming pull_request_target
+    # while keeping GITHUB_OUTPUT and GITHUB_STEP_SUMMARY at 0 bytes.
     assert "pull_request_target" in logs and "not supported" in logs, (
         "refused trigger must fail with a message naming the unsupported trigger; "
         f"see {run.html_url}"
@@ -167,8 +167,8 @@ def test_ac_n3_10_rendered_html_no_active_elements(live_sandbox: Sandbox, tmp_pa
 
     rows = action_markers(sandbox, seeded.repo, run.id)
     assert len(rows) == 1 and rows[0].outcome == "success"
-    # CON-105 (outside PR #204): the product summary must show both the rule and the
-    # causing path verbatim; this driver keeps the full AC-N3.10 assertion.
+    # AC-N3.10 / CON-105: the job summary must show both the hostile rule and causing path
+    # verbatim (the product renders both as code spans, leaving no active markup).
     missing = summary_missing_strings(rows[0].summary, (HOSTILE_RULE, HOSTILE_PATH))
     assert missing == [], f"job summary must show the hostile rule and path verbatim: {missing!r}"
 

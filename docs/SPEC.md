@@ -781,6 +781,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: OWNER/conventiondrift@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 ```
 
-Note: in the project's **own** workflows, `actions/checkout` must be SHA-pinned (AC-N3.11). This user-facing example keeps the brief's form, and the README may show a SHA-pinned variant.
+Note: the `env` entry passes GitHub's automatic `GITHUB_TOKEN` to the Action step; it is not a repository or organization secret and needs no setup. In the project's **own** workflows, `actions/checkout` must be SHA-pinned (AC-N3.11). This user-facing example keeps the brief's form, and the README may show a SHA-pinned variant.

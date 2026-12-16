@@ -711,6 +711,13 @@ def test_appendix_a_template_matches_spec_verbatim_with_owner_replaced() -> None
     block = section.split("```yaml\n", 1)[1].split("```", 1)[0]
     rendered = render_appendix_a_workflow("OWNER/conventiondrift", "v1")
     assert rendered == block
+    assert (
+        "      - uses: OWNER/conventiondrift@v1\n"
+        "        env:\n"
+        "          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n"
+    ) in block
+    assert block.count("secrets.") == 1
+    assert "secrets:" not in block
     configured = render_appendix_a_workflow("acme/conventiondrift", "v2")
     assert configured == block.replace("OWNER/conventiondrift@v1", "acme/conventiondrift@v2")
 

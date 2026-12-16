@@ -1307,6 +1307,8 @@ def test_non_appendix_fixture_templates_pin_github_actions_by_sha() -> None:
         assert upload in text
     appendix = render_appendix_a_workflow(repo, ref)
     assert "uses: actions/checkout@v4" in appendix
+    assert "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}" in appendix
+    assert appendix.count("secrets.") == 1
     assert "3d3c42e5aac5ba805825da76410c181273ba90b1" not in appendix
     assert "cf430e030ddbb5b0abf93d22962f4752f3646cd9" not in appendix
     prt = render_prt_workflow(action_repo=repo, action_ref=ref)

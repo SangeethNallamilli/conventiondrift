@@ -80,7 +80,10 @@ def test_ac_n3_3_no_repo_secrets(live_sandbox: Sandbox, tmp_path: Path) -> None:
     sandbox = live_sandbox
     seeded, run, workflow, facts = _run_appendix_a(sandbox, tmp_path)
     assert run.succeeded, f"workflow run {run.html_url} concluded {run.conclusion!r}"
-    assert "secrets." not in workflow and "secrets:" not in workflow
+    # Only the automatic GITHUB_TOKEN expression is present; no configured secrets exist.
+    assert "GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}" in workflow
+    assert workflow.count("secrets.") == 1
+    assert "secrets:" not in workflow
     assert sandbox.client.list_repo_secrets(seeded.repo) == []
     _assert_no_sandbox_secrets(sandbox)
     _assert_f5_1_comment(sandbox, seeded.repo, seeded.pr_number, facts)
