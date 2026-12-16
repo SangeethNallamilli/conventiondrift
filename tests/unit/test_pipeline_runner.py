@@ -40,6 +40,7 @@ from conventiondrift.pipeline.args import ParsedArgs
 from conventiondrift.pipeline.assemble import Assembled
 from conventiondrift.pipeline.runner import _report_skipped
 from conventiondrift.render.context import RenderContext
+from conventiondrift.render.strings import PRT_BODY
 from conventiondrift.render.summary import render_summary
 from conventiondrift.rules.mapping import RuleExtractor
 
@@ -736,7 +737,9 @@ def test_the_base_side_is_judged_by_its_own_rules_not_the_head_extraction() -> N
     ]
 
 
-def test_a_pull_request_target_trigger_is_refused_before_anything_is_read() -> None:
+def test_a_pull_request_target_trigger_is_refused_before_anything_is_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     git, client, sinks = TwoRevGit(), Client(), Sinks()
     components = Components(
         git_reader=lambda _root: git,
@@ -747,15 +750,24 @@ def test_a_pull_request_target_trigger_is_refused_before_anything_is_read() -> N
         github_client=lambda _url, _token: client,
         sinks=sinks,
     )
+    output = tmp_path / "github-output"
+    summary = tmp_path / "github-step-summary"
     env = {
         "GITHUB_EVENT_NAME": "pull_request_target",
         "GITHUB_WORKSPACE": "/repo",
         "GITHUB_BASE_SHA": SHA_BASE,
         "GITHUB_HEAD_SHA": SHA_HEAD,
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(summary),
         "INPUT_FAIL_ON": "none",
     }
     assert run([], env, entry="action", components=components) == 4
     assert (client.calls, sinks.calls) == ([], [])  # refused before any read or write
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == PRT_BODY + "\n"
+    assert "pull_request_target" in captured.err and "not supported" in captured.err
+    assert not output.exists() and not summary.exists()
 
 
 class BrokenTreeGit(TwoRevGit):

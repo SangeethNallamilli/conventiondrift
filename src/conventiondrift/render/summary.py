@@ -48,6 +48,9 @@ if TYPE_CHECKING:
 
 __all__ = ["render_error_summary", "render_fixed_summary", "render_summary"]
 
+_MAX_CAUSING_FILES = 3
+"""D-PM-40: keep causing-file lists compact, as in the comment."""
+
 _SECTION = {
     "rules": "## Rules",
     "not-verifiable": "## Not verifiable",
@@ -244,7 +247,23 @@ def _rule_bullet(item: RuleResult, context: RenderContext) -> str:
         parts.append(f"base {summary_side(item.base)}")
     elif item.head is None:
         parts.append("base none")
-    return f"{lead} — {'; '.join(parts)}"
+    bullet = f"{lead} — {'; '.join(parts)}"
+    causing = _causing_paths(item)
+    if causing is not None:
+        bullet += f"; {causing}"
+    return bullet
+
+
+def _causing_paths(item: RuleResult) -> str | None:
+    """The causing-file phrase for a summary bullet, with every path safely escaped."""
+    files = item.causing_files
+    if not files:
+        return None
+    shown = [md(entry.file) for entry in files[:_MAX_CAUSING_FILES]]
+    if len(files) > _MAX_CAUSING_FILES:
+        shown.append(f"+{len(files) - _MAX_CAUSING_FILES} more")
+    verb = "removed" if all(entry.following_delta < 0 for entry in files) else "changed"
+    return f"{verb} in {', '.join(shown)}"
 
 
 def _brief_bullet(item: RuleResult) -> str:
