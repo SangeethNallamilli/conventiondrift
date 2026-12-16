@@ -249,6 +249,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python-version: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.11","3.12","3.13","3.14","3.15"]' || '["3.11"]') }}
+        include:
+          - { os: ubuntu-latest, key: ubuntu }
+          - { os: windows-latest, key: windows }
     defaults:
       run:
         shell: bash
@@ -353,17 +356,31 @@ jobs:
           unset COVERAGE_PROCESS_START
           python -m pytest tests -m "timing and not network" -rs \
             --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 \
-            --junitxml="${RUNNER_TEMP}/junit-serial-${{ runner.os }}-timing.xml"
+            --junitxml="${RUNNER_TEMP}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing.xml"
+      - name: Upload timing JUnit XML
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing
+          path: ${{ runner.temp }}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing.xml
+          if-no-files-found: error
       - name: pytest with coverage (offline paths, fixed seed)
         env:
           CD_TEAM_DOCS: ${{ github.workspace }}/docs
         run: |
           python -c "import pathlib, sysconfig; pathlib.Path(sysconfig.get_path('purelib')).joinpath('coverage_startup.pth').write_text('import coverage; coverage.process_startup()\\n')"
           export COVERAGE_PROCESS_START="${PWD}/pyproject.toml"
-          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-serial-${{ runner.os }}-traced.xml"
+          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-traced.xml"
           python -m coverage combine
           python -m coverage json -o coverage.json
           python -m coverage report --show-missing
+      - name: Upload traced JUnit XML
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-traced
+          path: ${{ runner.temp }}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-traced.xml
+          if-no-files-found: error
       - name: Coverage gate (90/85 overall; 95 branch on critical modules when present)
         run: python scripts/ci/check_coverage.py coverage.json
 
@@ -463,17 +480,31 @@ jobs:
           unset COVERAGE_PROCESS_START
           python -m pytest tests -m "timing and not network" -rs \
             --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 \
-            --junitxml="${RUNNER_TEMP}/junit-serial-${{ runner.os }}-timing.xml"
+            --junitxml="${RUNNER_TEMP}/junit-serial-macos-${{ matrix.python-version }}-timing.xml"
+      - name: Upload timing JUnit XML
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-serial-macos-${{ matrix.python-version }}-timing
+          path: ${{ runner.temp }}/junit-serial-macos-${{ matrix.python-version }}-timing.xml
+          if-no-files-found: error
       - name: pytest with coverage (offline paths, fixed seed)
         env:
           CD_TEAM_DOCS: ${{ github.workspace }}/docs
         run: |
           python -c "import pathlib, sysconfig; pathlib.Path(sysconfig.get_path('purelib')).joinpath('coverage_startup.pth').write_text('import coverage; coverage.process_startup()\\n')"
           export COVERAGE_PROCESS_START="${PWD}/pyproject.toml"
-          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-serial-${{ runner.os }}-traced.xml"
+          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-serial-macos-${{ matrix.python-version }}-traced.xml"
           python -m coverage combine
           python -m coverage json -o coverage.json
           python -m coverage report --show-missing
+      - name: Upload traced JUnit XML
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-serial-macos-${{ matrix.python-version }}-traced
+          path: ${{ runner.temp }}/junit-serial-macos-${{ matrix.python-version }}-traced.xml
+          if-no-files-found: error
       - name: Coverage gate (90/85 overall; 95 branch on critical modules when present)
         run: python scripts/ci/check_coverage.py coverage.json
 
@@ -776,10 +807,17 @@ jobs:
           path: coverage.json
           if-no-files-found: error
 
-  skip-ledger:
-    name: skip-ledger
-    if: github.event_name == 'pull_request'
-    needs: [test-timing, test-macos-timing, test-untraced, test-traced, git-minimum]
+  cli-matrix:
+    name: cli-matrix
+    if: always()
+    needs:
+      - test
+      - test-macos
+      - test-timing
+      - test-macos-timing
+      - test-untraced
+      - test-traced
+      - git-minimum
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -793,8 +831,16 @@ jobs:
           pattern: junit-*
           path: junit
           merge-multiple: true
-      - name: Compare per-OS pass and skip counts with the ledger
-        run: python scripts/ci/check_skip_ledger.py --dir junit
+      - name: Compare per-leg pass and skip counts with the ledger
+        if: always()
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: python scripts/ci/check_skip_ledger.py --dir junit --event "$EVENT_NAME" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Check every skip against the skip register
+        if: always()
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: python scripts/ci/check_skip_register.py --dir junit --event "$EVENT_NAME" --summary "$GITHUB_STEP_SUMMARY"
 
   build:
     name: build
@@ -1620,7 +1666,9 @@ jobs:
       - test-untraced
       - test-traced
       - coverage-gate
-      - skip-ledger
+      # CON-51: runs on every event and enforces both the ledger totals and the register
+      # identities over the legs that event ran; it must never be skipped.
+      - cli-matrix
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -1646,7 +1694,6 @@ jobs:
               "test-untraced",
               "test-traced",
               "coverage-gate",
-              "skip-ledger",
           }
           serial_only = {"test", "test-macos"}
           allowed_skipped = serial_only if event == "pull_request" else pr_only

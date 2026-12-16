@@ -52,7 +52,13 @@ class _ShardModule(Protocol):
 
 
 class _LedgerModule(Protocol):
-    def check(self, directory: Path, manifest: dict[str, object]) -> int: ...
+    def check(
+        self,
+        directory: Path,
+        manifest: dict[str, object],
+        event: str = "pull_request",
+        summary: Path | None = None,
+    ) -> int: ...
 
     def main(self, argv: list[str] | None = None) -> int: ...
 
@@ -370,3 +376,73 @@ def test_ledger_missing_manifest_is_exit_2(
 ) -> None:
     assert sl.main(["--dir", str(tmp_path), "--manifest", str(tmp_path / "none.json")]) == 2
     assert "cannot read" in capsys.readouterr().err
+
+
+def test_ledger_selects_only_the_legs_the_event_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_junit(tmp_path / "junit-ubuntu.xml", ["passed"])
+    _write_junit(tmp_path / "junit-serial-ubuntu-3.11.xml", ["passed", "skipped"])
+    manifest: dict[str, object] = {
+        "skip_ledger": {
+            "ubuntu": {"tests": 1, "total": 0, "junit": ["junit-ubuntu.xml"]},
+            "serial-ubuntu-3.11": {
+                "tests": 2,
+                "total": 1,
+                "junit": ["junit-serial-ubuntu-3.11.xml"],
+            },
+        },
+        "events": {
+            "pull_request": ["ubuntu"],
+            "push": ["serial-ubuntu-3.11"],
+            "schedule": ["serial-ubuntu-3.11"],
+            "workflow_dispatch": ["serial-ubuntu-3.11"],
+        },
+    }
+    assert sl.check(tmp_path, manifest, "pull_request") == 0
+    assert sl.check(tmp_path, manifest, "push") == 0
+    (tmp_path / "junit-serial-ubuntu-3.11.xml").unlink()
+    assert sl.check(tmp_path, manifest, "pull_request") == 0
+    assert sl.check(tmp_path, manifest, "push") == 1
+    assert "missing JUnit files: junit-serial-ubuntu-3.11.xml" in capsys.readouterr().err
+
+
+def test_ledger_unknown_event_is_exit_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    manifest = tmp_path / "shards.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "skip_ledger": {"ubuntu": {"tests": 1, "total": 0, "junit": ["u.xml"]}},
+                "events": {"pull_request": ["ubuntu"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert sl.main(["--dir", str(tmp_path), "--manifest", str(manifest), "--event", "bogus"]) == 2
+    assert "unknown CI event 'bogus'" in capsys.readouterr().err
+
+
+def test_ledger_event_naming_an_unknown_leg_is_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = tmp_path / "shards.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "skip_ledger": {"ubuntu": {"tests": 1, "total": 0, "junit": ["u.xml"]}},
+                "events": {"pull_request": ["ubuntu", "ghost"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert sl.main(["--dir", str(tmp_path), "--manifest", str(manifest)]) == 2
+    assert "unknown legs" in capsys.readouterr().err
+
+
+def test_ledger_summary_appends_a_markdown_table(tmp_path: Path) -> None:
+    _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "skipped"])
+    summary = tmp_path / "summary.md"
+    assert sl.check(tmp_path, _ledger_manifest(tests=2, skips=1), "pull_request", summary) == 0
+    text = summary.read_text(encoding="utf-8")
+    assert "### CI leg totals (pull_request)" in text
+    assert "| ubuntu | 2 | 1 | 1 | 0 | 0 |" in text

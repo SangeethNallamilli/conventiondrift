@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Enforce the per-OS test and skip ledger for the sharded CI lanes (CON-86 guard rail G4).
+"""Enforce the per-leg test and skip ledger for every CI event (CON-86 guard rail G4, CON-51).
 
-Each test job writes JUnit XML; the ledger job downloads them all and sums the counts per
-OS. The expected numbers in ``tests/ci_shards.json`` are pinned to this tree: every OS
-executes the same 11,357 tests, and the skips are ubuntu 43, macOS 50, Windows 222,
-git-minimum 59. The total has moved with every test-adding PR since the serial layout at
-``da19fdd`` (CON-33 eval fixtures, the T-053 harness, and the CON-34 repo-hygiene and
-docs-lint tests, all of which run on every OS), so it is bumped in the same PR that adds
-tests. Moving files between lanes must not change a total; a lost environment variable,
-a shard that did not run, or a group that silently stopped matching changes it and
-fails here.
+Each test job writes JUnit XML; the ``cli-matrix`` job downloads them all and sums the
+counts per leg for the event that ran. The expected numbers in ``tests/ci_shards.json``
+are pinned to this tree: every leg executes the same test total, the pull_request legs
+have the measured skips ubuntu 43, Windows 222, macOS 50 and git-minimum 59, and the
+serial matrix pins each Python version's skip total. ``events`` in the manifest names the
+legs each event runs (pull_request shards, push 3.11 serial, schedule/workflow_dispatch
+3.11 to 3.15 serial). The total has moved with every test-adding PR since the serial
+layout at ``da19fdd`` (CON-33 eval fixtures, the T-053 harness, and the CON-34
+repo-hygiene and docs-lint tests, all of which run on every OS), so it is bumped in the
+same PR that adds tests. Moving files between lanes must not change a total; a lost
+environment variable, a shard that did not run, or a group that silently stopped
+matching changes it and fails here.
 
 Both totals are checked from the same JUnit files: executed tests first, then skips, so a
 lane that loses tests without losing skips cannot pass. Fail closed: every expected JUnit
@@ -26,6 +29,11 @@ import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 from typing import Final
+
+_SCRIPTS_DIR: Final = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+from ci_events import select_legs  # noqa: E402
 
 REPO: Final = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST: Final = REPO / "tests" / "ci_shards.json"
@@ -54,26 +62,27 @@ def _int(value: object, name: str) -> int:
 
 
 def expected(
-    manifest: dict[str, object],
+    manifest: dict[str, object], event: str = "pull_request"
 ) -> tuple[dict[str, int], dict[str, int], dict[str, list[str]]]:
-    """``(skips, tests, junit_files)`` per OS from the manifest's ``skip_ledger``."""
-    raw = manifest.get("skip_ledger")
-    if not isinstance(raw, dict):
-        raise LedgerError("skip_ledger must be an object")
+    """``(skips, tests, junit_files)`` per leg the event runs."""
+    try:
+        raw = select_legs(manifest, event)
+    except ValueError as error:
+        raise LedgerError(str(error)) from error
     skips: dict[str, int] = {}
     tests: dict[str, int] = {}
     files: dict[str, list[str]] = {}
-    for os_name, entry in raw.items():
-        if not isinstance(os_name, str) or not isinstance(entry, dict):
-            raise LedgerError("skip_ledger entries must be objects keyed by OS")
-        skips[os_name] = _int(entry.get("total"), f"skip_ledger.{os_name}.total")
-        tests[os_name] = _int(entry.get("tests"), f"skip_ledger.{os_name}.tests")
+    for leg_name, entry in raw.items():
+        if not isinstance(leg_name, str) or not isinstance(entry, dict):
+            raise LedgerError("skip_ledger entries must be objects keyed by leg")
+        skips[leg_name] = _int(entry.get("total"), f"skip_ledger.{leg_name}.total")
+        tests[leg_name] = _int(entry.get("tests"), f"skip_ledger.{leg_name}.tests")
         raw_files = entry.get("junit")
         if not isinstance(raw_files, list) or not all(isinstance(x, str) for x in raw_files):
-            raise LedgerError(f"skip_ledger.{os_name}.junit must be a list of file names")
+            raise LedgerError(f"skip_ledger.{leg_name}.junit must be a list of file names")
         if not raw_files:
-            raise LedgerError(f"skip_ledger.{os_name}.junit must name at least one file")
-        files[os_name] = list(raw_files)
+            raise LedgerError(f"skip_ledger.{leg_name}.junit must name at least one file")
+        files[leg_name] = list(raw_files)
     if not skips:
         raise LedgerError("skip_ledger has no entries")
     return skips, tests, files
@@ -96,20 +105,25 @@ def parse_junit(path: Path) -> tuple[int, int, int, int]:
     return tests, skipped, failures, errors
 
 
-def check(directory: Path, manifest: dict[str, object]) -> int:
-    skip_totals, test_totals, files = expected(manifest)
+def check(
+    directory: Path,
+    manifest: dict[str, object],
+    event: str = "pull_request",
+    summary: Path | None = None,
+) -> int:
+    skip_totals, test_totals, files = expected(manifest, event)
     missing: list[str] = []
     observed: dict[str, dict[str, int]] = defaultdict(
         lambda: {"tests": 0, "skipped": 0, "failures": 0, "errors": 0}
     )
-    for os_name, names in files.items():
+    for leg_name, names in files.items():
         for name in names:
             path = directory / name
             if not path.is_file():
                 missing.append(name)
                 continue
             tests, skipped, failures, errors = parse_junit(path)
-            row = observed[os_name]
+            row = observed[leg_name]
             row["tests"] += tests
             row["skipped"] += skipped
             row["failures"] += failures
@@ -118,37 +132,51 @@ def check(directory: Path, manifest: dict[str, object]) -> int:
     problems: list[str] = []
     if missing:
         problems.append("missing JUnit files: " + ", ".join(sorted(missing)))
-    print(f"{'os':<12} {'tests':>7} {'passed':>7} {'skipped':>8} {'fail':>5} {'error':>6}")
-    for os_name in sorted(skip_totals):
-        counts = observed.get(os_name)
+    print(f"{'leg':<20} {'tests':>7} {'passed':>7} {'skipped':>8} {'fail':>5} {'error':>6}")
+    summary_rows = [
+        f"### CI leg totals ({event})",
+        "",
+        "| Leg | Tests | Passed | Skipped | Failures | Errors |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for leg_name in sorted(skip_totals):
+        counts = observed.get(leg_name)
         if counts is None:
-            problems.append(f"{os_name}: no JUnit files observed")
+            problems.append(f"{leg_name}: no JUnit files observed")
+            summary_rows.append(f"| {leg_name} | - | - | - | - | - |")
             continue
         passed = counts["tests"] - counts["skipped"] - counts["failures"] - counts["errors"]
         print(
-            f"{os_name:<12} {counts['tests']:>7} {passed:>7} {counts['skipped']:>8} "
+            f"{leg_name:<20} {counts['tests']:>7} {passed:>7} {counts['skipped']:>8} "
             f"{counts['failures']:>5} {counts['errors']:>6}"
+        )
+        summary_rows.append(
+            f"| {leg_name} | {counts['tests']} | {passed} | {counts['skipped']} | "
+            f"{counts['failures']} | {counts['errors']} |"
         )
         if counts["failures"] or counts["errors"]:
             problems.append(
-                f"{os_name}: {counts['failures']} failures and {counts['errors']} errors in JUnit"
+                f"{leg_name}: {counts['failures']} failures and {counts['errors']} errors in JUnit"
             )
-        if counts["tests"] != test_totals[os_name]:
+        if counts["tests"] != test_totals[leg_name]:
             problems.append(
-                f"{os_name}: test total mismatch: {counts['tests']} tests, "
-                f"ledger says {test_totals[os_name]}"
+                f"{leg_name}: test total mismatch: {counts['tests']} tests, "
+                f"ledger says {test_totals[leg_name]}"
             )
-        if counts["skipped"] != skip_totals[os_name]:
+        if counts["skipped"] != skip_totals[leg_name]:
             problems.append(
-                f"{os_name}: skip total mismatch: {counts['skipped']} skipped, "
-                f"ledger says {skip_totals[os_name]}"
+                f"{leg_name}: skip total mismatch: {counts['skipped']} skipped, "
+                f"ledger says {skip_totals[leg_name]}"
             )
+    if summary is not None:
+        with summary.open("a", encoding="utf-8") as handle:
+            handle.write("\n".join(summary_rows) + "\n\n")
     if problems:
         print("skip ledger failed:", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
         return 1
-    print("ok: every OS matches its test and skip ledger")
+    print("ok: every leg matches its test and skip ledger")
     return 0
 
 
@@ -156,10 +184,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dir", type=Path, required=True, help="directory of JUnit XML files")
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
+    parser.add_argument(
+        "--event",
+        default="pull_request",
+        help="CI event whose legs are expected (pull_request, push, schedule, workflow_dispatch)",
+    )
+    parser.add_argument(
+        "--summary", type=Path, default=None, help="append a markdown per-leg table to this file"
+    )
     args = parser.parse_args(argv)
     try:
         manifest = load_manifest(args.manifest)
-        return check(args.dir, manifest)
+        return check(args.dir, manifest, args.event, args.summary)
     except LedgerError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

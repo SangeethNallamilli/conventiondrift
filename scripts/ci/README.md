@@ -60,7 +60,8 @@ conventiondrift's yaml import resolves under `_vendor/yaml/` and that no
 It runs `tests/bench/test_bench_near_cap.py -m "timing and not network" -rs`
 with `CD_BENCH=1` and `CD_BENCH_REQUIRE=1` and reads pytest's JUnit XML. The
 job fails if no test ran or any test was skipped. A near-cap set whose only
-problem is exactly one of its 5 runs over the 5 s limit is re-run once by
+problem is exactly one of its 5 runs over the ceiling (1.60x its same-run
+empty-ignore baseline, under a 10 s absolute guard) is re-run once by
 itself, and every run of that re-run must pass; any other failure, or a set
 that fails twice, fails the job. Limits and run counts stay in `tests/bench`.
 Standard library only.
