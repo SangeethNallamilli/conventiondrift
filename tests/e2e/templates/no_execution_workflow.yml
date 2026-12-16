@@ -1,0 +1,88 @@
+name: conventiondrift no-execution e2e
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+jobs:
+  conventiondrift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Start trusted local listener
+        run: |
+          cat > "$RUNNER_TEMP/cd-listener.py" <<'PY'
+          import sys
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          from pathlib import Path
+          root = Path(sys.argv[2])
+
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  with (root / "cd-e2e-n3-1-listener.log").open("a", encoding="utf-8") as handle:
+                      handle.write(self.path + "\n")
+                  self.send_response(200)
+                  self.end_headers()
+                  self.wfile.write(b"ok")
+
+              def log_message(self, *args):
+                  return
+
+          server = HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)
+          (root / "cd-e2e-n3-1-listener.ready").write_text("ready", encoding="utf-8")
+          server.serve_forever()
+          PY
+          rm -f "$RUNNER_TEMP/cd-e2e-n3-1-listener.log" "$RUNNER_TEMP/cd-e2e-n3-1-listener.ready" "$RUNNER_TEMP/cd-e2e-n3-1-sentinel"
+          python3 "$RUNNER_TEMP/cd-listener.py" {{PORT}} "$RUNNER_TEMP" >"$RUNNER_TEMP/cd-listener.out" 2>&1 &
+          echo $! > "$RUNNER_TEMP/cd-listener.pid"
+          for _ in $(seq 1 50); do
+            [ -f "$RUNNER_TEMP/cd-e2e-n3-1-listener.ready" ] && break
+            sleep 0.1
+          done
+          test -f "$RUNNER_TEMP/cd-e2e-n3-1-listener.ready"
+      - id: cd
+        uses: {{ACTION_REPO}}@{{ACTION_REF}}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Echo outputs and summary for e2e assertions
+        if: always()
+        env:
+          CD_OUTCOME: ${{ steps.cd.outcome }}
+          CD_OUTPUTS: ${{ toJSON(steps.cd.outputs) }}
+        run: |
+          echo "CD_E2E_OUTCOME=${CD_OUTCOME}"
+          echo "CD_E2E_OUTPUTS_BEGIN"
+          printf '%s\n' "${CD_OUTPUTS}"
+          echo "CD_E2E_OUTPUTS_END"
+          echo "CD_E2E_SUMMARY_BEGIN"
+          summary_file="$(ls -t "$RUNNER_TEMP"/_runner_file_commands/step_summary_* 2>/dev/null | grep -v -F "${GITHUB_STEP_SUMMARY##*/}" | grep -v -- '-scrubbed$' | head -1 || true)"
+          if [ -n "$summary_file" ]; then cat "$summary_file" || true; fi
+          echo ""
+          echo "CD_E2E_SUMMARY_END"
+      - name: Verify booby traps did not execute
+        if: always()
+        env:
+          CD_ACTION_OUTCOME: ${{ steps.cd.outcome }}
+        run: |
+          kill "$(cat "$RUNNER_TEMP/cd-listener.pid")" 2>/dev/null || true
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          sentinel = (root / "cd-e2e-n3-1-sentinel").exists()
+          log = root / "cd-e2e-n3-1-listener.log"
+          hits = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+          result = {
+              "sentinel_exists": sentinel,
+              "listener_hits": hits,
+              "outcome": os.environ.get("CD_ACTION_OUTCOME"),
+          }
+          print("CD_E2E_N3_1_BEGIN")
+          print(json.dumps(result, sort_keys=True))
+          print("CD_E2E_N3_1_END")
+          if sentinel or hits:
+              raise SystemExit(1)
+          PY

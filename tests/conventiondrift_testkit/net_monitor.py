@@ -1,7 +1,7 @@
 """In-process egress guard for the offline suite (CON-29).
 
-Autouse, fails closed. For every test that is not marked ``network`` it patches four Python socket
-entry points - ``socket.socket.connect``, ``socket.socket.connect_ex``,
+Autouse, fails closed. For every test that is not marked ``network`` or ``e2e_live`` it patches
+four Python socket entry points - ``socket.socket.connect``, ``socket.socket.connect_ex``,
 ``socket.create_connection`` and ``socket.getaddrinfo`` - and raises :class:`NetworkEscape` on any
 destination that is not local. An attempt is recorded before it is raised, so a test that catches
 the error still fails at teardown: swallowing an escape is not a way to pass.
@@ -14,9 +14,15 @@ Exempt, narrowly:
   ``localhost.localdomain`` - so a local test server (``tests/unit/test_github_transport.py``)
   and ``socketpair`` keep working;
 * the unspecified addresses ``0.0.0.0``/``::``, which only make sense for a local bind;
-* tests marked ``network`` (the existing marker), which skip the guard entirely. That is the one
-  exemption, it is per test, and it is what keeps ``pytest -m network`` able to reach the pinned
-  download. ``--strict-markers`` is already on, so no unknown marker can open it.
+* tests marked ``network`` (the existing marker), which skip the guard entirely. That is per test,
+  and it is what keeps ``pytest -m network`` able to reach the pinned download;
+* tests marked ``e2e_live``, the second explicit per-test exemption (CON-56 / CON-28 / T-038).
+  These are the live Set T sandbox drivers in ``tests/e2e``: they are opt-in only through explicit
+  live configuration (``CD_E2E_LIVE=1`` / ``CD_E2E_REQUIRE_LIVE=1``), are ignored by default CI,
+  and never run without the marker. When the sandbox is unconfigured they skip in
+  ``tests/e2e/conftest.py`` before any network call (or fail closed under
+  ``CD_E2E_REQUIRE_LIVE=1``). ``--strict-markers`` is already on, so no unknown marker can open
+  either exemption.
 
 **Boundary.** This is a Python-level guard over socket entry points, not a sandbox. It does not
 see egress from a subprocess, from ``ctypes``, through an already-open connection, or via
@@ -243,8 +249,11 @@ class NetworkGuard:
 
 @pytest.fixture(autouse=True)
 def network_guard(request: pytest.FixtureRequest) -> Iterator[NetworkGuard | None]:
-    """Block non-local egress for this test unless it is marked ``network`` (CON-29)."""
-    if request.node.get_closest_marker("network") is not None:
+    """Skip the guard for tests marked ``network`` or ``e2e_live`` (CON-29, CON-56)."""
+    if (
+        request.node.get_closest_marker("network") is not None
+        or request.node.get_closest_marker("e2e_live") is not None
+    ):
         yield None
         return
     guard = NetworkGuard(request.node.nodeid)
@@ -255,5 +264,5 @@ def network_guard(request: pytest.FixtureRequest) -> Iterator[NetworkGuard | Non
         pytest.fail(
             "network escape attempt(s) during an offline test: "
             + ", ".join(sorted(set(guard.attempts)))
-            + " (mark the test `network` only if the egress is the point of the test)"
+            + " (mark the test `network` or `e2e_live` only if the egress is intended)"
         )
