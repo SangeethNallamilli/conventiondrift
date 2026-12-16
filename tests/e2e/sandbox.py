@@ -481,9 +481,18 @@ class Sandbox:
             sha_by_key[spec.key] = sha
         base_sha = sha_by_key[plan.base_key]
         head_sha = sha_by_key[plan.head_key]
-        self.client.create_ref(repo, f"refs/heads/{base_branch}", base_sha)
         if persistent:
+            self.client.create_ref(repo, f"refs/heads/{base_branch}", base_sha)
             self._created_refs.append((repo, base_branch))
+        else:
+            try:
+                self.client.create_ref(repo, f"refs/heads/{base_branch}", base_sha)
+            except GitHubApiError as error:
+                # auto_init creates the default branch ref (for plans, "main"); replace its
+                # README commit with the fixture root commit so the base tree is fixture-only.
+                if error.status != 422:
+                    raise
+                self.client.update_ref(repo, f"refs/heads/{base_branch}", base_sha, force=True)
         self.client.create_ref(repo, f"refs/heads/{head_branch}", head_sha)
         if persistent:
             self._created_refs.append((repo, head_branch))

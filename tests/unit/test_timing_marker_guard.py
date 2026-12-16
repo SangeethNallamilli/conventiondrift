@@ -288,6 +288,15 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         "test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch": (
             "constructs Sandbox to seed refs through a fake client; no polling or wall-time budget"
         ),
+        "test_sandbox_seed_fixture_replaces_auto_init_branch_when_create_ref_returns_422": (
+            "uses a synchronous fake client and auto-init ref fallback only; no wall-time budget"
+        ),
+        "test_sandbox_seed_fixture_persistent_repo_keeps_random_refs_and_never_updates": (
+            "fake persistent-repo client only; random refs, no polling or wall-time budget"
+        ),
+        "test_sandbox_seed_fixture_persistent_repo_propagates_create_ref_422_without_fallback": (
+            "fake client raises 422 immediately; no fallback, polling or wall-time budget"
+        ),
         "test_sandbox_wait_for_new_pr_run_passes_event_and_approves_fork_run": (
             "fake run list is already completed on the first poll; no wall-time budget"
         ),

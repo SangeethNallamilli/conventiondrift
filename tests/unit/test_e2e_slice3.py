@@ -27,7 +27,7 @@ from e2e.checks import (
 )
 from e2e.client import GitHubClient
 from e2e.config import MATRIX_RUNNERS, SandboxConfig, SandboxConfigError
-from e2e.http import HttpResponse
+from e2e.http import GitHubApiError, HttpResponse
 from e2e.parsers import DriverError
 from e2e.plans import (
     CommitSpec,
@@ -199,6 +199,8 @@ class LifecycleClient:
         self.fail: set[str] = set()
         self.created: list[dict[str, Any]] = []
         self.git_refs: dict[str, tuple[str, str]] = {}
+        self.updated_refs: list[tuple[str, str, str, bool]] = []
+        self.create_ref_status: int | None = None
         self.pulls: list[dict[str, Any]] = []
         self.pr_client_pulls: list[dict[str, Any]] = []
         self.runs: list[dict[str, Any]] = []
@@ -220,7 +222,9 @@ class LifecycleClient:
     def create_repo(self, owner: str, name: str, **_: Any) -> dict[str, Any]:
         full = f"{owner}/{name}"
         self.created.append({"full_name": full})
-        return {"full_name": full}
+        # auto_init creates the default branch with an initial README commit.
+        self.git_refs[f"{full}:refs/heads/main"] = ("refs/heads/main", "0" * 40)
+        return {"full_name": full, "default_branch": "main"}
 
     def create_commit_with_files(
         self, repo: str, files: Any, message: str, *, parents: Any = (), **_: Any
@@ -261,8 +265,21 @@ class LifecycleClient:
         return f"{len(parents) + 1}" * 40
 
     def create_ref(self, repo: str, ref: str, sha: str) -> dict[str, Any]:
-        self.git_refs[f"{repo}:{ref}"] = (ref, sha)
-        return {"ref": ref, "object": {"sha": sha}}
+        full = ref if ref.startswith("refs/") else f"refs/{ref}"
+        if self.create_ref_status is not None:
+            raise GitHubApiError(self.create_ref_status, "POST", f"/repos/{repo}/git/refs", b"")
+        if f"{repo}:{full}" in self.git_refs:
+            raise GitHubApiError(422, "POST", f"/repos/{repo}/git/refs", b"already exists")
+        self.git_refs[f"{repo}:{full}"] = (full, sha)
+        return {"ref": full, "object": {"sha": sha}}
+
+    def update_ref(self, repo: str, ref: str, sha: str, *, force: bool = False) -> dict[str, Any]:
+        full = ref if ref.startswith("refs/") else f"refs/{ref}"
+        if f"{repo}:{full}" not in self.git_refs:
+            raise GitHubApiError(404, "PATCH", f"/repos/{repo}/git/refs/{full}", b"")
+        self.git_refs[f"{repo}:{full}"] = (full, sha)
+        self.updated_refs.append((repo, full, sha, force))
+        return {"ref": full, "object": {"sha": sha}}
 
     def create_pull_request(self, repo: str, **kwargs: Any) -> dict[str, Any]:
         self.pulls.append(kwargs)
@@ -402,6 +419,66 @@ def test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch() -
     assert seeded.head_branch == BRANCH_DOLLAR
     assert client.pulls == []
     assert f"{seeded.repo}:refs/heads/{BRANCH_DOLLAR}" in client.git_refs
+
+
+def test_sandbox_seed_fixture_replaces_auto_init_branch_when_create_ref_returns_422() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    seeded = sandbox.seed_fixture(
+        _tiny_plan(),
+        workflow_text="name: x\n",
+        head_branch_name="feature/auto-init",
+        create_pr=False,
+    )
+    assert seeded.created_repo is True
+    assert seeded.base_branch == "main"
+    assert seeded.base_sha == "1" * 40
+    assert client.updated_refs == [(seeded.repo, "refs/heads/main", seeded.base_sha, True)]
+    assert client.git_refs[f"{seeded.repo}:refs/heads/main"] == ("refs/heads/main", seeded.base_sha)
+    assert client.git_refs[f"{seeded.repo}:refs/heads/feature/auto-init"] == (
+        "refs/heads/feature/auto-init",
+        seeded.head_sha,
+    )
+
+
+def test_sandbox_seed_fixture_persistent_repo_keeps_random_refs_and_never_updates() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    seeded = sandbox.seed_fixture(
+        _tiny_plan(),
+        workflow_text="name: x\n",
+        existing_repo="acme/bot-repo",
+        slug="persistent",
+        create_pr=False,
+    )
+    assert seeded.created_repo is False
+    assert seeded.base_branch.startswith("e2e-base-")
+    assert seeded.head_branch.startswith("e2e-head-")
+    assert client.updated_refs == []
+    assert client.git_refs[f"{seeded.repo}:refs/heads/{seeded.base_branch}"] == (
+        f"refs/heads/{seeded.base_branch}",
+        seeded.base_sha,
+    )
+    assert client.git_refs[f"{seeded.repo}:refs/heads/{seeded.head_branch}"] == (
+        f"refs/heads/{seeded.head_branch}",
+        seeded.head_sha,
+    )
+
+
+def test_sandbox_seed_fixture_persistent_repo_propagates_create_ref_422_without_fallback() -> None:
+    client = LifecycleClient()
+    client.create_ref_status = 422
+    sandbox = _lifecycle_sandbox(client)
+    with pytest.raises(GitHubApiError) as caught:
+        sandbox.seed_fixture(
+            _tiny_plan(),
+            workflow_text="name: x\n",
+            existing_repo="acme/bot-repo",
+            slug="persistent-422",
+            create_pr=False,
+        )
+    assert caught.value.status == 422
+    assert client.updated_refs == []
 
 
 def test_sandbox_wait_for_new_pr_run_passes_event_and_approves_fork_run() -> None:

@@ -297,7 +297,10 @@ def test_urllib_transport_returns_redirect_without_contacting_target_or_leaking_
             request = HttpRequest(
                 method="GET",
                 url=f"{start_url}/logs",
-                headers={"Accept": "application/octet-stream", "Authorization": f"Bearer {TOKEN}"},
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {TOKEN}",
+                },
             )
             response = UrllibTokenTransport().send(request)
             assert response.status == 302
@@ -375,6 +378,19 @@ def test_create_repo_uses_org_or_user_endpoint_by_owner_type() -> None:
         "/user/repos",
     ]
     assert json.loads(posts[0].body or b"{}")["private"] is False
+
+
+def test_create_repo_requests_auto_init_true_for_git_data_seeding() -> None:
+    def handler(request: HttpRequest) -> HttpResponse:
+        if request.url.endswith("/users/acme"):
+            return _json({"login": "acme", "type": "Organization"})
+        return _json({"full_name": "acme/demo", "default_branch": "main"}, status=201)
+
+    client, transport = _client(handler)
+    client.create_repo("acme", "demo")
+    posts = [request for request in transport.requests if request.method == "POST"]
+    assert len(posts) == 1
+    assert json.loads(posts[0].body or b"{}")["auto_init"] is True
 
 
 def test_create_commit_with_files_uploads_blobs_tree_and_commit_in_order() -> None:
@@ -474,10 +490,25 @@ def test_job_log_follows_redirect_without_authorization_and_artifact_download_ex
     transport.external_response = HttpResponse(200, {}, zip_buffer.getvalue())
     files = client.download_artifact(REPO, 10, {"id": 9, "name": "art"}, tmp_path / "out")
     assert [path.name for path in files] == ["egress-result.json"]
+    assert [request.url.split("api.github.com", 1)[1] for request in transport.requests] == [
+        "/repos/acme/e2e-fixture/actions/jobs/5/logs",
+        "/repos/acme/e2e-fixture/actions/artifacts/9/zip",
+    ]
+    assert all(
+        request.headers.get("Accept") == "application/vnd.github+json"
+        for request in transport.requests
+    )
     assert all(
         request.headers.get("Authorization") == f"Bearer {TOKEN}" for request in transport.requests
     )
     assert transport.external == ["https://signed.example/logs", "https://signed.example/zip"]
+
+
+def test_job_log_direct_200_uses_json_accept_without_external_fetch() -> None:
+    client, transport = _client(lambda request: HttpResponse(200, {}, b"direct log bytes"))
+    assert client.get_job_log(REPO, 8) == "direct log bytes"
+    assert transport.requests[0].headers.get("Accept") == "application/vnd.github+json"
+    assert transport.external == []
 
 
 # --------------------------------------------------------------------------- parsers
