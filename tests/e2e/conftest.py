@@ -1,4 +1,4 @@
-"""Pytest fixtures for the Set T sandbox drivers (CON-56 slices 1-2).
+"""Pytest fixtures for the Set T sandbox drivers (CON-56 slices 1-3).
 
 The autouse guard skips every ``e2e_live`` test unless explicit live mode and the sandbox
 variables are present. Default CI ignores ``tests/e2e``; running ``pytest tests/e2e`` locally
@@ -53,4 +53,7 @@ def live_sandbox(sandbox_config: SandboxConfig) -> Iterator[Sandbox]:
     if reason is not None:
         pytest.skip(reason)
     sandbox = Sandbox.from_config(sandbox_config)
-    yield sandbox
+    try:
+        yield sandbox
+    finally:
+        sandbox.cleanup_created_repos()

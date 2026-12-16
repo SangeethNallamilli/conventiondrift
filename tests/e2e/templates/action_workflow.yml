@@ -11,6 +11,8 @@ jobs:
           fetch-depth: {{FETCH_DEPTH}}
       - id: cd
         uses: {{ACTION_REPO}}@{{ACTION_REF}}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 {{INPUTS_BLOCK}}
       - name: Echo outputs and summary for e2e assertions
         if: always()

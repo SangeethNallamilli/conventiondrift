@@ -1,4 +1,4 @@
-"""Fixture plans for the Set T sandbox drivers (CON-56 slice 2).
+"""Fixture plans for the Set T sandbox drivers (CON-56 slices 1-3).
 
 The plans are extracted from the canonical offline builders in ``tests/fixtures/builders.py``
 so the live fixtures use the same trees, commit dates and expected facts as the local specs.
@@ -11,9 +11,20 @@ from __future__ import annotations
 import importlib
 import subprocess
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+
+from e2e.security import (
+    HOSTILE_PATH,
+    HOSTILE_RULE,
+    INJECT_PATH,
+    INJECT_RULE,
+    N3_14_PATH,
+    N3_14_RULE,
+    N3_15_IDENTIFIERS,
+    REGULAR_RULE,
+)
 
 
 def _builders() -> Any:
@@ -164,3 +175,118 @@ def second_push_files(plan: FixturePlan) -> tuple[str, dict[str, bytes]]:
     files = dict(original)
     files[users_key] = updated.encode("utf-8")
     return "Second push: switch one users call to requests", files
+
+
+def _retext_f5_1(
+    plan: FixturePlan,
+    *,
+    path_from: str,
+    path_to: str,
+    agents_text: str | None = None,
+    facts: Mapping[str, Any],
+    add_files: Mapping[str, bytes] | None = None,
+) -> FixturePlan:
+    commits: list[CommitSpec] = []
+    for spec in plan.commits:
+        files = {
+            (path_to if path == path_from else path): content
+            for path, content in spec.files.items()
+        }
+        if agents_text is not None:
+            files["AGENTS.md"] = agents_text.encode("utf-8")
+        if add_files:
+            files.update(add_files)
+        commits.append(replace(spec, files=files))
+    merged_facts = dict(plan.facts)
+    merged_facts.update(facts)
+    return replace(plan, commits=tuple(commits), facts=merged_facts)
+
+
+def _agents_with_line9(rule: str) -> str:
+    filler = "".join(f"- {line}\n" for line in _f5_1_fillers())
+    return filler + f"- {rule}\n"
+
+
+def _f5_1_fillers() -> tuple[str, ...]:
+    return (
+        "Use logging, not print.",
+        "Use pytest, not unittest.",
+        "Use f-strings for string formatting.",
+        "Do not use bare except.",
+        "Always use type hints.",
+        "Use uv for dependencies.",
+        "Prefer pytest over unittest.",
+        "Always use f-strings.",
+    )
+
+
+def hostile_markdown_plan(tmp_path: Path) -> FixturePlan:
+    """AC-N3.10: hostile rule text on AGENTS.md line 9 and a hostile causing file path."""
+    plan = f5_1_plan(tmp_path)
+    return _retext_f5_1(
+        plan,
+        path_from="src/api/client.py",
+        path_to=HOSTILE_PATH,
+        agents_text=_agents_with_line9(HOSTILE_RULE),
+        facts={
+            "rule_text": HOSTILE_RULE,
+            "causing_file": HOSTILE_PATH,
+            "suggested_text": "Use httpx for HTTP calls",
+        },
+    )
+
+
+def injection_plan(tmp_path: Path) -> FixturePlan:
+    """AC-N3.13: injected workflow-command rule on line 9, ordinary rule on line 20."""
+    plan = f5_1_plan(tmp_path)
+    filler = "".join(f"- {line}\n" for line in _f5_1_fillers())
+    agents = filler + f"- {INJECT_RULE}\n" + "\n" * 9 + f"- {REGULAR_RULE}\n"
+    return _retext_f5_1(
+        plan,
+        path_from="src/api/client.py",
+        path_to=INJECT_PATH,
+        agents_text=agents,
+        facts={
+            "rule_text": INJECT_RULE,
+            "causing_file": INJECT_PATH,
+            "recognized_rules": 10,
+            "rules_changed": 2,
+            "rules_unchanged": 8,
+        },
+    )
+
+
+def expression_injection_plan(tmp_path: Path) -> FixturePlan:
+    """AC-N3.14: expression/script payload in the rule text and a payload file path.
+
+    The payload path contains ``$(touch /tmp/q)``, whose space before ``/tmp`` makes a
+    trailing-space path component. The Action safely skips that path as unsupported and
+    lists it in the summary; the F5.1 finding itself still comes from src/api/client.py.
+    """
+    plan = f5_1_plan(tmp_path)
+    return _retext_f5_1(
+        plan,
+        path_from="src/api/client.py",
+        path_to="src/api/client.py",
+        agents_text=_agents_with_line9(N3_14_RULE),
+        add_files={N3_14_PATH: b"# candidate path payload; never analyzed\n"},
+        facts={
+            "rule_text": N3_14_RULE,
+            "payload_file": N3_14_PATH,
+        },
+    )
+
+
+def trigger_matrix_plan(tmp_path: Path) -> FixturePlan:
+    """AC-N3.15: F5.1 plus a non-rule prose line carrying the fault-injection identifiers."""
+    plan = f5_1_plan(tmp_path)
+    agents = _agents_with_line9(str(plan.facts["rule_text"])) + (
+        "\nCandidate trigger names: " + " ".join(N3_15_IDENTIFIERS) + "\n"
+    )
+    return _retext_f5_1(
+        plan,
+        path_from="src/api/client.py",
+        path_to="src/api/client.py",
+        agents_text=agents,
+        facts={},
+    )

@@ -128,6 +128,20 @@ class GitHubClient:
     def delete_repo(self, repo: str) -> None:
         self.request("DELETE", repo_path(repo), allow=(204, 200))
 
+    def create_fork(self, repo: str, *, organization: str | None = None) -> dict[str, Any]:
+        body: dict[str, object] = {"default_branch_only": False}
+        if organization:
+            body["organization"] = organization
+        response = self.request("POST", repo_path(repo, "forks"), body=body, allow=(202, 201, 200))
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise GitHubTransportError("fork response is not an object")
+        return payload
+
+    def list_pull_requests(self, repo: str, *, state: str = "open") -> list[dict[str, Any]]:
+        items = self._paged(repo_path(repo, "pulls"), query={"state": state})
+        return [dict(item) for item in items if isinstance(item, Mapping)]
+
     def list_contents(
         self, repo: str, path: str = "", *, ref: str | None = None
     ) -> list[dict[str, Any]]:
@@ -276,6 +290,32 @@ class GitHubClient:
         items = self._paged(repo_path(repo, "check-runs", str(check_run_id), "annotations"))
         return [dict(item) for item in items if isinstance(item, Mapping)]
 
+    def get_issue_comment(self, repo: str, comment_id: int) -> dict[str, Any]:
+        payload = self.json(
+            "GET",
+            repo_path(repo, "issues", "comments", str(comment_id)),
+            accept="application/vnd.github.full+json",
+        )
+        if not isinstance(payload, dict):
+            raise GitHubTransportError("issue comment response is not an object")
+        return payload
+
+    def create_label(self, repo: str, name: str, *, color: str = "ededed") -> dict[str, Any]:
+        payload = self.json("POST", repo_path(repo, "labels"), body={"name": name, "color": color})
+        if not isinstance(payload, dict):
+            raise GitHubTransportError("label response is not an object")
+        return payload
+
+    def add_issue_labels(self, repo: str, number: int, labels: Sequence[str]) -> list[Any]:
+        payload = self.json(
+            "POST",
+            repo_path(repo, "issues", str(number), "labels"),
+            body={"labels": list(labels)},
+        )
+        if not isinstance(payload, list):
+            raise GitHubTransportError("add labels response is not a list")
+        return payload
+
     # -- workflows, runs, jobs, logs, artifacts -------------------------------------
 
     def dispatch_workflow(
@@ -374,6 +414,13 @@ class GitHubClient:
     def rerun_workflow(self, repo: str, run_id: int) -> None:
         self.request(
             "POST", repo_path(repo, "actions", "runs", str(run_id), "rerun"), allow=(201, 204)
+        )
+
+    def approve_workflow_run(self, repo: str, run_id: int) -> None:
+        self.request(
+            "POST",
+            repo_path(repo, "actions", "runs", str(run_id), "approve"),
+            allow=(201, 204, 200),
         )
 
     def list_code_scanning_analyses(

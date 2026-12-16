@@ -607,14 +607,15 @@ def test_real_manifest_declares_the_legs_each_event_runs() -> None:
     # Test totals vary by Python version because test_safefs parametrizes a codec
     # test over encodings.aliases, which differs between CPython releases. These are
     # the counts measured on workflow_dispatch run 49703275702 (same on all three OS),
-    # plus the 44 offline tests added by CON-56: 32 in test_e2e_framework.py, 11 in
-    # test_e2e_drivers.py and the manifest exclusion guard in test_ci_gate_checkers.py.
+    # plus the 63 offline tests added by CON-56: 32 in test_e2e_framework.py, 11 in
+    # test_e2e_drivers.py, 19 in test_e2e_slice3.py and the manifest exclusion guard in
+    # test_ci_gate_checkers.py.
     tests_by_python = {
-        "3.11": 11443,
-        "3.12": 11443,
-        "3.13": 11452,
-        "3.14": 11459,
-        "3.15": 11516,
+        "3.11": 11462,
+        "3.12": 11462,
+        "3.13": 11471,
+        "3.14": 11478,
+        "3.15": 11535,
     }
     for leg in events["pull_request"]:
         assert legs[leg]["tests"] == tests_by_python["3.11"], leg

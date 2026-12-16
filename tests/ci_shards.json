@@ -31,7 +31,7 @@
         "junit-ubuntu-traced-all.xml",
         "junit-ubuntu-untraced.xml"
       ],
-      "tests": 11443,
+      "tests": 11462,
       "os": "ubuntu",
       "python": "3.11"
     },
@@ -45,7 +45,7 @@
         "junit-windows-traced-b.xml",
         "junit-windows-untraced.xml"
       ],
-      "tests": 11443,
+      "tests": 11462,
       "os": "windows",
       "python": "3.11"
     },
@@ -58,7 +58,7 @@
         "junit-macos-traced-all.xml",
         "junit-macos-untraced.xml"
       ],
-      "tests": 11443,
+      "tests": 11462,
       "os": "macos",
       "python": "3.11"
     },
@@ -68,13 +68,13 @@
         "junit-git-minimum-a.xml",
         "junit-git-minimum-b.xml"
       ],
-      "tests": 11443,
+      "tests": 11462,
       "os": "linux",
       "python": "3.12",
       "git_version": "2.30.9"
     },
     "serial-ubuntu-3.11": {
-      "tests": 11443,
+      "tests": 11462,
       "total": 43,
       "junit": [
         "junit-serial-ubuntu-3.11-timing.xml",
@@ -84,7 +84,7 @@
       "python": "3.11"
     },
     "serial-ubuntu-3.12": {
-      "tests": 11443,
+      "tests": 11462,
       "total": 42,
       "junit": [
         "junit-serial-ubuntu-3.12-timing.xml",
@@ -94,7 +94,7 @@
       "python": "3.12"
     },
     "serial-ubuntu-3.13": {
-      "tests": 11452,
+      "tests": 11471,
       "total": 39,
       "junit": [
         "junit-serial-ubuntu-3.13-timing.xml",
@@ -104,7 +104,7 @@
       "python": "3.13"
     },
     "serial-ubuntu-3.14": {
-      "tests": 11459,
+      "tests": 11478,
       "total": 39,
       "junit": [
         "junit-serial-ubuntu-3.14-timing.xml",
@@ -114,7 +114,7 @@
       "python": "3.14"
     },
     "serial-ubuntu-3.15": {
-      "tests": 11516,
+      "tests": 11535,
       "total": 39,
       "junit": [
         "junit-serial-ubuntu-3.15-timing.xml",
@@ -124,7 +124,7 @@
       "python": "3.15"
     },
     "serial-windows-3.11": {
-      "tests": 11443,
+      "tests": 11462,
       "total": 222,
       "junit": [
         "junit-serial-windows-3.11-timing.xml",
@@ -134,7 +134,7 @@
       "python": "3.11"
     },
     "serial-windows-3.12": {
-      "tests": 11443,
+      "tests": 11462,
       "total": 221,
       "junit": [
         "junit-serial-windows-3.12-timing.xml",
@@ -144,7 +144,7 @@
       "python": "3.12"
     },
     "serial-windows-3.13": {
-      "tests": 11452,
+      "tests": 11471,
       "total": 218,
       "junit": [
         "junit-serial-windows-3.13-timing.xml",
@@ -154,7 +154,7 @@
       "python": "3.13"
     },
     "serial-windows-3.14": {
-      "tests": 11459,
+      "tests": 11478,
       "total": 218,
       "junit": [
         "junit-serial-windows-3.14-timing.xml",
@@ -164,7 +164,7 @@
       "python": "3.14"
     },
     "serial-windows-3.15": {
-      "tests": 11516,
+      "tests": 11535,
       "total": 218,
       "junit": [
         "junit-serial-windows-3.15-timing.xml",
@@ -174,7 +174,7 @@
       "python": "3.15"
     },
     "serial-macos-3.11": {
-      "tests": 11443,
+      "tests": 11462,
       "total": 50,
       "junit": [
         "junit-serial-macos-3.11-timing.xml",
@@ -184,7 +184,7 @@
       "python": "3.11"
     },
     "serial-macos-3.12": {
-      "tests": 11443,
+      "tests": 11462,
       "total": 49,
       "junit": [
         "junit-serial-macos-3.12-timing.xml",
@@ -194,7 +194,7 @@
       "python": "3.12"
     },
     "serial-macos-3.13": {
-      "tests": 11452,
+      "tests": 11471,
       "total": 46,
       "junit": [
         "junit-serial-macos-3.13-timing.xml",
@@ -204,7 +204,7 @@
       "python": "3.13"
     },
     "serial-macos-3.14": {
-      "tests": 11459,
+      "tests": 11478,
       "total": 46,
       "junit": [
         "junit-serial-macos-3.14-timing.xml",
@@ -214,7 +214,7 @@
       "python": "3.14"
     },
     "serial-macos-3.15": {
-      "tests": 11516,
+      "tests": 11535,
       "total": 46,
       "junit": [
         "junit-serial-macos-3.15-timing.xml",
@@ -224,7 +224,7 @@
       "python": "3.15"
     },
     "git-minimum-all": {
-      "tests": 11443,
+      "tests": 11462,
       "total": 59,
       "junit": [
         "junit-git-minimum-all.xml"

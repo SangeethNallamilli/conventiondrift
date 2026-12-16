@@ -1,4 +1,4 @@
-"""Render the workflow templates used by the sandbox drivers (CON-56 slices 1-2)."""
+"""Render the workflow templates used by the sandbox drivers (CON-56 slices 1-3)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
+
+from e2e.security import N3_1_PORT
 
 TEMPLATES_DIR: Final = Path(__file__).resolve().parent / "templates"
 _PLACEHOLDER: Final = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
@@ -92,6 +94,86 @@ def render_egress_workflow(*, action_repo: str, action_ref: str) -> str:
     return render_template(
         "egress_audit.yml", {"ACTION_REPO": action_repo, "ACTION_REF": action_ref}
     )
+
+
+def _action_values(action_repo: str, action_ref: str, **extra: str) -> dict[str, str]:
+    return {"ACTION_REPO": action_repo, "ACTION_REF": action_ref, **extra}
+
+
+def render_prt_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template("prt_workflow.yml", _action_values(action_repo, action_ref))
+
+
+def render_no_execution_workflow(
+    *, action_repo: str, action_ref: str, port: int = N3_1_PORT
+) -> str:
+    return render_template(
+        "no_execution_workflow.yml", _action_values(action_repo, action_ref, PORT=str(port))
+    )
+
+
+def render_artifact_action_workflow(
+    *,
+    action_repo: str,
+    action_ref: str,
+    runner: str = "ubuntu-latest",
+    permissions: Mapping[str, str] | None = None,
+    inputs: Mapping[str, object] | None = None,
+    artifact_name: str = "cd-e2e-artifacts",
+) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", artifact_name):
+        raise TemplateError(f"invalid artifact name: {artifact_name!r}")
+    return render_template(
+        "artifact_action_workflow.yml",
+        _action_values(
+            action_repo,
+            action_ref,
+            RUNNER=runner,
+            PERMISSIONS_LINES=_permissions_lines(
+                MIN_PERMISSIONS if permissions is None else permissions
+            ),
+            INPUTS_BLOCK=_inputs_block(inputs),
+            ARTIFACT_NAME=artifact_name,
+        ),
+    )
+
+
+def render_injection_command_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template(
+        "injection_command_workflow.yml", _action_values(action_repo, action_ref)
+    )
+
+
+def render_injection_n314_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template("injection_n314_workflow.yml", _action_values(action_repo, action_ref))
+
+
+def render_shadow_package_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template("shadow_package_workflow.yml", _action_values(action_repo, action_ref))
+
+
+def render_labeled_action_workflow(
+    *,
+    action_repo: str,
+    action_ref: str,
+    permissions: Mapping[str, str] | None = None,
+    inputs: Mapping[str, object] | None = None,
+) -> str:
+    return render_template(
+        "labeled_action_workflow.yml",
+        _action_values(
+            action_repo,
+            action_ref,
+            PERMISSIONS_LINES=_permissions_lines(
+                MIN_PERMISSIONS if permissions is None else permissions
+            ),
+            INPUTS_BLOCK=_inputs_block(inputs),
+        ),
+    )
+
+
+def render_trigger_matrix_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template("trigger_matrix_workflow.yml", _action_values(action_repo, action_ref))
 
 
 def egress_audit_script() -> str:
