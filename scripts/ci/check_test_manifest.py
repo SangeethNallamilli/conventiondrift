@@ -13,6 +13,11 @@ non-network collection with no duplicate test ID.
 
 This is a CI guard rail (CON-86), not a test: it runs in the ``lint`` job so a missing or
 duplicated shard fails before any runner spends time on the suite.
+
+``tests/e2e`` (the live Set T sandbox drivers, CON-56) is not part of the default CI suite:
+it is excluded from :func:`all_test_files` and every collection here passes
+``--ignore=tests/e2e``, matching the default CI pytest invocations. The live suite has its
+own explicit invocation.
 """
 
 from __future__ import annotations
@@ -26,6 +31,8 @@ from typing import Final
 
 REPO: Final = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST: Final = REPO / "tests" / "ci_shards.json"
+E2E_DIR: Final = (REPO / "tests" / "e2e").resolve()
+IGNORE_ARGS: Final = ("--ignore=tests/e2e",)
 MARKER_TRACED: Final = "not network and not timing"
 MARKER_TIMING: Final = "timing and not network"
 MARKER_FULL: Final = "not network"
@@ -66,9 +73,13 @@ def _split(data: dict[str, object], name: str) -> dict[str, tuple[str, ...]]:
 
 
 def all_test_files() -> tuple[str, ...]:
-    """Every ``test_*.py`` under ``tests``, as repo-relative POSIX paths."""
+    """Every ``test_*.py`` under ``tests`` except the live ``tests/e2e`` suite."""
     return tuple(
-        sorted(path.relative_to(REPO).as_posix() for path in (REPO / "tests").rglob("test_*.py"))
+        sorted(
+            path.relative_to(REPO).as_posix()
+            for path in (REPO / "tests").rglob("test_*.py")
+            if not path.resolve().is_relative_to(E2E_DIR)
+        )
     )
 
 
@@ -135,6 +146,7 @@ def _collect(arguments: list[str]) -> set[str]:
         "-m",
         "pytest",
         *arguments,
+        *IGNORE_ARGS,
         "--collect-only",
         "-q",
         "--disable-warnings",

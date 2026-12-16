@@ -224,10 +224,10 @@ jobs:
         run: |
           python3 scripts/ci/install_pinned_pip.py
           python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt -r requirements/dev.txt
-      - name: mypy --strict src, tests/unit, tests/conventiondrift_testkit, and scripts/ci (D-TL-21, D-TL-94, CON-29)
+      - name: mypy --strict src, tests/unit, tests/conventiondrift_testkit, tests/e2e, and scripts/ci (D-TL-21, D-TL-94, CON-29, CON-56)
         env:
           MYPYPATH: src
-        run: mypy --strict src entry tests/unit tests/conventiondrift_testkit scripts/ci
+        run: mypy --strict src entry tests/unit tests/conventiondrift_testkit tests/e2e scripts/ci
 
 
   # ---------------------------------------------------------------------------
@@ -354,7 +354,7 @@ jobs:
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
-          python -m pytest tests -m "timing and not network" -rs \
+          python -m pytest tests --ignore=tests/e2e -m "timing and not network" -rs \
             --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 \
             --junitxml="${RUNNER_TEMP}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing.xml"
       - name: Upload timing JUnit XML
@@ -370,7 +370,7 @@ jobs:
         run: |
           python -c "import pathlib, sysconfig; pathlib.Path(sysconfig.get_path('purelib')).joinpath('coverage_startup.pth').write_text('import coverage; coverage.process_startup()\\n')"
           export COVERAGE_PROCESS_START="${PWD}/pyproject.toml"
-          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-traced.xml"
+          python -m coverage run --parallel-mode -m pytest tests --ignore=tests/e2e -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-traced.xml"
           python -m coverage combine
           python -m coverage json -o coverage.json
           python -m coverage report --show-missing
@@ -478,7 +478,7 @@ jobs:
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
-          python -m pytest tests -m "timing and not network" -rs \
+          python -m pytest tests --ignore=tests/e2e -m "timing and not network" -rs \
             --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 \
             --junitxml="${RUNNER_TEMP}/junit-serial-macos-${{ matrix.python-version }}-timing.xml"
       - name: Upload timing JUnit XML
@@ -494,7 +494,7 @@ jobs:
         run: |
           python -c "import pathlib, sysconfig; pathlib.Path(sysconfig.get_path('purelib')).joinpath('coverage_startup.pth').write_text('import coverage; coverage.process_startup()\\n')"
           export COVERAGE_PROCESS_START="${PWD}/pyproject.toml"
-          python -m coverage run --parallel-mode -m pytest tests -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-serial-macos-${{ matrix.python-version }}-traced.xml"
+          python -m coverage run --parallel-mode -m pytest tests --ignore=tests/e2e -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-serial-macos-${{ matrix.python-version }}-traced.xml"
           python -m coverage combine
           python -m coverage json -o coverage.json
           python -m coverage report --show-missing
@@ -614,7 +614,7 @@ jobs:
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
-          python -m pytest tests -m "timing and not network" -rs \
+          python -m pytest tests --ignore=tests/e2e -m "timing and not network" -rs \
             --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 \
             --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-timing.xml"
       - name: Upload JUnit XML
@@ -646,7 +646,7 @@ jobs:
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
-          python -m pytest tests -m "timing and not network" -rs \
+          python -m pytest tests --ignore=tests/e2e -m "timing and not network" -rs \
             --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 \
             --junitxml="${RUNNER_TEMP}/junit-macos-timing.xml"
       - name: Upload JUnit XML
@@ -687,7 +687,7 @@ jobs:
         run: |
           unset COVERAGE_PROCESS_START
           files=$(python scripts/ci/check_test_manifest.py --paths --group coverage-free)
-          python -m pytest $files -m "not network and not timing" -rs \
+          python -m pytest $files --ignore=tests/e2e -m "not network and not timing" -rs \
             --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 \
             --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-untraced.xml"
       - name: Upload JUnit XML
@@ -736,7 +736,7 @@ jobs:
           # group, not a sibling, delivered its payload: .coverage.<group>.<host>.<pid>.<random>.
           export COVERAGE_FILE=".coverage.${{ matrix.group }}"
           files=$(python scripts/ci/check_test_manifest.py --paths --group "traced-${{ matrix.group }}")
-          python -m coverage run --parallel-mode -m pytest $files -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml"
+          python -m coverage run --parallel-mode -m pytest $files --ignore=tests/e2e -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml"
           python - <<'PY'
           import json, pathlib
           pathlib.Path("coverage-shard-${{ matrix.group }}.json").write_text(
@@ -888,7 +888,7 @@ jobs:
       # tests/release is on main (#12). test_vendor_manifest is marked network
       # and fetches the pinned sdist; this job has network.
       - name: Network vendor checks (pytest -m network tests/release)
-        run: python -m pytest -m network tests/release --hypothesis-seed="${HYPOTHESIS_SEED}"
+        run: python -m pytest --ignore=tests/e2e -m network tests/release --hypothesis-seed="${HYPOTHESIS_SEED}"
 
   secret-scan:
     name: secret-scan
@@ -987,7 +987,7 @@ jobs:
       - name: pytest against the minimum Git (one fixed half)
         run: |
           files=$(python scripts/ci/check_test_manifest.py --paths --group "git-${{ matrix.half }}")
-          python -m pytest $files --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-git-minimum-${{ matrix.half }}.xml"
+          python -m pytest $files --ignore=tests/e2e --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-git-minimum-${{ matrix.half }}.xml"
       - name: Upload JUnit XML
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

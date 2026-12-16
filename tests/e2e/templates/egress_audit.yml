@@ -1,0 +1,41 @@
+name: conventiondrift egress audit
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+jobs:
+  egress:
+    name: egress (${{ matrix.egress_mode }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        egress_mode: [open, blocked]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: {{ACTION_REPO}}
+          ref: {{ACTION_REF}}
+          path: .cd-action
+          fetch-depth: 1
+      - name: Run conventiondrift with egress audit (${{ matrix.egress_mode }})
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CD_EGRESS_MODE: ${{ matrix.egress_mode }}
+          CD_EGRESS_ALLOWED_HOSTS: api.github.com
+        run: |
+          cp tools/egress_audit.py.txt "$RUNNER_TEMP/egress_audit.py"
+          python "$RUNNER_TEMP/egress_audit.py" \
+            --mode "$CD_EGRESS_MODE" \
+            --action-path "$PWD/.cd-action" \
+            --result "$RUNNER_TEMP/egress-result.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: egress-audit-${{ matrix.egress_mode }}
+          path: ${{ runner.temp }}/egress-result.json
+          if-no-files-found: error

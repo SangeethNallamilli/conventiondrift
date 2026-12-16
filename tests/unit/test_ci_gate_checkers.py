@@ -120,6 +120,16 @@ def test_manifest_paths_prints_existing_files() -> None:
     assert tm.main(["--paths", "--group", "traced-a"]) == 0
 
 
+def test_manifest_excludes_live_e2e_drivers_from_default_groups() -> None:
+    """CON-56: tests/e2e drivers are live-only and never join the default CI shards."""
+    assert (REPO / "tests" / "e2e" / "test_sandbox_setup.py").is_file()
+    every = set(tm.all_test_files())
+    assert every and not any(path.startswith("tests/e2e/") for path in every)
+    groups = tm.resolve_groups(tm.load_manifest(MANIFEST))
+    for group, files in groups.items():
+        assert not any(path.startswith("tests/e2e/") for path in files), group
+
+
 def test_manifest_catch_all_is_complete_and_disjoint() -> None:
     groups = tm.resolve_groups(tm.load_manifest(MANIFEST))
     every = set(tm.all_test_files())

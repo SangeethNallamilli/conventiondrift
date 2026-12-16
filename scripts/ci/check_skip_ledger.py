@@ -3,9 +3,10 @@
 
 Each test job writes JUnit XML; the ``cli-matrix`` job downloads them all and sums the
 counts per leg for the event that ran. The expected numbers in ``tests/ci_shards.json``
-are pinned to this tree: the pull_request legs (Python 3.11) execute 11399 tests, the
-serial legs execute a per-Python-version total (11399 on 3.11 and 3.12, 11408 on 3.13,
-11415 on 3.14, 11472 on 3.15, measured on workflow_dispatch run 49703275702), the
+are pinned to this tree: the pull_request legs (Python 3.11) execute 11440 tests, the
+serial legs execute a per-Python-version total (11440 on 3.11 and 3.12, 11449 on 3.13,
+11456 on 3.14, 11513 on 3.15: the totals measured on workflow_dispatch run 49703275702 plus
+the 41 offline sandbox-driver tests added by CON-56), the
 pull_request legs have the measured skips ubuntu 43, Windows 222, macOS 50 and
 git-minimum 59, and the serial matrix pins each Python version's skip total. The
 per-version total varies because ``tests/unit/test_safefs.py`` parametrizes

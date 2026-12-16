@@ -606,13 +606,14 @@ def test_real_manifest_declares_the_legs_each_event_runs() -> None:
     assert legs["git-minimum-all"]["total"] == 59
     # Test totals vary by Python version because test_safefs parametrizes a codec
     # test over encodings.aliases, which differs between CPython releases. These are
-    # the counts measured on workflow_dispatch run 49703275702 (same on all three OS).
+    # the counts measured on workflow_dispatch run 49703275702 (same on all three OS),
+    # plus the 41 offline sandbox-driver unit tests added by CON-56 (same on every OS).
     tests_by_python = {
-        "3.11": 11399,
-        "3.12": 11399,
-        "3.13": 11408,
-        "3.14": 11415,
-        "3.15": 11472,
+        "3.11": 11440,
+        "3.12": 11440,
+        "3.13": 11449,
+        "3.14": 11456,
+        "3.15": 11513,
     }
     for leg in events["pull_request"]:
         assert legs[leg]["tests"] == tests_by_python["3.11"], leg
