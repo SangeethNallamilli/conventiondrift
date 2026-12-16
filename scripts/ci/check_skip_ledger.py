@@ -13,7 +13,10 @@ per-version total varies because ``tests/unit/test_safefs.py`` parametrizes
 ``encodings.aliases`` set, whose entries differ between CPython versions; that is a test
 input, not a skipped or missing test. Run 49703275702's recorded ``cli-matrix`` job was
 red only because it ran the old constant pin before this manifest merged; the new pins
-replay green on that run's own artifacts. ``events`` in the manifest names the
+replay green on that run's own artifacts. The pins track the runner patch versions of
+that run (ubuntu 3.13.18/3.14.10/3.15.2, macOS and Windows 3.13.17/3.14.10/3.15.2);
+the codec alias set can change with a patch release, so a runner update will redden the
+ledger until the pins are refreshed, by design. ``events`` in the manifest names the
 legs each event runs (pull_request shards, push 3.11 serial, schedule/workflow_dispatch
 3.11 to 3.15 serial). The total has moved with every test-adding PR since the serial
 layout at ``da19fdd`` (CON-33 eval fixtures, the T-053 harness, and the CON-34
