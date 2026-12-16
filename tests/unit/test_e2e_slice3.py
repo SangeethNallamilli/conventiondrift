@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
+import io
 import json
+import os
 import re
+import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from action_support import artifacts as read_artifacts
+from action_support import runner_env
 
+from conventiondrift import action
 from conventiondrift._vendor import yaml
-from e2e.checks import DEPENDABOT_READ_ONLY_LINE, FORK_READ_ONLY_LINE, skip_missing_resource
+from conventiondrift_testkit.fake_gh import FakeGitHub
+from e2e.checks import (
+    DEPENDABOT_READ_ONLY_LINE,
+    FORK_READ_ONLY_LINE,
+    download_artifact_containing,
+    run_fixture,
+    skip_missing_resource,
+)
 from e2e.client import GitHubClient
 from e2e.config import MATRIX_RUNNERS, SandboxConfig, SandboxConfigError
 from e2e.http import HttpResponse
@@ -19,6 +33,7 @@ from e2e.plans import (
     CommitSpec,
     FixturePlan,
     expression_injection_plan,
+    f5_1_plan,
     hostile_markdown_plan,
     injection_plan,
     trigger_matrix_plan,
@@ -40,6 +55,7 @@ from e2e.security import (
     booby_trap_files,
     extract_json_marker,
     rendered_html_problems,
+    sarif_result_messages,
     shadow_package_files,
     summary_missing_strings,
     token_like_values,
@@ -49,8 +65,10 @@ from e2e.security import (
     visible_rendered_text,
 )
 from e2e.templates import (
+    MATRIX_RUNNER_VARIABLE,
     MIN_PERMISSIONS,
     TemplateError,
+    render_action_workflow,
     render_artifact_action_workflow,
     render_injection_command_workflow,
     render_injection_n314_workflow,
@@ -188,6 +206,14 @@ class LifecycleClient:
         self.owner_type = "Organization"
         self.fork_payload: dict[str, Any] = {"name": "demo"}
         self.repo_info: dict[str, Any] = {}
+        self.created_variables: list[tuple[str, str, str]] = []
+        self.pr_comments: dict[tuple[str, int], list[dict[str, Any]]] = {}
+        self.closed_prs: list[tuple[str, int, str]] = []
+        self.deleted_refs: list[tuple[str, str]] = []
+        self.deleted_labels: list[tuple[str, str]] = []
+        self.deleted_comments: list[tuple[str, int]] = []
+        self.fail_cleanup: set[str] = set()
+        self.next_comment_id = 100
 
     def create_repo(self, owner: str, name: str, **_: Any) -> dict[str, Any]:
         full = f"{owner}/{name}"
@@ -259,6 +285,42 @@ class LifecycleClient:
     def approve_workflow_run(self, repo: str, run_id: int) -> None:
         self.approved.append(run_id)
 
+    def create_repo_variable(self, repo: str, name: str, value: str) -> dict[str, Any]:
+        self.created_variables.append((repo, name, value))
+        return {"name": name, "value": value}
+
+    def create_comment(self, repo: str, number: int, body: str) -> dict[str, Any]:
+        del repo, number
+        self.next_comment_id += 1
+        return {"id": self.next_comment_id, "body": body}
+
+    def create_label(self, repo: str, name: str, *, color: str = "ededed") -> dict[str, Any]:
+        return {"name": name, "color": color}
+
+    def list_comments(self, repo: str, number: int) -> list[dict[str, Any]]:
+        return list(self.pr_comments.get((repo, number), []))
+
+    def delete_comment(self, repo: str, comment_id: int) -> None:
+        self.deleted_comments.append((repo, comment_id))
+        if f"comment:{comment_id}" in self.fail_cleanup:
+            raise RuntimeError("delete comment failed")
+
+    def update_pull_request(self, repo: str, number: int, *, state: str) -> dict[str, Any]:
+        self.closed_prs.append((repo, number, state))
+        if "close_pr" in self.fail_cleanup:
+            raise RuntimeError("close pull request failed")
+        return {"number": number, "state": state}
+
+    def delete_ref(self, repo: str, ref: str) -> None:
+        self.deleted_refs.append((repo, ref))
+        if f"ref:{ref}" in self.fail_cleanup:
+            raise RuntimeError("delete ref failed")
+
+    def delete_label(self, repo: str, name: str) -> None:
+        self.deleted_labels.append((repo, name))
+        if "label" in self.fail_cleanup:
+            raise RuntimeError("delete label failed")
+
 
 def _lifecycle_sandbox(client: LifecycleClient) -> Sandbox:
     config = SandboxConfig(
@@ -295,11 +357,12 @@ def test_sandbox_fork_repo_waits_and_tracks_created_fork() -> None:
     client.fork_payload = {"full_name": "someone-else/demo", "name": "demo"}
     with pytest.raises(DriverError, match="not under"):
         sandbox.fork_repo("acme/cd-e2e-x", slug="x")
+    assert sandbox.created_repos == ("someone-else/demo",)
+    sandbox.cleanup()
+    assert client.deleted == [fork, "someone-else/demo"]
 
 
-def test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch() -> None:
-    client = LifecycleClient()
-    sandbox = _lifecycle_sandbox(client)
+def _tiny_plan() -> FixturePlan:
     spec = CommitSpec(
         key="base",
         message="base",
@@ -312,7 +375,7 @@ def test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch() -
         committer_email="a@example.invalid",
         committer_date="2026-06-15T12:00:00+00:00",
     )
-    tiny = FixturePlan(
+    return FixturePlan(
         name="tiny",
         commits=(spec,),
         base_branch="main",
@@ -321,6 +384,12 @@ def test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch() -
         head_key="base",
         facts={},
     )
+
+
+def test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    tiny = _tiny_plan()
     seeded = sandbox.seed_fixture(
         tiny,
         workflow_text="name: x\n",
@@ -357,6 +426,298 @@ def test_sandbox_wait_for_new_pr_run_passes_event_and_approves_fork_run() -> Non
     assert run.id == 9 and run.succeeded
     assert client.events == ["pull_request"]
     assert client.approved == [9]
+
+
+def test_client_variable_ref_close_label_and_comment_delete_endpoints() -> None:
+    def handler(request: Any) -> HttpResponse:
+        path = request.url.split("api.github.com", 1)[1]
+        if path.endswith("/actions/variables") and request.method == "POST":
+            assert json.loads(request.body) == {
+                "name": "CD_E2E_RUNNER",
+                "value": "ubuntu-24.04",
+            }
+            return _json({"name": "CD_E2E_RUNNER", "value": "ubuntu-24.04"}, 201)
+        if path.endswith("/git/refs/heads/feature") and request.method == "DELETE":
+            return HttpResponse(204, {}, b"")
+        if path.endswith("/pulls/12") and request.method == "PATCH":
+            assert json.loads(request.body) == {"state": "closed"}
+            return _json({"number": 12, "state": "closed"})
+        if path.endswith("/labels/cd-e2e-run-1") and request.method == "DELETE":
+            return HttpResponse(204, {}, b"")
+        if path.endswith("/issues/comments/44") and request.method == "DELETE":
+            return HttpResponse(204, {}, b"")
+        raise AssertionError(f"{request.method} {path}")
+
+    transport = RecordingTransport(handler)
+    client = GitHubClient(cast(Any, transport), token="fake")  # noqa: S106 - fake
+    created = client.create_repo_variable(REPO, "CD_E2E_RUNNER", "ubuntu-24.04")
+    assert created == {"name": "CD_E2E_RUNNER", "value": "ubuntu-24.04"}
+    client.delete_ref(REPO, "refs/heads/feature")
+    assert transport.requests[1].url.endswith("/repos/acme/demo/git/refs/heads/feature")
+    assert client.update_pull_request(REPO, 12, state="closed")["state"] == "closed"
+    client.delete_label(REPO, "cd-e2e-run-1")
+    client.delete_comment(REPO, 44)
+    assert [request.method for request in transport.requests] == [
+        "POST",
+        "DELETE",
+        "PATCH",
+        "DELETE",
+        "DELETE",
+    ]
+
+
+def test_sandbox_run_ids_and_run_fixture_exclude_preexisting_runs() -> None:
+    client = LifecycleClient()
+    old_run: dict[str, Any] = {
+        "id": 9,
+        "status": "completed",
+        "conclusion": "success",
+        "head_sha": "1" * 40,
+        "run_attempt": 1,
+        "event": "pull_request",
+        "head_branch": "feature/x",
+        "html_url": "https://example/run/9",
+        "path": ".github/workflows/conventiondrift.yml",
+    }
+    new_run: dict[str, Any] = {**old_run, "id": 10, "html_url": "https://example/run/10"}
+    sandbox = _lifecycle_sandbox(client)
+
+    client.repository_runs = [[old_run], [old_run, new_run]]
+    assert sandbox.run_ids("acme/bot-repo") == {9}
+    client.repository_runs = [[old_run, new_run]]
+    selected = sandbox.wait_for_new_pr_run("acme/bot-repo", "1" * 40, exclude_ids=(9,))
+    assert selected.id == 10
+
+    client.repository_runs = [[old_run], [old_run, new_run]]
+    client.events.clear()
+    seeded, run = run_fixture(
+        sandbox,
+        _tiny_plan(),
+        workflow_text="name: x\n",
+        slug="snap",
+        existing_repo="acme/bot-repo",
+        variables={MATRIX_RUNNER_VARIABLE: "ubuntu-latest"},
+    )
+    assert seeded.created_repo is False and run.id == 10
+    assert client.events == ["pull_request", "pull_request"]
+    assert client.created_variables == [("acme/bot-repo", MATRIX_RUNNER_VARIABLE, "ubuntu-latest")]
+
+
+def test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    seeded = sandbox.seed_fixture(
+        _tiny_plan(), workflow_text="name: x\n", existing_repo="acme/bot-repo", slug="t12"
+    )
+    assert sandbox.created_repos == ()
+    user = sandbox.create_comment(seeded.repo, seeded.pr_number, "decoy user")
+    bot = sandbox.create_comment(seeded.repo, seeded.pr_number, "decoy bot")
+    client.pr_comments[(seeded.repo, seeded.pr_number)] = [{"id": 999, "body": "product"}]
+    sandbox.create_label(seeded.repo, "cd-e2e-run-1")
+    client.fail_cleanup.update(
+        {"label", "close_pr", f"ref:refs/heads/{seeded.head_branch}", f"comment:{user['id']}"}
+    )
+    sandbox.cleanup()
+    assert client.deleted_comments == [
+        (seeded.repo, bot["id"]),
+        (seeded.repo, user["id"]),
+        (seeded.repo, 999),
+    ]
+    assert client.closed_prs == [(seeded.repo, seeded.pr_number, "closed")]
+    assert set(client.deleted_refs) == {
+        (seeded.repo, f"refs/heads/{seeded.base_branch}"),
+        (seeded.repo, f"refs/heads/{seeded.head_branch}"),
+    }
+    assert client.deleted_labels == [(seeded.repo, "cd-e2e-run-1")]
+    assert client.deleted == []
+    # A second cleanup has nothing left to do.
+    client.deleted_comments.clear()
+    sandbox.cleanup()
+    assert client.deleted_comments == []
+
+
+def test_sarif_result_messages_parses_runs_and_unescapes() -> None:
+    payload = {
+        "version": "2.1.0",
+        "runs": [
+            {
+                "results": [
+                    {"message": {"text": r"Use requests \[link\] a\\b"}},
+                    {"message": {"text": "second"}},
+                    {"message": {}},
+                ]
+            },
+            {"results": [{"message": {"text": "third"}}]},
+        ],
+    }
+    assert sarif_result_messages(json.dumps(payload).encode("utf-8")) == [
+        "Use requests [link] a\\b",
+        "second",
+        "third",
+    ]
+    for bad in (
+        b"not json",
+        b"[]",
+        json.dumps({"runs": {}}).encode(),
+        json.dumps({"runs": [{"results": "x"}]}).encode(),
+    ):
+        with pytest.raises(DriverError):
+            sarif_result_messages(bad)
+
+
+def test_download_artifact_containing_searches_artifacts_for_file(tmp_path: Path) -> None:
+    class ArtifactClient:
+        def list_run_artifacts(self, repo: str, run_id: int) -> list[dict[str, Any]]:
+            assert repo == "acme/demo" and run_id == 5
+            return [{"id": 1, "name": "unrelated"}, {"id": 2, "name": "reports"}]
+
+        def download_artifact(
+            self, repo: str, run_id: int, artifact: dict[str, Any], dest: Path
+        ) -> list[Path]:
+            assert repo == "acme/demo" and run_id == 5
+            dest.mkdir(parents=True, exist_ok=True)
+            filename = "readme.txt" if artifact["name"] == "unrelated" else "results.sarif"
+            path = dest / filename
+            path.write_text(f"{artifact['name']}:{filename}", encoding="utf-8")
+            return [path]
+
+    config = SandboxConfig(live=True, owner="acme", token="fake")  # noqa: S106 - fake
+    sandbox = Sandbox(config, cast(GitHubClient, ArtifactClient()))
+    data = download_artifact_containing(sandbox, "acme/demo", 5, "results.sarif", tmp_path)
+    assert data == b"reports:results.sarif"
+    with pytest.raises(AssertionError, match="no artifact"):
+        download_artifact_containing(sandbox, "acme/demo", 5, "missing.json", tmp_path)
+
+
+# --------------------------------------------------------------------------- matrix offline
+
+
+def _git(
+    repo: Path,
+    args: list[str],
+    *,
+    env_extra: dict[str, str] | None = None,
+    input_bytes: bytes | None = None,
+) -> str:
+    env = {
+        **os.environ,
+        "GIT_CONFIG_GLOBAL": str(repo.parent / "gitconfig"),
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    if env_extra:
+        env.update(env_extra)
+    completed = subprocess.run(  # noqa: S603 - argv list, fixed git call
+        ["git", "-c", "commit.gpgsign=false", *args],  # noqa: S607 - git from PATH
+        cwd=repo,
+        env=env,
+        input=input_bytes,
+        capture_output=True,
+        check=True,
+    )
+    return completed.stdout.decode("utf-8").strip()
+
+
+def _materialize_git_fixture(plan: FixturePlan, root: Path) -> tuple[Path, str, str]:
+    repo = root / "repo"
+    repo.mkdir(parents=True)
+    (root / "gitconfig").write_text("", encoding="utf-8")
+    _git(repo, ["init", "-q"])
+    shas: dict[str, str] = {}
+    for spec in plan.commits:
+        index = root / f"index-{spec.key}"
+        index_env = {"GIT_INDEX_FILE": str(index)}
+        _git(repo, ["read-tree", "--empty"], env_extra=index_env)
+        for path, content in sorted(spec.files.items()):
+            blob = _git(repo, ["hash-object", "-w", "--stdin"], input_bytes=content)
+            _git(
+                repo,
+                ["update-index", "--add", "--cacheinfo", f"100644,{blob},{path}"],
+                env_extra=index_env,
+            )
+        tree = _git(repo, ["write-tree"], env_extra=index_env)
+        parents: list[str] = []
+        for parent in spec.parents:
+            parents.extend(["-p", shas[parent]])
+        commit_env = {
+            "GIT_AUTHOR_NAME": spec.author_name,
+            "GIT_AUTHOR_EMAIL": spec.author_email,
+            "GIT_AUTHOR_DATE": spec.author_date,
+            "GIT_COMMITTER_NAME": spec.committer_name,
+            "GIT_COMMITTER_EMAIL": spec.committer_email,
+            "GIT_COMMITTER_DATE": spec.committer_date,
+        }
+        shas[spec.key] = _git(
+            repo,
+            ["commit-tree", tree, *parents, "-m", spec.message],
+            env_extra=commit_env,
+        )
+    base_sha, head_sha = shas[plan.base_key], shas[plan.head_key]
+    _git(repo, ["update-ref", f"refs/heads/{plan.base_branch}", base_sha])
+    _git(repo, ["update-ref", f"refs/heads/{plan.head_branch}", head_sha])
+    _git(repo, ["checkout", "-q", plan.head_branch])
+    return repo, base_sha, head_sha
+
+
+def _run_plan_action(
+    plan: FixturePlan, root: Path, workflow_text: str
+) -> tuple[str, str, bytes, str]:
+    commits = tuple(
+        replace(
+            spec,
+            files={
+                **spec.files,
+                ".github/workflows/conventiondrift.yml": workflow_text.encode("utf-8"),
+            },
+        )
+        for spec in plan.commits
+    )
+    repo, base_sha, head_sha = _materialize_git_fixture(replace(plan, commits=commits), root)
+    payload: dict[str, object] = {
+        "number": 1,
+        "pull_request": {
+            "number": 1,
+            "draft": False,
+            "user": {"login": "alice"},
+            "base": {"sha": base_sha, "repo": {"full_name": "octo/demo"}},
+            "head": {"sha": head_sha, "repo": {"full_name": "octo/demo"}},
+        },
+        "sender": {"login": "alice"},
+    }
+    env = runner_env(root / "run", repo, inputs={"sarif": "true"}, payload=payload)
+    env["GIT_CONFIG_GLOBAL"] = str(root / "gitconfig")
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    fake = FakeGitHub(head_sha=head_sha, pr_number=1)
+    fake.allow_all_writes()
+    stdout = io.BytesIO()
+    code = action.main(env=env, components=fake.components(env=env, stdout=stdout))
+    assert code == 0, stdout.getvalue().decode("utf-8", "replace")
+    artifacts = read_artifacts(env)
+    assert {"report.json", "results.sarif"} <= set(artifacts)
+    bodies = fake.comment_bodies()
+    return base_sha, head_sha, artifacts["report.json"], bodies[0] if bodies else ""
+
+
+def test_matrix_fixture_shared_workflow_reports_match_for_same_shas(tmp_path: Path) -> None:
+    workflow = render_artifact_action_workflow(
+        action_repo="acme/conventiondrift",
+        action_ref="v1",
+        artifact_name="cd-e2e-report",
+    )
+    assert workflow == render_artifact_action_workflow(
+        action_repo="acme/conventiondrift",
+        action_ref="v1",
+        artifact_name="cd-e2e-report",
+    )
+    first = _run_plan_action(f5_1_plan(tmp_path / "plan-a"), tmp_path / "a", workflow)
+    second = _run_plan_action(f5_1_plan(tmp_path / "plan-b"), tmp_path / "b", workflow)
+    assert first[0] == second[0], "shared workflow fixture must produce identical base SHAs"
+    assert first[1] == second[1], "shared workflow fixture must produce identical head SHAs"
+    parsed = json.loads(first[2])
+    assert parsed["counts"]["stale"] == 1 and parsed["counts"]["new_stale"] == 1
+    assert parsed["head"] == first[1]
+    assert first[2] == second[2], "report.json must be byte-identical when SHAs match"
+    assert first[3] == second[3] and "Before this PR: 3 of 40" in first[3]
+    assert "After this PR:  0 of 40" in first[3]
 
 
 # --------------------------------------------------------------------------- security helpers
@@ -520,22 +881,45 @@ def test_slice3_templates_render_without_placeholders_and_carry_controls() -> No
 
 def test_artifact_labeled_and_trigger_templates_render_inputs_and_runners() -> None:
     repo, ref = "acme/conventiondrift", "v1"
-    for runner in MATRIX_RUNNERS:
-        rendered = render_artifact_action_workflow(
-            action_repo=repo,
-            action_ref=ref,
-            runner=runner,
-            permissions=MIN_PERMISSIONS,
-            inputs={"fail-on": "none"},
-            artifact_name="cd-e2e-report",
-        )
-        assert f"runs-on: {runner}" in rendered
-        assert "name: cd-e2e-report" in rendered
-        assert 'fail-on: "none"' in rendered
-        assert "pull-requests: write" in rendered
-        assert _PLACEHOLDER.search(rendered) is None
+    rendered = render_artifact_action_workflow(
+        action_repo=repo,
+        action_ref=ref,
+        permissions=MIN_PERMISSIONS,
+        inputs={"fail-on": "none"},
+        artifact_name="cd-e2e-report",
+    )
+    assert "runs-on: ${{ vars.CD_E2E_RUNNER }}" in rendered
+    assert MATRIX_RUNNER_VARIABLE == "CD_E2E_RUNNER"
+    assert rendered == render_artifact_action_workflow(
+        action_repo=repo,
+        action_ref=ref,
+        permissions=MIN_PERMISSIONS,
+        inputs={"fail-on": "none"},
+        artifact_name="cd-e2e-report",
+    ), "matrix workflow bytes must not depend on the runner"
+    custom = render_artifact_action_workflow(
+        action_repo=repo, action_ref=ref, runner_variable="E2E_RUNNER"
+    )
+    assert "runs-on: ${{ vars.E2E_RUNNER }}" in custom
+    assert "name: cd-e2e-report" in rendered
+    assert 'fail-on: "none"' in rendered
+    assert "pull-requests: write" in rendered
+    assert _PLACEHOLDER.search(rendered) is None
+    action_workflow = render_action_workflow(
+        action_repo=repo, action_ref=ref, artifact_name="ci-artifacts"
+    )
+    assert "name: ci-artifacts" in action_workflow and "results.sarif" in action_workflow
+    assert _PLACEHOLDER.search(action_workflow) is None
     with pytest.raises(TemplateError):
         render_artifact_action_workflow(action_repo=repo, action_ref=ref, artifact_name="bad name!")
+    with pytest.raises(TemplateError):
+        render_artifact_action_workflow(
+            action_repo=repo, action_ref=ref, runner_variable="GITHUB_RUNNER"
+        )
+    with pytest.raises(TemplateError):
+        render_artifact_action_workflow(
+            action_repo=repo, action_ref=ref, runner_variable="bad name"
+        )
     labeled = render_labeled_action_workflow(
         action_repo=repo, action_ref=ref, inputs={"comment": "true"}
     )
@@ -560,9 +944,9 @@ def test_rendered_slice3_templates_are_valid_yaml() -> None:
         render_artifact_action_workflow(
             action_repo=repo,
             action_ref=ref,
-            runner="ubuntu-24.04",
             inputs={"fail-on": "none"},
         ),
+        render_action_workflow(action_repo=repo, action_ref=ref),
         render_injection_command_workflow(action_repo=repo, action_ref=ref),
         render_injection_n314_workflow(action_repo=repo, action_ref=ref),
         render_shadow_package_workflow(action_repo=repo, action_ref=ref),

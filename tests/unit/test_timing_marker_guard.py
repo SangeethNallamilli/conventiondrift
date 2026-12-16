@@ -291,6 +291,15 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         "test_sandbox_wait_for_new_pr_run_passes_event_and_approves_fork_run": (
             "fake run list is already completed on the first poll; no wall-time budget"
         ),
+        "test_sandbox_run_ids_and_run_fixture_exclude_preexisting_runs": (
+            "fake run list answers on the first poll; asserts run selection, not wall time"
+        ),
+        "test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort": (
+            "fake clients only; asserts cleanup bookkeeping with no polling or wall-time budget"
+        ),
+        "test_download_artifact_containing_searches_artifacts_for_file": (
+            "in-memory artifact list and filesystem writes only; no wall-time budget"
+        ),
     },
 }
 EXEMPT: dict[str, str] = {

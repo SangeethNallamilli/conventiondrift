@@ -1,8 +1,11 @@
 """Set T sandbox runner-matrix driver for AC-N5.1 (CON-56 slice 3).
 
 Runs the AC-F5.1 fixture once on each supported Ubuntu runner and compares the JSON
-reports and posted comment bodies byte for byte. Each runner gets its own PR so the
-sticky comment write cannot race another runner. Live only; skipped without T-038.
+reports and posted comment bodies byte for byte. The workflow bytes are identical on every
+runner (``runs-on: ${{ vars.CD_E2E_RUNNER }}``) and each fresh fixture repo sets that
+Actions variable to its runner, so the seeded trees and base/head commit SHAs are identical
+across runners. Each runner gets its own PR so the sticky comment write cannot race another
+runner. Live only; skipped without T-038.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from e2e.checks import (
 )
 from e2e.plans import f5_1_plan
 from e2e.sandbox import Sandbox
-from e2e.templates import render_artifact_action_workflow
+from e2e.templates import MATRIX_RUNNER_VARIABLE, render_artifact_action_workflow
 
 pytestmark = pytest.mark.e2e_live
 _ARTIFACT = "cd-e2e-report"
@@ -31,16 +34,25 @@ def test_ac_n5_1_runner_matrix_byte_identical(live_sandbox: Sandbox, tmp_path: P
     sandbox = live_sandbox
     reports: dict[str, bytes] = {}
     comments: dict[str, str] = {}
+    base_shas: set[str] = set()
+    head_shas: set[str] = set()
+    shared_workflow = render_artifact_action_workflow(
+        action_repo=sandbox.config.action_repo,
+        action_ref=sandbox.config.action_ref,
+        artifact_name=_ARTIFACT,
+    )
     for index, runner in enumerate(sandbox.config.matrix_runners):
         slug = f"n5-1-{runner.replace('.', '-')}"
         plan = f5_1_plan(tmp_path / f"plan-{index}")
-        workflow = render_artifact_action_workflow(
-            action_repo=sandbox.config.action_repo,
-            action_ref=sandbox.config.action_ref,
-            runner=runner,
-            artifact_name=_ARTIFACT,
+        seeded, run = run_fixture(
+            sandbox,
+            plan,
+            workflow_text=shared_workflow,
+            slug=slug,
+            variables={MATRIX_RUNNER_VARIABLE: runner},
         )
-        seeded, run = run_fixture(sandbox, plan, workflow_text=workflow, slug=slug)
+        base_shas.add(seeded.base_sha)
+        head_shas.add(seeded.head_sha)
         assert run.succeeded, f"{runner} run {run.html_url} concluded {run.conclusion!r}"
         logs = all_logs(sandbox, seeded.repo, run.id)
         assert "Internal error" not in logs and "Traceback" not in logs
@@ -72,6 +84,10 @@ def test_ac_n5_1_runner_matrix_byte_identical(live_sandbox: Sandbox, tmp_path: P
         comments[runner] = body
 
     assert set(reports) == set(sandbox.config.matrix_runners)
+    assert len(base_shas) == 1 and len(head_shas) == 1, (
+        "fixture commits must be identical across runners; "
+        f"base SHAs={sorted(base_shas)!r} head SHAs={sorted(head_shas)!r}"
+    )
     differing_reports = [
         runner for runner, report in reports.items() if report != reports[next(iter(reports))]
     ]

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -90,21 +90,69 @@ class Sandbox:
         self.config = config
         self.client = client
         self._created_repos: list[str] = []
+        self._created_prs: list[tuple[str, int]] = []
+        self._created_refs: list[tuple[str, str]] = []
+        self._created_comments: list[tuple[str, int]] = []
+        self._created_labels: list[tuple[str, str]] = []
 
     @property
     def created_repos(self) -> tuple[str, ...]:
         return tuple(self._created_repos)
 
-    def cleanup_created_repos(self) -> None:
-        """Best-effort teardown of repositories created by ``repo`` or ``fork_repo``."""
+    def cleanup(self) -> None:
+        """Best-effort teardown of tracked persistent-repo resources and created repos.
+
+        Persistent repositories are never deleted; their created comments, pull requests
+        (closed, and remaining comments deleted), branches and labels are removed one by
+        one. Errors never mask a test result. Created repositories are deleted last.
+        """
+        while self._created_comments:
+            repo, comment_id = self._created_comments.pop()
+            self._delete_comment_best_effort(repo, comment_id)
+        while self._created_prs:
+            repo, number = self._created_prs.pop()
+            self._cleanup_pr_best_effort(repo, number)
+        while self._created_refs:
+            repo, branch = self._created_refs.pop()
+            self._delete_ref_best_effort(repo, branch)
+        while self._created_labels:
+            repo, label = self._created_labels.pop()
+            self._delete_label_best_effort(repo, label)
         while self._created_repos:
             self._delete_repo_best_effort(self._created_repos.pop())
 
-    def _delete_repo_best_effort(self, repo: str) -> None:
+    def cleanup_created_repos(self) -> None:
+        """Backward-compatible name for :meth:`cleanup`."""
+        self.cleanup()
+
+    def _best_effort(self, action: Callable[[], object]) -> None:
         try:
-            self.client.delete_repo(repo)
+            action()
         except Exception:  # noqa: BLE001 - best-effort cleanup must not mask test results
             return
+
+    def _delete_repo_best_effort(self, repo: str) -> None:
+        self._best_effort(lambda: self.client.delete_repo(repo))
+
+    def _delete_comment_best_effort(self, repo: str, comment_id: int) -> None:
+        self._best_effort(lambda: self.client.delete_comment(repo, comment_id))
+
+    def _delete_ref_best_effort(self, repo: str, branch: str) -> None:
+        self._best_effort(lambda: self.client.delete_ref(repo, f"refs/heads/{branch}"))
+
+    def _delete_label_best_effort(self, repo: str, label: str) -> None:
+        self._best_effort(lambda: self.client.delete_label(repo, label))
+
+    def _cleanup_pr_best_effort(self, repo: str, number: int) -> None:
+        try:
+            comments = self.client.list_comments(repo, number)
+        except Exception:  # noqa: BLE001 - best-effort cleanup must not mask test results
+            comments = []
+        for comment in comments:
+            comment_id = comment.get("id")
+            if isinstance(comment_id, int) and not isinstance(comment_id, bool):
+                self._delete_comment_best_effort(repo, comment_id)
+        self._best_effort(lambda: self.client.update_pull_request(repo, number, state="closed"))
 
     def client_for_token(self, token: str) -> GitHubClient:
         """A separate REST client carrying ``token`` (for the sandbox App bot)."""
@@ -164,16 +212,18 @@ class Sandbox:
         organization = owner if self.client.get_owner(owner).get("type") == "Organization" else None
         created = self.client.create_fork(repo, organization=organization)
         reported = created.get("full_name")
+        name = created.get("name")
+        if not isinstance(name, str) or not name:
+            name = f"{repo.rsplit('/', 1)[-1]}-{slug}"
+        tracked = reported if isinstance(reported, str) and "/" in reported else f"{owner}/{name}"
+        # Track the fork before any validation so even a misowned fork is cleaned up.
+        self._created_repos.append(tracked)
         if isinstance(reported, str) and "/" in reported and reported.split("/", 1)[0] != owner:
             raise DriverError(
                 f"fork was created in {reported!r}, not under {owner!r}; "
                 "configure CD_E2E_FORK_OWNER to match the fork-capable account"
             )
-        name = created.get("name")
-        if not isinstance(name, str) or not name:
-            name = f"{repo.rsplit('/', 1)[-1]}-{slug}"
-        full_name = f"{owner}/{name}"
-        self._created_repos.append(full_name)
+        full_name = tracked
 
         def ready() -> str | None:
             try:
@@ -215,6 +265,15 @@ class Sandbox:
         )
 
     # -- polling --------------------------------------------------------------------
+
+    def run_ids(self, repo: str, *, event: str | None = None) -> set[int]:
+        """Existing workflow run ids on ``repo`` (snapshot before seeding/triggering)."""
+        ids: set[int] = set()
+        for raw in self.client.list_repository_runs(repo, event=event):
+            raw_id = raw.get("id")
+            if isinstance(raw_id, int) and not isinstance(raw_id, bool):
+                ids.add(raw_id)
+        return ids
 
     def wait_for_run(self, repo: str, run_id: int, *, min_attempt: int = 1) -> RunSummary:
         def fetch() -> RunSummary:
@@ -338,6 +397,27 @@ class Sandbox:
     def all_comments(self, repo: str, number: int) -> list[dict[str, Any]]:
         return [dict(item) for item in parse_comments(self.client.list_comments(repo, number))]
 
+    def create_comment(
+        self, repo: str, number: int, body: str, *, client: GitHubClient | None = None
+    ) -> dict[str, Any]:
+        """Create a comment and track it for cleanup when ``repo`` is persistent."""
+        created = (client or self.client).create_comment(repo, number, body)
+        comment_id = created.get("id")
+        if (
+            repo not in self._created_repos
+            and isinstance(comment_id, int)
+            and not isinstance(comment_id, bool)
+        ):
+            self._created_comments.append((repo, comment_id))
+        return created
+
+    def create_label(self, repo: str, name: str, *, color: str = "ededed") -> dict[str, Any]:
+        """Create a label and track it for cleanup when ``repo`` is persistent."""
+        created = self.client.create_label(repo, name, color=color)
+        if repo not in self._created_repos:
+            self._created_labels.append((repo, name))
+        return created
+
     # -- fixture seeding ------------------------------------------------------------
 
     def seed_fixture(
@@ -354,7 +434,9 @@ class Sandbox:
         pr_title: str | None = None,
         create_pr: bool = True,
         pr_client: GitHubClient | None = None,
+        variables: Mapping[str, str] | None = None,
     ) -> SeededFixture:
+        persistent = existing_repo is not None
         if existing_repo is None:
             repo, created = self.repo(slug=slug or plan.name.replace("_", "-"))
             base_branch = plan.base_branch
@@ -393,7 +475,13 @@ class Sandbox:
         base_sha = sha_by_key[plan.base_key]
         head_sha = sha_by_key[plan.head_key]
         self.client.create_ref(repo, f"refs/heads/{base_branch}", base_sha)
+        if persistent:
+            self._created_refs.append((repo, base_branch))
         self.client.create_ref(repo, f"refs/heads/{head_branch}", head_sha)
+        if persistent:
+            self._created_refs.append((repo, head_branch))
+        for variable_name, variable_value in (variables or {}).items():
+            self.client.create_repo_variable(repo, variable_name, variable_value)
         pr: Mapping[str, Any] = {}
         number = 0
         if create_pr:
@@ -410,6 +498,8 @@ class Sandbox:
             if not isinstance(raw_number, int):
                 raise DriverError("created pull request has no number")
             number = raw_number
+            if persistent:
+                self._created_prs.append((repo, number))
         return SeededFixture(
             repo=repo,
             created_repo=created,

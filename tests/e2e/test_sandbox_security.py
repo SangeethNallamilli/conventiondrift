@@ -45,10 +45,10 @@ from e2e.security import (
     booby_trap_files,
     extract_json_marker,
     rendered_html_problems,
+    sarif_result_messages,
     shadow_package_files,
     summary_missing_strings,
     token_like_values,
-    unescape_sarif_text,
 )
 from e2e.templates import (
     MIN_PERMISSIONS,
@@ -139,6 +139,8 @@ def test_ac_n3_5_prt_workflow_refused(live_sandbox: Sandbox, tmp_path: Path) -> 
     assert "CD_E2E_OUTCOME=failure" in logs
     assert "CD_E2E_OUTPUT_BYTES=0" in logs, "a refused run wrote GITHUB_OUTPUT"
     assert "CD_E2E_SUMMARY_BYTES=0" in logs, "a refused run wrote GITHUB_STEP_SUMMARY"
+    # CON-104 (outside PR #204): the product fix emits this refusal on stderr naming
+    # pull_request_target while keeping GITHUB_OUTPUT and GITHUB_STEP_SUMMARY at 0 bytes.
     assert "pull_request_target" in logs and "not supported" in logs, (
         "refused trigger must fail with a message naming the unsupported trigger; "
         f"see {run.html_url}"
@@ -164,9 +166,10 @@ def test_ac_n3_10_rendered_html_no_active_elements(live_sandbox: Sandbox, tmp_pa
 
     rows = action_markers(sandbox, seeded.repo, run.id)
     assert len(rows) == 1 and rows[0].outcome == "success"
-    assert not summary_missing_strings(rows[0].summary, (HOSTILE_RULE,)), (
-        "job summary must show the hostile rule verbatim"
-    )
+    # CON-105 (outside PR #204): the product summary must show both the rule and the
+    # causing path verbatim; this driver keeps the full AC-N3.10 assertion.
+    missing = summary_missing_strings(rows[0].summary, (HOSTILE_RULE, HOSTILE_PATH))
+    assert missing == [], f"job summary must show the hostile rule and path verbatim: {missing!r}"
 
     sticky = sandbox.sticky(seeded.repo, seeded.pr_number)
     assert len(sticky) == 1, f"expected one sticky comment, got {len(sticky)}"
@@ -187,14 +190,9 @@ def test_ac_n3_10_rendered_html_no_active_elements(live_sandbox: Sandbox, tmp_pa
     sarif_bytes = download_artifact_file(
         sandbox, seeded.repo, run.id, "cd-e2e-artifacts", "results.sarif", tmp_path
     )
-    sarif = json.loads(sarif_bytes.decode("utf-8"))
-    messages = [
-        str((result.get("message") or {}).get("text", ""))
-        for run_entry in sarif.get("runs", [])
-        for result in run_entry.get("results", [])
-    ]
+    messages = sarif_result_messages(sarif_bytes)
     assert messages, "SARIF artifact has no result messages"
-    assert any(HOSTILE_RULE in unescape_sarif_text(message) for message in messages), (
+    assert any(HOSTILE_RULE in message for message in messages), (
         "no SARIF message contains the hostile rule verbatim after standard unescaping"
     )
 
@@ -364,6 +362,7 @@ def test_sec_t12_decoy_comment_live(live_sandbox: Sandbox, tmp_path: Path) -> No
         render_labeled_action_workflow,
         permissions=MIN_PERMISSIONS,
     )
+    existing_run_ids = sandbox.run_ids(repo)
     seeded = sandbox.seed_fixture(
         plan,
         workflow_text=workflow,
@@ -373,8 +372,8 @@ def test_sec_t12_decoy_comment_live(live_sandbox: Sandbox, tmp_path: Path) -> No
     )
     decoy_body_user = "<!-- conventiondrift:sticky v1 -->\n## decoy by a user"
     decoy_body_bot = "<!-- conventiondrift:sticky v1 -->\n## decoy by the App bot"
-    user_decoy = sandbox.client.create_comment(repo, seeded.pr_number, decoy_body_user)
-    bot_decoy = bot_client.create_comment(repo, seeded.pr_number, decoy_body_bot)
+    user_decoy = sandbox.create_comment(repo, seeded.pr_number, decoy_body_user)
+    bot_decoy = sandbox.create_comment(repo, seeded.pr_number, decoy_body_bot, client=bot_client)
     assert (bot_decoy.get("user") or {}).get("login") == sandbox.config.bot_login
     assert (bot_decoy.get("user") or {}).get("type") == "Bot"
     assert (user_decoy.get("user") or {}).get("login") != sandbox.config.bot_login
@@ -382,10 +381,13 @@ def test_sec_t12_decoy_comment_live(live_sandbox: Sandbox, tmp_path: Path) -> No
     assert isinstance(user_id, int) and isinstance(bot_id, int)
 
     label = f"cd-e2e-run-{seeded.pr_number}-{seeded.head_branch.rsplit('-', 1)[-1]}"
-    sandbox.client.create_label(repo, label)
+    sandbox.create_label(repo, label)
     sandbox.client.add_issue_labels(repo, seeded.pr_number, [label])
     run = sandbox.wait_for_new_pr_run(
-        repo, seeded.head_sha, workflow_path_suffix="conventiondrift.yml"
+        repo,
+        seeded.head_sha,
+        exclude_ids=tuple(sorted(existing_run_ids)),
+        workflow_path_suffix="conventiondrift.yml",
     )
     assert run.succeeded, f"run {run.html_url} concluded {run.conclusion!r}"
     by_id = {comment.get("id"): comment for comment in sandbox.all_comments(repo, seeded.pr_number)}

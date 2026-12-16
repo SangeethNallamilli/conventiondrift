@@ -38,6 +38,7 @@ def _run_fixture(
     draft: bool = False,
     extra_files: dict[str, bytes | str] | None = None,
 ) -> tuple[SeededFixture, RunSummary]:
+    excluded = sandbox.run_ids(existing_repo) if existing_repo is not None else set()
     seeded = sandbox.seed_fixture(
         plan,
         workflow_text=workflow_text,
@@ -47,7 +48,12 @@ def _run_fixture(
         slug=slug,
         draft=draft,
     )
-    run = sandbox.wait_for_new_pr_run(seeded.repo, seeded.head_sha, workflow_path_suffix=_WORKFLOW)
+    run = sandbox.wait_for_new_pr_run(
+        seeded.repo,
+        seeded.head_sha,
+        exclude_ids=tuple(sorted(excluded)),
+        workflow_path_suffix=_WORKFLOW,
+    )
     return seeded, run
 
 

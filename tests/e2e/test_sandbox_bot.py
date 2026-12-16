@@ -16,6 +16,7 @@ from e2e.checks import (
     DEPENDABOT_READ_ONLY_LINE,
     action_markers,
     all_logs,
+    download_artifact_containing,
     require_repo,
     run_fixture,
     skip_missing_resource,
@@ -24,7 +25,7 @@ from e2e.checks import (
 from e2e.parsers import RunSummary
 from e2e.plans import f5_1_plan
 from e2e.sandbox import Sandbox
-from e2e.security import extract_json_marker
+from e2e.security import extract_json_marker, sarif_result_messages
 from e2e.templates import render_action_workflow
 
 pytestmark = pytest.mark.e2e_live
@@ -108,7 +109,6 @@ def _dependabot_run(sandbox: Sandbox, repo: str, number: int, head_sha: str) -> 
 
 def test_ac_e_24_dependabot_read_only(live_sandbox: Sandbox, tmp_path: Path) -> None:
     """AC-E.24: Dependabot is read-only even with a write workflow; summary/SARIF report."""
-    del tmp_path
     sandbox = live_sandbox
     repo = sandbox.config.bot_repo
     require_repo(sandbox, repo, what="Dependabot sandbox repository")
@@ -148,3 +148,16 @@ def test_ac_e_24_dependabot_read_only(live_sandbox: Sandbox, tmp_path: Path) -> 
     assert any(note.message in summary for note in warnings), (
         "the read-only Dependabot summary dropped its finding annotation text"
     )
+    sarif_bytes = download_artifact_containing(
+        sandbox,
+        repo,
+        run.id,
+        "results.sarif",
+        tmp_path,
+        preferred=("conventiondrift-artifacts", "cd-e2e-artifacts"),
+    )
+    messages = sarif_result_messages(sarif_bytes)
+    assert messages, "Dependabot run's results.sarif artifact has no result messages"
+    assert any(
+        note.message and note.message in message for note in warnings for message in messages
+    ), "Dependabot results.sarif does not report the finding shown in the summary"

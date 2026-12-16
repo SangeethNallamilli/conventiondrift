@@ -4,7 +4,7 @@ permissions:
 {{PERMISSIONS_LINES}}
 jobs:
   conventiondrift:
-    runs-on: {{RUNNER}}
+    runs-on: ${{ vars.{{RUNNER_VARIABLE}} }}
     steps:
       - uses: actions/checkout@v4
         with:

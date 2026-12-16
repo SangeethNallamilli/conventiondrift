@@ -235,6 +235,37 @@ def unescape_sarif_text(text: str) -> str:
     return "".join(out)
 
 
+def sarif_result_messages(sarif_bytes: bytes) -> list[str]:
+    """Unescaped ``message.text`` values of all SARIF results in a ``results.sarif`` file."""
+    try:
+        payload = json.loads(sarif_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise DriverError(f"results.sarif is not valid UTF-8 JSON: {error}") from error
+    if not isinstance(payload, Mapping):
+        raise DriverError("results.sarif must hold a JSON object")
+    runs = payload.get("runs")
+    if not isinstance(runs, list):
+        raise DriverError("results.sarif has no runs list")
+    messages: list[str] = []
+    for run_index, run_entry in enumerate(runs):
+        if not isinstance(run_entry, Mapping):
+            raise DriverError(f"results.sarif runs[{run_index}] must be an object")
+        results = run_entry.get("results")
+        if not isinstance(results, list):
+            raise DriverError(f"results.sarif runs[{run_index}] has no results list")
+        for result_index, result in enumerate(results):
+            if not isinstance(result, Mapping):
+                raise DriverError(
+                    f"results.sarif runs[{run_index}].results[{result_index}] must be an object"
+                )
+            message = result.get("message")
+            if isinstance(message, Mapping):
+                text = message.get("text")
+                if isinstance(text, str) and text:
+                    messages.append(unescape_sarif_text(text))
+    return messages
+
+
 def summary_missing_strings(text: str, strings: Sequence[str]) -> list[str]:
     """Strings a summary or annotation should show literally (or escaped as ``%XX``)."""
     missing: list[str] = []

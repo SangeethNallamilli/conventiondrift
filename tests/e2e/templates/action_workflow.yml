@@ -28,3 +28,18 @@ jobs:
           cat "${GITHUB_STEP_SUMMARY}" || true
           echo ""
           echo "CD_E2E_SUMMARY_END"
+      - name: Collect report artifacts
+        if: always()
+        env:
+          REPORT_PATH: ${{ steps.cd.outputs.report-path }}
+          SARIF_PATH: ${{ steps.cd.outputs.sarif-path }}
+        run: |
+          mkdir -p e2e-out
+          if [ -n "$REPORT_PATH" ] && [ -f "$REPORT_PATH" ]; then cp "$REPORT_PATH" e2e-out/report.json; fi
+          if [ -n "$SARIF_PATH" ] && [ -f "$SARIF_PATH" ]; then cp "$SARIF_PATH" e2e-out/results.sarif; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: {{ARTIFACT_NAME}}
+          path: e2e-out/
+          if-no-files-found: warn

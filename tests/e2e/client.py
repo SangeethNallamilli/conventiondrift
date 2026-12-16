@@ -152,6 +152,14 @@ class GitHubClient:
             raise GitHubTransportError(f"contents listing for {path!r} is not a list")
         return [dict(item) for item in payload if isinstance(item, Mapping)]
 
+    def create_repo_variable(self, repo: str, name: str, value: str) -> dict[str, Any]:
+        payload = self.json(
+            "POST",
+            repo_path(repo, "actions", "variables"),
+            body={"name": name, "value": value},
+        )
+        return dict(payload) if isinstance(payload, Mapping) else {}
+
     def list_repo_secrets(self, repo: str) -> list[dict[str, Any]]:
         payload = self.json("GET", repo_path(repo, "actions", "secrets"))
         raw = payload.get("secrets") if isinstance(payload, dict) else None
@@ -187,6 +195,10 @@ class GitHubClient:
         if not isinstance(payload, dict):
             raise GitHubTransportError("ref response is not an object")
         return payload
+
+    def delete_ref(self, repo: str, ref: str) -> None:
+        path = repo_path(repo, "git", "refs") + "/" + _ref_path(ref).removeprefix("refs/")
+        self.request("DELETE", path, allow=(204,))
 
     # -- git data API ---------------------------------------------------------------
 
@@ -273,6 +285,10 @@ class GitHubClient:
             raise GitHubTransportError("pull request response is not an object")
         return payload
 
+    def update_pull_request(self, repo: str, number: int, *, state: str) -> dict[str, Any]:
+        payload = self.json("PATCH", repo_path(repo, "pulls", str(number)), body={"state": state})
+        return dict(payload) if isinstance(payload, Mapping) else {}
+
     def list_comments(self, repo: str, number: int) -> list[dict[str, Any]]:
         items = self._paged(repo_path(repo, "issues", str(number), "comments"))
         return [dict(item) for item in items if isinstance(item, Mapping)]
@@ -315,6 +331,9 @@ class GitHubClient:
         if not isinstance(payload, list):
             raise GitHubTransportError("add labels response is not a list")
         return payload
+
+    def delete_label(self, repo: str, name: str) -> None:
+        self.request("DELETE", repo_path(repo, "labels", name), allow=(204,))
 
     # -- workflows, runs, jobs, logs, artifacts -------------------------------------
 

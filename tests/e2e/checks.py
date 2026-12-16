@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
@@ -87,6 +87,41 @@ def download_artifact_file(
     return target.read_bytes()
 
 
+def download_artifact_containing(
+    sandbox: Sandbox,
+    repo: str,
+    run_id: int,
+    filename: str,
+    tmp_path: Path,
+    *,
+    preferred: Sequence[str] = (),
+) -> bytes:
+    """Download the first run artifact that contains ``filename`` and return its bytes."""
+    artifacts = sandbox.client.list_run_artifacts(repo, run_id)
+    if not artifacts:
+        raise AssertionError(f"run {run_id} uploaded no artifacts")
+    preferred_names = set(preferred)
+    ordered = sorted(
+        artifacts,
+        key=lambda item: (
+            str(item.get("name", "")) not in preferred_names,
+            str(item.get("name", "")),
+        ),
+    )
+    searched: list[str] = []
+    for artifact in ordered:
+        name = str(artifact.get("name", ""))
+        dest = tmp_path / "artifacts" / (name or "artifact")
+        files = sandbox.client.download_artifact(repo, run_id, artifact, dest)
+        target = next((path for path in files if path.name == filename), None)
+        if target is not None:
+            return target.read_bytes()
+        searched.append(name)
+    raise AssertionError(
+        f"no artifact on run {run_id} contains {filename!r}; searched={searched!r}"
+    )
+
+
 def run_fixture(
     sandbox: Sandbox,
     plan: FixturePlan,
@@ -102,8 +137,18 @@ def run_fixture(
     event: str = "pull_request",
     match_sha: str | None = None,
     approve: bool = False,
+    exclude_ids: Sequence[int] = (),
+    variables: Mapping[str, str] | None = None,
 ) -> tuple[SeededFixture, RunSummary]:
-    """Seed one fixture PR and wait for the workflow run it triggers."""
+    """Seed one fixture PR and wait for the workflow run it triggers.
+
+    For a persistent repository the existing run ids are snapshotted before seeding so a
+    stale completed run for the same deterministic head SHA is never mistaken for the new
+    run; callers may add more ids through ``exclude_ids``.
+    """
+    excluded = set(exclude_ids)
+    if existing_repo is not None:
+        excluded.update(sandbox.run_ids(existing_repo, event=event))
     seeded = sandbox.seed_fixture(
         plan,
         workflow_text=workflow_text,
@@ -114,6 +159,7 @@ def run_fixture(
         head_branch_name=head_branch_name,
         pr_title=pr_title,
         pr_client=pr_client,
+        variables=variables,
     )
     expected_sha = match_sha
     if expected_sha is None:
@@ -122,6 +168,7 @@ def run_fixture(
         seeded.repo,
         expected_sha,
         event=event,
+        exclude_ids=tuple(sorted(excluded)),
         workflow_path_suffix=workflow_name,
         approve=approve,
     )

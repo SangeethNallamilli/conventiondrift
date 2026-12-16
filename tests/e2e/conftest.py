@@ -56,4 +56,4 @@ def live_sandbox(sandbox_config: SandboxConfig) -> Iterator[Sandbox]:
     try:
         yield sandbox
     finally:
-        sandbox.cleanup_created_repos()
+        sandbox.cleanup()

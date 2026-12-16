@@ -12,6 +12,10 @@ from e2e.security import N3_1_PORT
 
 TEMPLATES_DIR: Final = Path(__file__).resolve().parent / "templates"
 _PLACEHOLDER: Final = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
+_ARTIFACT_NAME: Final = re.compile(r"[A-Za-z0-9_.-]{1,80}")
+_VARIABLE_NAME: Final = re.compile(r"[A-Z_][A-Z0-9_]*")
+MATRIX_RUNNER_VARIABLE: Final = "CD_E2E_RUNNER"
+_PREFERRED_ARTIFACT_NAME: Final = "conventiondrift-artifacts"
 MIN_PERMISSIONS: Final[Mapping[str, str]] = {
     "contents": "read",
     "pull-requests": "write",
@@ -60,6 +64,18 @@ def _inputs_block(inputs: Mapping[str, object] | None) -> str:
     return "\n".join(lines)
 
 
+def _validated_artifact_name(artifact_name: str) -> str:
+    if not _ARTIFACT_NAME.fullmatch(artifact_name):
+        raise TemplateError(f"invalid artifact name: {artifact_name!r}")
+    return artifact_name
+
+
+def _validated_variable_name(variable: str) -> str:
+    if not _VARIABLE_NAME.fullmatch(variable) or variable.startswith("GITHUB_"):
+        raise TemplateError(f"invalid Actions variable name: {variable!r}")
+    return variable
+
+
 def render_action_workflow(
     *,
     action_repo: str,
@@ -68,7 +84,9 @@ def render_action_workflow(
     runner: str = "ubuntu-latest",
     permissions: Mapping[str, str] | None = None,
     inputs: Mapping[str, object] | None = None,
+    artifact_name: str = _PREFERRED_ARTIFACT_NAME,
 ) -> str:
+    _validated_artifact_name(artifact_name)
     return render_template(
         "action_workflow.yml",
         {
@@ -80,6 +98,7 @@ def render_action_workflow(
                 MIN_PERMISSIONS if permissions is None else permissions
             ),
             "INPUTS_BLOCK": _inputs_block(inputs),
+            "ARTIFACT_NAME": artifact_name,
         },
     )
 
@@ -116,19 +135,20 @@ def render_artifact_action_workflow(
     *,
     action_repo: str,
     action_ref: str,
-    runner: str = "ubuntu-latest",
+    runner_variable: str = MATRIX_RUNNER_VARIABLE,
     permissions: Mapping[str, str] | None = None,
     inputs: Mapping[str, object] | None = None,
     artifact_name: str = "cd-e2e-artifacts",
 ) -> str:
-    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", artifact_name):
-        raise TemplateError(f"invalid artifact name: {artifact_name!r}")
+    """Render the artifact workflow; ``runs-on`` reads a repo variable so bytes are shared."""
+    _validated_artifact_name(artifact_name)
+    _validated_variable_name(runner_variable)
     return render_template(
         "artifact_action_workflow.yml",
         _action_values(
             action_repo,
             action_ref,
-            RUNNER=runner,
+            RUNNER_VARIABLE=runner_variable,
             PERMISSIONS_LINES=_permissions_lines(
                 MIN_PERMISSIONS if permissions is None else permissions
             ),
