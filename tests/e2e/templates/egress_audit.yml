@@ -13,10 +13,10 @@ jobs:
       matrix:
         egress_mode: [open, blocked]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: {{ACTION_REPO}}
           ref: {{ACTION_REF}}
@@ -33,7 +33,7 @@ jobs:
             --mode "$CD_EGRESS_MODE" \
             --action-path "$PWD/.cd-action" \
             --result "$RUNNER_TEMP/egress-result.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: egress-audit-${{ matrix.egress_mode }}

@@ -72,6 +72,7 @@ from e2e.templates import (
     render_action_workflow,
     render_appendix_a_workflow,
     render_artifact_action_workflow,
+    render_egress_workflow,
     render_injection_command_workflow,
     render_injection_n314_workflow,
     render_labeled_action_workflow,
@@ -1144,3 +1145,35 @@ def test_echo_steps_capture_the_previous_step_summary_file() -> None:
         action_repo=repo, action_ref=ref
     )
     assert "summary_file" not in render_appendix_a_workflow(repo, ref)
+
+
+def test_non_appendix_fixture_templates_pin_github_actions_by_sha() -> None:
+    repo, ref = "acme/conventiondrift", "v1"
+    checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+    upload = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
+    templates = (
+        render_action_workflow(action_repo=repo, action_ref=ref),
+        render_artifact_action_workflow(action_repo=repo, action_ref=ref),
+        render_egress_workflow(action_repo=repo, action_ref=ref),
+        render_injection_command_workflow(action_repo=repo, action_ref=ref),
+        render_injection_n314_workflow(action_repo=repo, action_ref=ref),
+        render_labeled_action_workflow(action_repo=repo, action_ref=ref),
+        render_no_execution_workflow(action_repo=repo, action_ref=ref),
+        render_shadow_package_workflow(action_repo=repo, action_ref=ref),
+        render_shallow_workflow(action_repo=repo, action_ref=ref),
+        render_trigger_matrix_workflow(action_repo=repo, action_ref=ref),
+    )
+    assert len(templates) == 10
+    for text in templates:
+        assert checkout in text
+        assert "actions/checkout@v4" not in text
+        assert "actions/upload-artifact@v4" not in text
+    for text in templates[:3]:
+        assert upload in text
+    appendix = render_appendix_a_workflow(repo, ref)
+    assert "uses: actions/checkout@v4" in appendix
+    assert "3d3c42e5aac5ba805825da76410c181273ba90b1" not in appendix
+    assert "cf430e030ddbb5b0abf93d22962f4752f3646cd9" not in appendix
+    prt = render_prt_workflow(action_repo=repo, action_ref=ref)
+    assert "actions/checkout" not in prt
+    assert "actions/upload-artifact" not in prt
