@@ -604,5 +604,25 @@ def test_real_manifest_declares_the_legs_each_event_runs() -> None:
             assert legs[f"serial-{os_name}-{python}"]["total"] == expected
     assert legs["git-minimum"]["total"] == 59
     assert legs["git-minimum-all"]["total"] == 59
-    totals = {leg["tests"] for leg in legs.values()}
-    assert len(totals) == 1
+    # Test totals vary by Python version because test_safefs parametrizes a codec
+    # test over encodings.aliases, which differs between CPython releases. These are
+    # the counts measured on workflow_dispatch run 49703275702 (same on all three OS).
+    tests_by_python = {
+        "3.11": 11399,
+        "3.12": 11399,
+        "3.13": 11408,
+        "3.14": 11415,
+        "3.15": 11472,
+    }
+    for leg in events["pull_request"]:
+        assert legs[leg]["tests"] == tests_by_python["3.11"], leg
+    for leg in events["push"]:
+        if leg.startswith("serial-"):
+            _, _, python = leg.split("-")
+            assert legs[leg]["tests"] == tests_by_python[python], leg
+    for leg in events["schedule"]:
+        if leg.startswith("serial-"):
+            _, os_name, python = leg.split("-")
+            assert legs[leg]["tests"] == tests_by_python[python], leg
+    assert legs["git-minimum-all"]["tests"] == tests_by_python["3.12"]
+    assert {leg["tests"] for leg in legs.values()} == set(tests_by_python.values())

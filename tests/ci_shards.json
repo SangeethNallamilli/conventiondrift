@@ -94,7 +94,7 @@
       "python": "3.12"
     },
     "serial-ubuntu-3.13": {
-      "tests": 11399,
+      "tests": 11408,
       "total": 39,
       "junit": [
         "junit-serial-ubuntu-3.13-timing.xml",
@@ -104,7 +104,7 @@
       "python": "3.13"
     },
     "serial-ubuntu-3.14": {
-      "tests": 11399,
+      "tests": 11415,
       "total": 39,
       "junit": [
         "junit-serial-ubuntu-3.14-timing.xml",
@@ -114,7 +114,7 @@
       "python": "3.14"
     },
     "serial-ubuntu-3.15": {
-      "tests": 11399,
+      "tests": 11472,
       "total": 39,
       "junit": [
         "junit-serial-ubuntu-3.15-timing.xml",
@@ -144,7 +144,7 @@
       "python": "3.12"
     },
     "serial-windows-3.13": {
-      "tests": 11399,
+      "tests": 11408,
       "total": 218,
       "junit": [
         "junit-serial-windows-3.13-timing.xml",
@@ -154,7 +154,7 @@
       "python": "3.13"
     },
     "serial-windows-3.14": {
-      "tests": 11399,
+      "tests": 11415,
       "total": 218,
       "junit": [
         "junit-serial-windows-3.14-timing.xml",
@@ -164,7 +164,7 @@
       "python": "3.14"
     },
     "serial-windows-3.15": {
-      "tests": 11399,
+      "tests": 11472,
       "total": 218,
       "junit": [
         "junit-serial-windows-3.15-timing.xml",
@@ -194,7 +194,7 @@
       "python": "3.12"
     },
     "serial-macos-3.13": {
-      "tests": 11399,
+      "tests": 11408,
       "total": 46,
       "junit": [
         "junit-serial-macos-3.13-timing.xml",
@@ -204,7 +204,7 @@
       "python": "3.13"
     },
     "serial-macos-3.14": {
-      "tests": 11399,
+      "tests": 11415,
       "total": 46,
       "junit": [
         "junit-serial-macos-3.14-timing.xml",
@@ -214,7 +214,7 @@
       "python": "3.14"
     },
     "serial-macos-3.15": {
-      "tests": 11399,
+      "tests": 11472,
       "total": 46,
       "junit": [
         "junit-serial-macos-3.15-timing.xml",
