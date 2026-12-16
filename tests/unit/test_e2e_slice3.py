@@ -292,6 +292,9 @@ def test_sandbox_fork_repo_waits_and_tracks_created_fork() -> None:
     assert sandbox.created_repos == (fork,)
     sandbox.cleanup_created_repos()
     assert client.deleted == [fork]
+    client.fork_payload = {"full_name": "someone-else/demo", "name": "demo"}
+    with pytest.raises(DriverError, match="not under"):
+        sandbox.fork_repo("acme/cd-e2e-x", slug="x")
 
 
 def test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch() -> None:
