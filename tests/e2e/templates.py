@@ -1,4 +1,4 @@
-"""Render the workflow templates used by the sandbox drivers (CON-56 slices 1-2)."""
+"""Render the workflow templates used by the sandbox drivers (CON-56 slices 1-3)."""
 
 from __future__ import annotations
 
@@ -8,8 +8,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
+from e2e.security import N3_1_PORT
+
 TEMPLATES_DIR: Final = Path(__file__).resolve().parent / "templates"
 _PLACEHOLDER: Final = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
+_ARTIFACT_NAME: Final = re.compile(r"[A-Za-z0-9_.-]{1,80}")
+_VARIABLE_NAME: Final = re.compile(r"[A-Z_][A-Z0-9_]*")
+_VARS_REFERENCE: Final = re.compile(r"\$\{\{\s*vars\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+MATRIX_RUNNER_VARIABLE: Final = "CD_E2E_RUNNER"
+_PREFERRED_ARTIFACT_NAME: Final = "conventiondrift-artifacts"
 MIN_PERMISSIONS: Final[Mapping[str, str]] = {
     "contents": "read",
     "pull-requests": "write",
@@ -58,6 +65,18 @@ def _inputs_block(inputs: Mapping[str, object] | None) -> str:
     return "\n".join(lines)
 
 
+def _validated_artifact_name(artifact_name: str) -> str:
+    if not _ARTIFACT_NAME.fullmatch(artifact_name):
+        raise TemplateError(f"invalid artifact name: {artifact_name!r}")
+    return artifact_name
+
+
+def _validated_variable_name(variable: str) -> str:
+    if not _VARIABLE_NAME.fullmatch(variable) or variable.startswith("GITHUB_"):
+        raise TemplateError(f"invalid Actions variable name: {variable!r}")
+    return variable
+
+
 def render_action_workflow(
     *,
     action_repo: str,
@@ -66,7 +85,9 @@ def render_action_workflow(
     runner: str = "ubuntu-latest",
     permissions: Mapping[str, str] | None = None,
     inputs: Mapping[str, object] | None = None,
+    artifact_name: str = _PREFERRED_ARTIFACT_NAME,
 ) -> str:
+    _validated_artifact_name(artifact_name)
     return render_template(
         "action_workflow.yml",
         {
@@ -78,6 +99,7 @@ def render_action_workflow(
                 MIN_PERMISSIONS if permissions is None else permissions
             ),
             "INPUTS_BLOCK": _inputs_block(inputs),
+            "ARTIFACT_NAME": artifact_name,
         },
     )
 
@@ -92,6 +114,116 @@ def render_egress_workflow(*, action_repo: str, action_ref: str) -> str:
     return render_template(
         "egress_audit.yml", {"ACTION_REPO": action_repo, "ACTION_REF": action_ref}
     )
+
+
+def _action_values(action_repo: str, action_ref: str, **extra: str) -> dict[str, str]:
+    return {"ACTION_REPO": action_repo, "ACTION_REF": action_ref, **extra}
+
+
+def render_prt_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template("prt_workflow.yml", _action_values(action_repo, action_ref))
+
+
+def render_no_execution_workflow(
+    *, action_repo: str, action_ref: str, port: int = N3_1_PORT
+) -> str:
+    return render_template(
+        "no_execution_workflow.yml", _action_values(action_repo, action_ref, PORT=str(port))
+    )
+
+
+def required_workflow_variables(workflow_text: str) -> tuple[str, ...]:
+    """Repository ``vars.<NAME>`` names referenced by a rendered workflow."""
+    return tuple(sorted(set(_VARS_REFERENCE.findall(workflow_text))))
+
+
+def missing_workflow_variables(
+    workflow_text: str, variables: Mapping[str, str] | None
+) -> tuple[str, ...]:
+    """Referenced ``vars.<NAME>`` names not supplied with a non-empty fixture value."""
+    supplied = {name for name, value in (variables or {}).items() if value.strip()}
+    return tuple(
+        name for name in required_workflow_variables(workflow_text) if name not in supplied
+    )
+
+
+def render_artifact_action_workflow(
+    *,
+    action_repo: str,
+    action_ref: str,
+    runner: str = "ubuntu-latest",
+    runner_variable: str | None = None,
+    permissions: Mapping[str, str] | None = None,
+    inputs: Mapping[str, object] | None = None,
+    artifact_name: str = "cd-e2e-artifacts",
+) -> str:
+    """Render the artifact workflow.
+
+    By default ``runs-on`` is a literal runner, so the workflow works on a fresh repository
+    with no Actions variables. Pass ``runner_variable=MATRIX_RUNNER_VARIABLE`` (or another
+    valid repo variable name) only when the caller creates that variable in the fixture
+    repository before the PR opens; the rendered ``runs-on`` then reads
+    ``${{ vars.<NAME> }}`` and stays byte-identical across runner repositories.
+    """
+    _validated_artifact_name(artifact_name)
+    if runner_variable is not None:
+        _validated_variable_name(runner_variable)
+        runs_on = "${{ vars." + runner_variable + " }}"
+    else:
+        if not runner.strip() or any(char.isspace() for char in runner):
+            raise TemplateError(f"invalid runner label: {runner!r}")
+        runs_on = runner
+    return render_template(
+        "artifact_action_workflow.yml",
+        _action_values(
+            action_repo,
+            action_ref,
+            RUNNER=runs_on,
+            PERMISSIONS_LINES=_permissions_lines(
+                MIN_PERMISSIONS if permissions is None else permissions
+            ),
+            INPUTS_BLOCK=_inputs_block(inputs),
+            ARTIFACT_NAME=artifact_name,
+        ),
+    )
+
+
+def render_injection_command_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template(
+        "injection_command_workflow.yml", _action_values(action_repo, action_ref)
+    )
+
+
+def render_injection_n314_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template("injection_n314_workflow.yml", _action_values(action_repo, action_ref))
+
+
+def render_shadow_package_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template("shadow_package_workflow.yml", _action_values(action_repo, action_ref))
+
+
+def render_labeled_action_workflow(
+    *,
+    action_repo: str,
+    action_ref: str,
+    permissions: Mapping[str, str] | None = None,
+    inputs: Mapping[str, object] | None = None,
+) -> str:
+    return render_template(
+        "labeled_action_workflow.yml",
+        _action_values(
+            action_repo,
+            action_ref,
+            PERMISSIONS_LINES=_permissions_lines(
+                MIN_PERMISSIONS if permissions is None else permissions
+            ),
+            INPUTS_BLOCK=_inputs_block(inputs),
+        ),
+    )
+
+
+def render_trigger_matrix_workflow(*, action_repo: str, action_ref: str) -> str:
+    return render_template("trigger_matrix_workflow.yml", _action_values(action_repo, action_ref))
 
 
 def egress_audit_script() -> str:

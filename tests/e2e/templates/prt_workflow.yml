@@ -1,0 +1,24 @@
+name: conventiondrift prt e2e
+on: pull_request_target
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+jobs:
+  conventiondrift:
+    runs-on: ubuntu-latest
+    steps:
+      - id: cd
+        uses: {{ACTION_REPO}}@{{ACTION_REF}}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Echo Action outcome for e2e assertions
+        if: always()
+        env:
+          CD_OUTCOME: ${{ steps.cd.outcome }}
+        run: echo "CD_E2E_OUTCOME=${CD_OUTCOME}"
+      - name: Record whether refusal wrote outputs or summary
+        if: always()
+        run: |
+          echo "CD_E2E_OUTPUT_BYTES=$(wc -c < "$GITHUB_OUTPUT" | tr -d ' ')"
+          echo "CD_E2E_SUMMARY_BYTES=$(wc -c < "$GITHUB_STEP_SUMMARY" | tr -d ' ')"

@@ -21,10 +21,19 @@ DEFAULT_ACTION_REPO: Final = "SangeethNallamilli/conventiondrift"
 DEFAULT_ACTION_REF: Final = "v1"
 DEFAULT_EGRESS_WORKFLOW: Final = "egress-audit.yml"
 DEFAULT_ALLOWED_HOSTS: Final = ("api.github.com",)
+DEFAULT_FORK_OWNER: Final = "conventiondrift-forks"
+DEFAULT_BOT_LOGIN: Final = "conventiondrift-e2e-bot[bot]"
+MATRIX_RUNNERS: Final = (
+    "ubuntu-latest",
+    "ubuntu-24.04",
+    "ubuntu-26.04",
+    "ubuntu-22.04",
+)
 
 _OWNER = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 _REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _NAME = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_BOT_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,89}[A-Za-z0-9])?\[bot\]$")
 _TRANSPORTS = frozenset({"auto", "gh", "token"})
 _TRUE = frozenset({"1", "true", "yes", "on"})
 _FALSE = frozenset({"0", "false", "no", "off"})
@@ -95,6 +104,11 @@ class SandboxConfig:
     poll_interval_seconds: float = 10.0
     egress_workflow: str = DEFAULT_EGRESS_WORKFLOW
     allowed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_HOSTS
+    fork_owner: str = DEFAULT_FORK_OWNER
+    bot_token: str | None = field(default=None, repr=False)
+    bot_login: str = DEFAULT_BOT_LOGIN
+    bot_repo: str = ""
+    matrix_runners: tuple[str, ...] = MATRIX_RUNNERS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> SandboxConfig:
@@ -135,6 +149,14 @@ class SandboxConfig:
             if hosts_raw
             else DEFAULT_ALLOWED_HOSTS
         )
+        fork_owner = env.get("CD_E2E_FORK_OWNER", "").strip() or DEFAULT_FORK_OWNER
+        _validated(fork_owner, _OWNER, "CD_E2E_FORK_OWNER")
+        bot_token = env.get("CD_E2E_BOT_TOKEN", "").strip() or None
+        bot_login = env.get("CD_E2E_BOT_LOGIN", "").strip() or DEFAULT_BOT_LOGIN
+        _validated(bot_login, _BOT_LOGIN, "CD_E2E_BOT_LOGIN")
+        bot_repo = env.get("CD_E2E_BOT_REPO", "").strip() or main_repo
+        if bot_repo:
+            _validated(bot_repo, _REPO, "CD_E2E_BOT_REPO")
         return cls(
             live=live,
             owner=owner,
@@ -149,6 +171,10 @@ class SandboxConfig:
             poll_interval_seconds=_positive_float(env, "CD_E2E_POLL_INTERVAL_SECONDS", 10.0),
             egress_workflow=egress,
             allowed_hosts=hosts,
+            fork_owner=fork_owner,
+            bot_token=bot_token,
+            bot_login=bot_login,
+            bot_repo=bot_repo,
         )
 
     def missing_requirements(self, *, gh_available: bool = False) -> tuple[str, ...]:
