@@ -594,7 +594,17 @@ def test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort() -> None:
     assert sandbox.created_repos == ()
     user = sandbox.create_comment(seeded.repo, seeded.pr_number, "decoy user")
     bot = sandbox.create_comment(seeded.repo, seeded.pr_number, "decoy bot")
-    client.pr_comments[(seeded.repo, seeded.pr_number)] = [{"id": 999, "body": "product"}]
+    client.pr_comments[(seeded.repo, seeded.pr_number)] = [
+        {"id": 999, "body": "product"},
+        {
+            "id": 1000,
+            "user": {"login": "github-advanced-security[bot]", "type": "Bot"},
+            "body": (
+                "You are seeing this message because GitHub Code Scanning has recently "
+                "been set up for this repository."
+            ),
+        },
+    ]
     sandbox.create_label(seeded.repo, "cd-e2e-run-1")
     client.fail_cleanup.update(
         {"label", "close_pr", f"ref:refs/heads/{seeded.head_branch}", f"comment:{user['id']}"}
@@ -604,6 +614,7 @@ def test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort() -> None:
         (seeded.repo, bot["id"]),
         (seeded.repo, user["id"]),
         (seeded.repo, 999),
+        (seeded.repo, 1000),
     ]
     assert client.closed_prs == [(seeded.repo, seeded.pr_number, "closed")]
     assert set(client.deleted_refs) == {

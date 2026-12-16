@@ -40,6 +40,23 @@ _OUTPUTS_BEGIN: Final = "CD_E2E_OUTPUTS_BEGIN"
 _OUTPUTS_END: Final = "CD_E2E_OUTPUTS_END"
 _SUMMARY_BEGIN: Final = "CD_E2E_SUMMARY_BEGIN"
 _SUMMARY_END: Final = "CD_E2E_SUMMARY_END"
+_CODE_SCANNING_ONBOARDING_LOGIN: Final = "github-advanced-security[bot]"
+_CODE_SCANNING_ONBOARDING_PREFIX: Final = (
+    "you are seeing this message because github code scanning has recently been set up "
+    "for this repository"
+)
+
+
+def _is_code_scanning_onboarding_notice(comment: Mapping[str, Any]) -> bool:
+    """Whether GitHub's Advanced Security bot posted its one-time scanning notice."""
+    user = comment.get("user")
+    login = user.get("login") if isinstance(user, Mapping) else None
+    if login != _CODE_SCANNING_ONBOARDING_LOGIN:
+        return False
+    body = comment.get("body")
+    if not isinstance(body, str):
+        return False
+    return body.lstrip().casefold().startswith(_CODE_SCANNING_ONBOARDING_PREFIX)
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,7 +406,19 @@ class Sandbox:
         return sticky_comments(comments, repo, number)
 
     def all_comments(self, repo: str, number: int) -> list[dict[str, Any]]:
-        return [dict(item) for item in parse_comments(self.client.list_comments(repo, number))]
+        """Countable PR comments, excluding GitHub's Code Scanning onboarding notice.
+
+        After the Action uploads SARIF on a fresh public repository, GitHub's
+        ``github-advanced-security[bot]`` posts a one-time platform onboarding comment.
+        It is not a product or user comment, so it must not break single-comment
+        assertions; product duplicates and other user/App-bot comments still count here.
+        Cleanup still deletes every comment returned by ``list_comments``.
+        """
+        return [
+            dict(item)
+            for item in parse_comments(self.client.list_comments(repo, number))
+            if not _is_code_scanning_onboarding_notice(item)
+        ]
 
     def create_comment(
         self, repo: str, number: int, body: str, *, client: GitHubClient | None = None

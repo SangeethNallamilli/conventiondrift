@@ -214,6 +214,9 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         ),
     },
     "tests/unit/test_e2e_drivers.py": {
+        "test_all_comments_filters_only_the_code_scanning_onboarding_notice": (
+            "fake client answers immediately; no polling loop runs and no wall-time budget"
+        ),
         "test_sandbox_collects_comments_and_annotations_through_parsers": (
             "fake client answers immediately; no polling loop runs and no wall-time budget"
         ),
