@@ -23,6 +23,8 @@ from e2e.parsers import (
     DriverError,
     JobSummary,
     RunSummary,
+    clean_log_lines,
+    marker_block,
     parse_annotations,
     parse_comments,
     parse_jobs,
@@ -33,8 +35,7 @@ from e2e.parsers import (
 from e2e.plans import FixturePlan
 from e2e.templates import missing_workflow_variables
 
-OUTCOME_MARKER: Final = re.compile(r"CD_E2E_OUTCOME=([A-Za-z]+)")
-_LOG_PREFIX: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z\s?")
+OUTCOME_MARKER: Final = re.compile(r"^CD_E2E_OUTCOME=([A-Za-z]+)$")
 _OUTPUTS_BEGIN: Final = "CD_E2E_OUTPUTS_BEGIN"
 _OUTPUTS_END: Final = "CD_E2E_OUTPUTS_END"
 _SUMMARY_BEGIN: Final = "CD_E2E_SUMMARY_BEGIN"
@@ -55,22 +56,14 @@ class SeededFixture:
 
 def parse_action_markers(log_text: str) -> tuple[str | None, dict[str, str], str]:
     """Read the e2e echo step's outcome, Action outputs JSON and step summary from a job log."""
-    lines = [_LOG_PREFIX.sub("", line) for line in log_text.splitlines()]
-    text = "\n".join(lines)
-    outcome_match = OUTCOME_MARKER.search(text)
-    outcome = outcome_match.group(1) if outcome_match else None
-
-    def between(begin: str, end: str) -> str:
-        start = text.find(begin)
-        if start < 0:
-            raise DriverError(f"log marker {begin!r} not found")
-        start += len(begin)
-        stop = text.find(end, start)
-        if stop < 0:
-            raise DriverError(f"log marker {end!r} not found after {begin!r}")
-        return text[start:stop].strip()
-
-    outputs_text = between(_OUTPUTS_BEGIN, _OUTPUTS_END)
+    lines = clean_log_lines(log_text)
+    outcome: str | None = None
+    for line in lines:
+        outcome_match = OUTCOME_MARKER.fullmatch(line.strip())
+        if outcome_match is not None:
+            outcome = outcome_match.group(1)
+            break
+    outputs_text = marker_block(lines, _OUTPUTS_BEGIN, _OUTPUTS_END)
     try:
         outputs = json.loads(outputs_text)
     except json.JSONDecodeError as error:
@@ -80,7 +73,7 @@ def parse_action_markers(log_text: str) -> tuple[str | None, dict[str, str], str
     return (
         outcome,
         {str(k): str(v) for k, v in outputs.items()},
-        between(_SUMMARY_BEGIN, _SUMMARY_END),
+        marker_block(lines, _SUMMARY_BEGIN, _SUMMARY_END),
     )
 
 

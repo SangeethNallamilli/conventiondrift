@@ -666,6 +666,42 @@ def test_parse_action_markers_reads_outputs_and_summary_with_timestamp_prefixes(
         parse_action_markers("no markers")
 
 
+def test_parse_action_markers_ignores_ansi_echoed_shell_lines_and_bom() -> None:
+    log = "\n".join(
+        [
+            (
+                "\ufeff2026-12-16T01:02:03.1000000Z "
+                '\x1b[36;1mecho "CD_E2E_OUTCOME=${CD_OUTCOME}"\x1b[0m'
+            ),
+            '2026-12-16T01:02:03.1000001Z \x1b[36;1mecho "CD_E2E_OUTPUTS_BEGIN"\x1b[0m',
+            "2026-12-16T01:02:03.1000002Z \x1b[36;1mprintf '%s\\n' \"${CD_OUTPUTS}\"\x1b[0m",
+            '2026-12-16T01:02:03.1000003Z \x1b[36;1mecho "CD_E2E_OUTPUTS_END"\x1b[0m',
+            '2026-12-16T01:02:03.1000004Z \x1b[36;1mecho "CD_E2E_SUMMARY_BEGIN"\x1b[0m',
+            '2026-12-16T01:02:03.1000005Z \x1b[36;1mcat "${GITHUB_STEP_SUMMARY}" || true\x1b[0m',
+            '2026-12-16T01:02:03.1000006Z \x1b[36;1mecho ""\x1b[0m',
+            '2026-12-16T01:02:03.1000007Z \x1b[36;1mecho "CD_E2E_SUMMARY_END"\x1b[0m',
+            '2026-12-16T01:02:03.1000008Z echo "CD_E2E_OUTPUTS_BEGIN"',
+            "2026-12-16T01:02:03.1000009Z \x1b[36;1mCD_E2E_OUTCOME=success\x1b[0m",
+            "2026-12-16T01:02:03.1000010Z CD_E2E_OUTPUTS_BEGIN",
+            '2026-12-16T01:02:03.1000011Z {"new-stale-count":"1","stale-count":"1"}',
+            "2026-12-16T01:02:03.1000012Z CD_E2E_OUTPUTS_END",
+            "2026-12-16T01:02:03.1000013Z CD_E2E_SUMMARY_BEGIN",
+            "2026-12-16T01:02:03.1000014Z \x1b[36;1m## Dependabot report\x1b[0m",
+            "2026-12-16T01:02:03.1000015Z ",
+            "2026-12-16T01:02:03.1000016Z - **warning**: `AGENTS.md:1`",
+            "2026-12-16T01:02:03.1000017Z ",
+            "2026-12-16T01:02:03.1000018Z The comment was skipped.",
+            "2026-12-16T01:02:03.1000019Z CD_E2E_SUMMARY_END",
+        ]
+    )
+    outcome, outputs, summary = parse_action_markers(log)
+    assert outcome == "success"
+    assert outputs == {"new-stale-count": "1", "stale-count": "1"}
+    assert summary == (
+        "## Dependabot report\n\n- **warning**: `AGENTS.md:1`\n\nThe comment was skipped."
+    )
+
+
 # --------------------------------------------------------------------------- templates
 
 

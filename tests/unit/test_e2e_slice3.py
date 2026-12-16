@@ -898,6 +898,19 @@ def test_json_marker_parser_handles_timestamps_and_rejects_bad_blocks() -> None:
         extract_json_marker("BEGIN\n[1]\nEND", "BEGIN", "END")
 
 
+def test_json_marker_parser_ignores_ansi_echoed_commands_and_bom() -> None:
+    log = "\n".join(
+        [
+            '\ufeff2026-12-16T01:02:03.1234567Z \x1b[36;1mecho "CD_BEGIN"\x1b[0m',
+            '2026-12-16T01:02:03.1234568Z echo "CD_END"',
+            "2026-12-16T01:02:03.1234569Z \x1b[36;1mCD_BEGIN\x1b[0m",
+            '2026-12-16T01:02:03.1234570Z {"ok": true, "n": 2}',
+            "2026-12-16T01:02:03.1234571Z CD_END",
+        ]
+    )
+    assert extract_json_marker(log, "CD_BEGIN", "CD_END") == {"ok": True, "n": 2}
+
+
 def test_generated_hostile_files_are_valid_python_and_carry_payloads() -> None:
     traps = booby_trap_files(port=12345)
     assert set(traps) == {

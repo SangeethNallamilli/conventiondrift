@@ -200,6 +200,11 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
             "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
         ),
     },
+    "tests/unit/test_e2e_slice4.py": {
+        "test_setup_drivers_reuse_the_plan_built_for_appendix_a": (
+            "calls setup drivers with a fake sandbox only; asserts plan reuse, no wall-time budget"
+        ),
+    },
     "tests/unit/test_e2e_framework.py": {
         "test_poll_until_returns_and_times_out_on_injected_clock": (
             "calls poll_until with an injected fake clock and sleep; asserts no wall time"

@@ -12,6 +12,7 @@ import re
 import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -273,6 +274,84 @@ def test_junit_check_requires_exact_expected_passed_tests_and_no_skips_failures_
     malformed.write_text("not xml", encoding="utf-8")
     assert any("cannot parse JUnit XML" in p for p in junit_problems(malformed, 29))
     assert any("must be positive" in p for p in junit_problems(good, 0))
+
+
+# --------------------------------------------------------------------------- setup plan reuse
+
+
+class _SetupClient:
+    def __init__(self) -> None:
+        self.comments: list[dict[str, Any]] = []
+
+    def get_owner(self, owner: str) -> dict[str, Any]:
+        return {"login": owner, "type": "Organization"}
+
+    def list_org_secrets(self, owner: str) -> list[dict[str, Any]]:
+        return []
+
+    def get_repo(self, repo: str) -> dict[str, Any]:
+        return {"full_name": repo, "private": False}
+
+    def list_contents(
+        self, repo: str, path: str = "", *, ref: str | None = None
+    ) -> list[dict[str, Any]]:
+        return [{"name": "conventiondrift.yml"}]
+
+    def list_repo_secrets(self, repo: str) -> list[dict[str, Any]]:
+        return []
+
+
+class _SetupSandbox:
+    def __init__(self) -> None:
+        self.config = SandboxConfig(action_repo="acme/conventiondrift", action_ref="v1")
+        self.client = _SetupClient()
+        self.plan: Any = None
+
+    def seed_fixture(self, plan: Any, *, workflow_text: str, slug: str) -> Any:
+        self.plan = plan
+        facts = plan.facts
+        self.client.comments = [
+            {
+                "id": 1,
+                "body": (
+                    f"{facts['rule_file']} line {facts['rule_line']}\n"
+                    f"{facts['rule_text']}\n"
+                    "Before this PR: 3 of 40\n"
+                    "After this PR:  0 of 40\n"
+                    f"{facts['causing_file']}"
+                ),
+            }
+        ]
+        return SimpleNamespace(
+            repo="acme/cd-e2e-f10-1-demo",
+            base_sha="a" * 40,
+            head_sha="b" * 40,
+            pr_number=11,
+        )
+
+    def wait_for_new_pr_run(self, repo: str, head_sha: str, *, workflow_path_suffix: str) -> Any:
+        return SimpleNamespace(
+            succeeded=True, html_url="https://example/run/1", conclusion="success"
+        )
+
+    def all_comments(self, repo: str, number: int) -> list[dict[str, Any]]:
+        return list(self.client.comments)
+
+    def sticky(self, repo: str, number: int) -> list[dict[str, Any]]:
+        return list(self.client.comments)
+
+
+def test_setup_drivers_reuse_the_plan_built_for_appendix_a(tmp_path: Path) -> None:
+    from e2e import test_sandbox_setup
+
+    for test in (
+        test_sandbox_setup.test_ac_f10_1_appendix_a_only,
+        test_sandbox_setup.test_ac_n3_3_no_repo_secrets,
+    ):
+        sandbox = _SetupSandbox()
+        test(cast(Any, sandbox), tmp_path / test.__name__)
+        assert sandbox.plan is not None
+        assert sandbox.plan.facts["rule_text"] == "Use requests for HTTP calls"
 
 
 # --------------------------------------------------------------------------- workflow contract

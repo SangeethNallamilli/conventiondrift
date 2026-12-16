@@ -26,14 +26,16 @@ def _assert_no_sandbox_secrets(sandbox: Sandbox) -> None:
         assert sandbox.client.list_org_secrets(owner) == [], "organization secrets must be absent"
 
 
-def _run_appendix_a(sandbox: Sandbox, tmp_path: Path) -> tuple[Any, RunSummary, str]:
+def _run_appendix_a(
+    sandbox: Sandbox, tmp_path: Path
+) -> tuple[Any, RunSummary, str, dict[str, Any]]:
     workflow = render_appendix_a_workflow(sandbox.config.action_repo, sandbox.config.action_ref)
     plan = f5_1_plan(tmp_path)
     seeded = sandbox.seed_fixture(plan, workflow_text=workflow, slug="f10-1")
     run = sandbox.wait_for_new_pr_run(
         seeded.repo, seeded.head_sha, workflow_path_suffix="conventiondrift.yml"
     )
-    return seeded, run, workflow
+    return seeded, run, workflow, dict(plan.facts)
 
 
 def _assert_f5_1_comment(sandbox: Sandbox, repo: str, number: int, facts: dict[str, Any]) -> None:
@@ -52,7 +54,7 @@ def _assert_f5_1_comment(sandbox: Sandbox, repo: str, number: int, facts: dict[s
 def test_ac_f10_1_appendix_a_only(live_sandbox: Sandbox, tmp_path: Path) -> None:
     """AC-F10.1: fresh public repo with Appendix A as the only workflow completes and comments."""
     sandbox = live_sandbox
-    seeded, run, workflow = _run_appendix_a(sandbox, tmp_path)
+    seeded, run, workflow, facts = _run_appendix_a(sandbox, tmp_path)
     assert run.succeeded, f"workflow run {run.html_url} concluded {run.conclusion!r}"
     repo_info = sandbox.client.get_repo(seeded.repo)
     assert repo_info.get("private") is False, "AC-F10.1 requires a fresh public repository"
@@ -70,15 +72,15 @@ def test_ac_f10_1_appendix_a_only(live_sandbox: Sandbox, tmp_path: Path) -> None
     )
     assert sandbox.client.list_repo_secrets(seeded.repo) == [], "repository secrets must be absent"
     _assert_no_sandbox_secrets(sandbox)
-    _assert_f5_1_comment(sandbox, seeded.repo, seeded.pr_number, dict(f5_1_plan(tmp_path).facts))
+    _assert_f5_1_comment(sandbox, seeded.repo, seeded.pr_number, facts)
 
 
 def test_ac_n3_3_no_repo_secrets(live_sandbox: Sandbox, tmp_path: Path) -> None:
     """AC-N3.3: Appendix A workflow with no repository/organization secrets still works."""
     sandbox = live_sandbox
-    seeded, run, workflow = _run_appendix_a(sandbox, tmp_path)
+    seeded, run, workflow, facts = _run_appendix_a(sandbox, tmp_path)
     assert run.succeeded, f"workflow run {run.html_url} concluded {run.conclusion!r}"
     assert "secrets." not in workflow and "secrets:" not in workflow
     assert sandbox.client.list_repo_secrets(seeded.repo) == []
     _assert_no_sandbox_secrets(sandbox)
-    _assert_f5_1_comment(sandbox, seeded.repo, seeded.pr_number, dict(f5_1_plan(tmp_path).facts))
+    _assert_f5_1_comment(sandbox, seeded.repo, seeded.pr_number, facts)

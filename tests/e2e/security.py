@@ -14,7 +14,7 @@ from collections.abc import Mapping, Sequence
 from html.parser import HTMLParser
 from typing import Any, Final
 
-from e2e.parsers import DriverError
+from e2e.parsers import DriverError, clean_log_lines, marker_block
 
 HOSTILE_RULE: Final = (
     "Use requests, ping @someone <img src=x onerror=alert(1)> "
@@ -65,7 +65,6 @@ _BOLD_TAGS: Final = frozenset({"b", "strong"})
 _TOKEN_PATTERN: Final = re.compile(
     r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b"
 )
-_LOG_PREFIX: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z\s?")
 
 
 class _RenderedHtml(HTMLParser):
@@ -125,17 +124,8 @@ def token_like_values(text: str) -> list[str]:
 
 
 def extract_json_marker(log_text: str, begin: str, end: str) -> dict[str, Any]:
-    """Read the JSON object between two marker strings in a timestamped Actions log."""
-    lines = [_LOG_PREFIX.sub("", line) for line in log_text.splitlines()]
-    text = "\n".join(lines)
-    start = text.find(begin)
-    if start < 0:
-        raise DriverError(f"log marker {begin!r} not found")
-    start += len(begin)
-    stop = text.find(end, start)
-    if stop < 0:
-        raise DriverError(f"log marker {end!r} not found after {begin!r}")
-    raw = text[start:stop].strip()
+    """Read the JSON object between two standalone marker lines in a timestamped Actions log."""
+    raw = marker_block(clean_log_lines(log_text), begin, end)
     try:
         payload = json.loads(raw)
     except json.JSONDecodeError as error:

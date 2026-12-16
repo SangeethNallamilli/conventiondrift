@@ -8,10 +8,11 @@ these parsers, and polling fails closed on timeout.
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, Final, TypeVar
 from urllib.parse import urlsplit
 
 T = TypeVar("T")
@@ -26,6 +27,40 @@ class DriverError(RuntimeError):
 
 class DriverTimeout(DriverError):
     """Polling did not reach the expected state before the deadline."""
+
+
+_LOG_PREFIX: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z\s?")
+_ANSI_CSI: Final = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def clean_log_lines(log_text: str) -> list[str]:
+    """Strip BOM, Actions timestamp prefixes and ANSI CSI sequences from every log line."""
+    lines: list[str] = []
+    for raw in log_text.splitlines():
+        line = raw.replace("\ufeff", "")
+        line = _LOG_PREFIX.sub("", line)
+        lines.append(_ANSI_CSI.sub("", line))
+    return lines
+
+
+def marker_block(lines: Sequence[str], begin: str, end: str) -> str:
+    """Text between standalone ``begin`` and ``end`` marker lines.
+
+    Matching the stripped line exactly ignores echoed shell commands such as
+    ``echo "CD_E2E_OUTPUTS_BEGIN"`` that GitHub prints before the real output.
+    """
+    start: int | None = None
+    for index, line in enumerate(lines):
+        candidate = line.strip()
+        if start is None:
+            if candidate == begin:
+                start = index
+            continue
+        if candidate == end:
+            return "\n".join(lines[start + 1 : index]).strip()
+    if start is None:
+        raise DriverError(f"log marker {begin!r} not found")
+    raise DriverError(f"log marker {end!r} not found after {begin!r}")
 
 
 def _mapping(value: object, what: str) -> Mapping[str, Any]:
