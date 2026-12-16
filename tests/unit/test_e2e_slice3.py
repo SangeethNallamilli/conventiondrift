@@ -70,6 +70,7 @@ from e2e.templates import (
     TemplateError,
     missing_workflow_variables,
     render_action_workflow,
+    render_appendix_a_workflow,
     render_artifact_action_workflow,
     render_injection_command_workflow,
     render_injection_n314_workflow,
@@ -77,6 +78,7 @@ from e2e.templates import (
     render_no_execution_workflow,
     render_prt_workflow,
     render_shadow_package_workflow,
+    render_shallow_workflow,
     render_trigger_matrix_workflow,
     required_workflow_variables,
 )
@@ -1113,3 +1115,32 @@ def test_rendered_slice3_templates_are_valid_yaml() -> None:
     for text in rendered:
         parsed = yaml.safe_load(text)
         assert isinstance(parsed, dict) and "jobs" in parsed
+
+
+def test_echo_steps_capture_the_previous_step_summary_file() -> None:
+    repo, ref = "acme/conventiondrift", "v1"
+    capture = (
+        '          summary_file="$(ls -t "$RUNNER_TEMP"/_runner_file_commands/step_summary_* '
+        "2>/dev/null | grep -v -F \"${GITHUB_STEP_SUMMARY##*/}\" | grep -v -- '-scrubbed$' "
+        '| head -1 || true)"\n'
+        '          if [ -n "$summary_file" ]; then cat "$summary_file" || true; fi'
+    )
+    templates_with_echo = (
+        render_action_workflow(action_repo=repo, action_ref=ref),
+        render_artifact_action_workflow(action_repo=repo, action_ref=ref),
+        render_injection_command_workflow(action_repo=repo, action_ref=ref),
+        render_injection_n314_workflow(action_repo=repo, action_ref=ref),
+        render_labeled_action_workflow(action_repo=repo, action_ref=ref),
+        render_no_execution_workflow(action_repo=repo, action_ref=ref),
+        render_shadow_package_workflow(action_repo=repo, action_ref=ref),
+        render_shallow_workflow(action_repo=repo, action_ref=ref),
+        render_trigger_matrix_workflow(action_repo=repo, action_ref=ref),
+    )
+    for text in templates_with_echo:
+        assert capture in text
+        assert 'cat "${GITHUB_STEP_SUMMARY}" || true' not in text
+    assert "summary_file" not in render_prt_workflow(action_repo=repo, action_ref=ref)
+    assert 'CD_E2E_SUMMARY_BYTES=$(wc -c < "$GITHUB_STEP_SUMMARY"' in render_prt_workflow(
+        action_repo=repo, action_ref=ref
+    )
+    assert "summary_file" not in render_appendix_a_workflow(repo, ref)
