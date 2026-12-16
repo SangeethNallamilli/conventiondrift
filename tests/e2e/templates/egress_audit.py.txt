@@ -1,0 +1,204 @@
+"""Egress audit wrapper for the Set T sandbox (CON-56). Copied to $RUNNER_TEMP before running.
+
+It wraps Python socket entry points, runs the conventiondrift Action entry in-process, and
+writes one JSON result: destinations seen, blocked attempts, exit code, Action outputs and the
+step summary. In ``blocked`` mode any destination outside CD_EGRESS_ALLOWED_HOSTS raises before
+the connection is made; in ``open`` mode it is recorded and allowed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ipaddress
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+LOCAL_NAMES = {"localhost", "localhost.localdomain"}
+
+
+def parse_outputs(text: str) -> dict[str, str]:
+    outputs: dict[str, str] = {}
+    lines = text.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if "<<" in line and "=" not in line.split("<<", 1)[0]:
+            key, delimiter = line.split("<<", 1)
+            values: list[str] = []
+            index += 1
+            while index < len(lines) and lines[index] != delimiter:
+                values.append(lines[index])
+                index += 1
+            outputs[key] = "\n".join(values)
+        elif "=" in line:
+            key, value = line.split("=", 1)
+            outputs[key] = value
+        index += 1
+    return outputs
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=("open", "blocked"), required=True)
+    parser.add_argument("--action-path", type=Path, required=True)
+    parser.add_argument("--result", type=Path, required=True)
+    args = parser.parse_args()
+
+    allowed = {
+        item.strip().strip("[]").casefold().rstrip(".")
+        for item in os.environ.get("CD_EGRESS_ALLOWED_HOSTS", "api.github.com").split(",")
+        if item.strip()
+    }
+    destinations: list[dict[str, object]] = []
+    blocked: list[dict[str, object]] = []
+    aliases: dict[str, str] = {}
+
+    def normalise(host: str) -> str:
+        return host.strip().strip("[]").casefold().rstrip(".")
+
+    def is_local(host: str) -> bool:
+        if host in LOCAL_NAMES:
+            return True
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        return address.is_loopback or address.is_unspecified
+
+    def check(host: str, port: int | None, via: str) -> None:
+        if not host or is_local(host):
+            return
+        resolved = aliases.get(host, host)
+        if is_local(resolved):
+            return
+        ok = normalise(resolved) in allowed
+        entry: dict[str, object] = {
+            "host": resolved,
+            "port": port,
+            "via": via,
+            "allowed": ok,
+        }
+        if ok:
+            destinations.append(entry)
+        else:
+            if args.mode == "blocked":
+                blocked.append(entry)
+            else:
+                destinations.append(entry)
+            if args.mode == "blocked":
+                raise PermissionError(f"egress blocked by audit: {resolved}:{port}")
+
+    saved = {
+        "connect": socket.socket.connect,
+        "connect_ex": socket.socket.connect_ex,
+        "create_connection": socket.create_connection,
+        "getaddrinfo": socket.getaddrinfo,
+        "sendto": socket.socket.sendto,
+    }
+
+    def host_port(address: object) -> tuple[str | None, int | None]:
+        if isinstance(address, tuple) and len(address) >= 2:
+            host = address[0]
+            port = address[1]
+            if isinstance(host, bytes):
+                host = host.decode("ascii", "backslashreplace")
+            if isinstance(host, str) and isinstance(port, int):
+                return host, port
+        return None, None
+
+    def connect(sock: socket.socket, address: object, *rest: object) -> object:
+        host, port = host_port(address)
+        if host is not None:
+            check(host, port, "connect")
+        return saved["connect"](sock, address, *rest)
+
+    def connect_ex(sock: socket.socket, address: object, *rest: object) -> object:
+        host, port = host_port(address)
+        if host is not None:
+            check(host, port, "connect_ex")
+        return saved["connect_ex"](sock, address, *rest)
+
+    def create_connection(address: object, *rest: object, **kwargs: object) -> object:
+        host, port = host_port(address)
+        if host is not None:
+            check(host, port, "create_connection")
+        return saved["create_connection"](address, *rest, **kwargs)
+
+    def sendto(sock: socket.socket, data: object, *rest: object) -> object:
+        address = rest[-1] if rest else None
+        host, port = host_port(address)
+        if host is not None:
+            check(host, port, "sendto")
+        return saved["sendto"](sock, data, *rest)
+
+    def getaddrinfo(host: object, port: object, *rest: object, **kwargs: object) -> object:
+        text = host.decode("ascii", "backslashreplace") if isinstance(host, bytes) else host
+        if isinstance(text, str):
+            check(text, int(port) if isinstance(port, (int, str)) and str(port).isdigit() else None, "getaddrinfo")
+        result = saved["getaddrinfo"](host, port, *rest, **kwargs)
+        if isinstance(text, str) and normalise(text) in allowed:
+            for item in result:
+                sockaddr = item[4]
+                if isinstance(sockaddr, tuple) and sockaddr:
+                    aliases[str(sockaddr[0])] = text
+        return result
+
+    setattr(socket.socket, "connect", connect)
+    setattr(socket.socket, "connect_ex", connect_ex)
+    setattr(socket, "create_connection", create_connection)
+    setattr(socket.socket, "sendto", sendto)
+    setattr(socket, "getaddrinfo", getaddrinfo)
+
+    exit_code = 1
+    error_name = ""
+    try:
+        for key, value in {
+            "GITHUB_ACTION_PATH": str(args.action_path.resolve()),
+            "INPUT_FAIL_ON": "",
+            "INPUT_COMMENT": "true",
+            "INPUT_SARIF": "true",
+            "INPUT_HISTORY_DAYS": "",
+            "INPUT_PATHS": "",
+            "INPUT_EXCLUDE": "",
+            "INPUT_CONFIG": "",
+        }.items():
+            os.environ.setdefault(key, value)
+        src = args.action_path.resolve() / "src"
+        sys.path.insert(0, str(src))
+        from conventiondrift.action import main as action_main
+
+        result = action_main()
+        exit_code = int(result) if isinstance(result, int) else 0
+    except BaseException as error:  # recorded in the artifact; the job still fails
+        exit_code = 1
+        error_name = type(error).__name__
+    finally:
+        setattr(socket.socket, "connect", saved["connect"])
+        setattr(socket.socket, "connect_ex", saved["connect_ex"])
+        setattr(socket, "create_connection", saved["create_connection"])
+        setattr(socket.socket, "sendto", saved["sendto"])
+        setattr(socket, "getaddrinfo", saved["getaddrinfo"])
+
+    output_path = os.environ.get("GITHUB_OUTPUT", "")
+    outputs = parse_outputs(Path(output_path).read_text("utf-8")) if output_path and Path(output_path).is_file() else {}
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
+    summary = Path(summary_path).read_text("utf-8") if summary_path and Path(summary_path).is_file() else ""
+    payload = {
+        "mode": args.mode,
+        "destinations": destinations,
+        "blocked_attempts": blocked,
+        "exit_code": exit_code,
+        "error": error_name,
+        "outputs": outputs,
+        "summary": summary,
+    }
+    args.result.parent.mkdir(parents=True, exist_ok=True)
+    args.result.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

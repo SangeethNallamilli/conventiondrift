@@ -1,0 +1,14 @@
+name: conventiondrift
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+jobs:
+  conventiondrift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: {{ACTION_REPO}}@{{ACTION_REF}}
