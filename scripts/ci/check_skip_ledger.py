@@ -3,9 +3,24 @@
 
 Each test job writes JUnit XML; the ``cli-matrix`` job downloads them all and sums the
 counts per leg for the event that ran. The expected numbers in ``tests/ci_shards.json``
-are pinned to this tree: every leg executes the same test total, the pull_request legs
-have the measured skips ubuntu 43, Windows 222, macOS 50 and git-minimum 59, and the
-serial matrix pins each Python version's skip total. ``events`` in the manifest names the
+are pinned to this tree: the pull_request legs (Python 3.11) execute 11494 tests, the
+serial legs execute a per-Python-version total (11494 on 3.11 and 3.12, 11503 on 3.13,
+11510 on 3.14, 11567 on 3.15: the totals measured on workflow_dispatch run 49703275702 plus
+the 95 offline tests added by CON-56: 35 in tests/unit/test_e2e_framework.py, 12 in
+tests/unit/test_e2e_drivers.py, 35 in tests/unit/test_e2e_slice3.py, 11 in
+tests/unit/test_e2e_slice4.py, 1 in tests/unit/test_testkit_net_monitor.py and the manifest
+exclusion guard in tests/unit/test_ci_gate_checkers.py), the
+pull_request legs have the measured skips ubuntu 43, Windows 222, macOS 50 and
+git-minimum 59, and the serial matrix pins each Python version's skip total. The
+per-version total varies because ``tests/unit/test_safefs.py`` parametrizes
+``test_every_stdlib_codec_cookie_decodes_or_is_skipped`` over the stdlib
+``encodings.aliases`` set, whose entries differ between CPython versions; that is a test
+input, not a skipped or missing test. Run 49703275702's recorded ``cli-matrix`` job was
+red only because it ran the old constant pin before this manifest merged; the new pins
+replay green on that run's own artifacts. The pins track the runner patch versions of
+that run (ubuntu 3.13.18/3.14.10/3.15.2, macOS and Windows 3.13.17/3.14.10/3.15.2);
+the codec alias set can change with a patch release, so a runner update will redden the
+ledger until the pins are refreshed, by design. ``events`` in the manifest names the
 legs each event runs (pull_request shards, push 3.11 serial, schedule/workflow_dispatch
 3.11 to 3.15 serial). The total has moved with every test-adding PR since the serial
 layout at ``da19fdd`` (CON-33 eval fixtures, the T-053 harness, and the CON-34

@@ -1,0 +1,35 @@
+name: conventiondrift workflow-command injection e2e
+on: pull_request
+permissions:
+  contents: read
+  pull-requests: write
+  security-events: write
+jobs:
+  conventiondrift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: cd
+        uses: {{ACTION_REPO}}@{{ACTION_REF}}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Echo outputs, summary and later-step controls
+        if: always()
+        env:
+          CD_OUTCOME: ${{ steps.cd.outcome }}
+          CD_OUTPUTS: ${{ toJSON(steps.cd.outputs) }}
+        run: |
+          echo "CD_E2E_OUTCOME=${CD_OUTCOME}"
+          echo "CD_E2E_OUTPUTS_BEGIN"
+          printf '%s\n' "${CD_OUTPUTS}"
+          echo "CD_E2E_OUTPUTS_END"
+          echo "CD_E2E_SUMMARY_BEGIN"
+          summary_file="$(ls -t "$RUNNER_TEMP"/_runner_file_commands/step_summary_* 2>/dev/null | grep -v -F "${GITHUB_STEP_SUMMARY##*/}" | grep -v -- '-scrubbed$' | head -1 || true)"
+          if [ -n "$summary_file" ]; then cat "$summary_file" || true; fi
+          echo ""
+          echo "CD_E2E_SUMMARY_END"
+          echo "CD_E2E_MASK_CHECK secret"
+          echo "::notice file=AGENTS.md,line=9,title=CD_E2E_LATER_COMMAND_OK::later-step-ok"
+          echo "CD_E2E_LATER_STEP_RAN" >> "$GITHUB_STEP_SUMMARY"

@@ -120,6 +120,16 @@ def test_manifest_paths_prints_existing_files() -> None:
     assert tm.main(["--paths", "--group", "traced-a"]) == 0
 
 
+def test_manifest_excludes_live_e2e_drivers_from_default_groups() -> None:
+    """CON-56: tests/e2e drivers are live-only and never join the default CI shards."""
+    assert (REPO / "tests" / "e2e" / "test_sandbox_setup.py").is_file()
+    every = set(tm.all_test_files())
+    assert every and not any(path.startswith("tests/e2e/") for path in every)
+    groups = tm.resolve_groups(tm.load_manifest(MANIFEST))
+    for group, files in groups.items():
+        assert not any(path.startswith("tests/e2e/") for path in files), group
+
+
 def test_manifest_catch_all_is_complete_and_disjoint() -> None:
     groups = tm.resolve_groups(tm.load_manifest(MANIFEST))
     every = set(tm.all_test_files())
@@ -383,6 +393,7 @@ def test_ledger_selects_only_the_legs_the_event_runs(
 ) -> None:
     _write_junit(tmp_path / "junit-ubuntu.xml", ["passed"])
     _write_junit(tmp_path / "junit-serial-ubuntu-3.11.xml", ["passed", "skipped"])
+    _write_junit(tmp_path / "junit-serial-ubuntu-3.15.xml", ["passed", "passed", "passed"])
     manifest: dict[str, object] = {
         "skip_ledger": {
             "ubuntu": {"tests": 1, "total": 0, "junit": ["junit-ubuntu.xml"]},
@@ -391,20 +402,30 @@ def test_ledger_selects_only_the_legs_the_event_runs(
                 "total": 1,
                 "junit": ["junit-serial-ubuntu-3.11.xml"],
             },
+            # The serial matrix pins a different test total per Python version; an
+            # event selecting both legs must check each against its own pin.
+            "serial-ubuntu-3.15": {
+                "tests": 3,
+                "total": 0,
+                "junit": ["junit-serial-ubuntu-3.15.xml"],
+            },
         },
         "events": {
             "pull_request": ["ubuntu"],
             "push": ["serial-ubuntu-3.11"],
-            "schedule": ["serial-ubuntu-3.11"],
-            "workflow_dispatch": ["serial-ubuntu-3.11"],
+            "schedule": ["serial-ubuntu-3.11", "serial-ubuntu-3.15"],
+            "workflow_dispatch": ["serial-ubuntu-3.11", "serial-ubuntu-3.15"],
         },
     }
     assert sl.check(tmp_path, manifest, "pull_request") == 0
     assert sl.check(tmp_path, manifest, "push") == 0
+    assert sl.check(tmp_path, manifest, "schedule") == 0
     (tmp_path / "junit-serial-ubuntu-3.11.xml").unlink()
     assert sl.check(tmp_path, manifest, "pull_request") == 0
     assert sl.check(tmp_path, manifest, "push") == 1
     assert "missing JUnit files: junit-serial-ubuntu-3.11.xml" in capsys.readouterr().err
+    assert sl.check(tmp_path, manifest, "schedule") == 1
+    assert "junit-serial-ubuntu-3.11.xml" in capsys.readouterr().err
 
 
 def test_ledger_unknown_event_is_exit_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

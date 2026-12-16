@@ -1,0 +1,89 @@
+# Opt-in live Set T sandbox workflow (T-054 / CON-56 slice 4, AC-N3.4 / CON-28/T-038).
+#
+# Manual dispatch only: it never runs on pull requests, pushes, or a schedule, so sandbox
+# secrets are never exposed to untrusted PR code. The default CI workflow still ignores
+# tests/e2e. Every third-party uses: is pinned to a full 40-character SHA with a version
+# comment (R7.3, AC-N3.11). See tests/e2e/README.md for the secrets/variables the owner must
+# configure and the exact preflight, live-run, JUnit, and artifact behavior.
+#
+# Fail closed: the preflight step rejects missing configuration before pytest, and the
+# post-run JUnit check requires all 29 live tests executed with 0 skipped/failed/error.
+name: e2e-sandbox
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-sandbox
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHONHASHSEED: "0"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  live-sandbox:
+    name: live sandbox (Set T, CON-28/T-038)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install hash-pinned pip, then hashed locks
+        run: |
+          python3 scripts/ci/install_pinned_pip.py
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt -r requirements/dev.txt
+      - name: Install the package (no deps, no build isolation)
+        run: python -m pip install --no-deps --no-build-isolation -e .
+      - name: Confirm no PyPI PyYAML in this environment
+        run: python3 scripts/ci/check_no_pypi_yaml.py
+      - name: Live sandbox preflight and live pytest (secrets passed to this step only)
+        id: live
+        env:
+          CD_E2E_LIVE: "1"
+          CD_E2E_REQUIRE_LIVE: "1"
+          CD_E2E_SANDBOX_OWNER: ${{ vars.CD_E2E_SANDBOX_OWNER }}
+          CD_E2E_GITHUB_TOKEN: ${{ secrets.CD_E2E_GITHUB_TOKEN }}
+          CD_E2E_BOT_TOKEN: ${{ secrets.CD_E2E_BOT_TOKEN }}
+          CD_E2E_MAIN_REPO: ${{ vars.CD_E2E_MAIN_REPO }}
+          CD_E2E_BOT_REPO: ${{ vars.CD_E2E_BOT_REPO }}
+          CD_E2E_FORK_OWNER: ${{ vars.CD_E2E_FORK_OWNER }}
+          CD_E2E_BOT_LOGIN: ${{ vars.CD_E2E_BOT_LOGIN }}
+          CD_E2E_ACTION_REPO: ${{ vars.CD_E2E_ACTION_REPO }}
+          CD_E2E_ACTION_REF: ${{ vars.CD_E2E_ACTION_REF }}
+          CD_E2E_API_URL: ${{ vars.CD_E2E_API_URL }}
+          CD_E2E_TRANSPORT: ${{ vars.CD_E2E_TRANSPORT }}
+          CD_E2E_FIXTURE_PREFIX: ${{ vars.CD_E2E_FIXTURE_PREFIX }}
+          CD_E2E_EGRESS_WORKFLOW: ${{ vars.CD_E2E_EGRESS_WORKFLOW }}
+          CD_E2E_ALLOWED_HOSTS: ${{ vars.CD_E2E_ALLOWED_HOSTS }}
+          CD_E2E_RUN_TIMEOUT_SECONDS: ${{ vars.CD_E2E_RUN_TIMEOUT_SECONDS }}
+          CD_E2E_POLL_INTERVAL_SECONDS: ${{ vars.CD_E2E_POLL_INTERVAL_SECONDS }}
+        run: |
+          set -euo pipefail
+          PYTHONPATH=tests python -m e2e.livecheck preflight
+          python -m pytest tests/e2e -m e2e_live -rs -q \
+            --junitxml="${RUNNER_TEMP}/junit-e2e-sandbox.xml"
+      - name: Verify JUnit XML has all 29 live tests executed with no skips or failures
+        if: always()
+        env:
+          JUNIT_PATH: ${{ runner.temp }}/junit-e2e-sandbox.xml
+        run: |
+          PYTHONPATH=tests python -m e2e.livecheck junit \
+            --path "${JUNIT_PATH}" --expected 29
+      - name: Upload live sandbox JUnit XML
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-sandbox-junit
+          path: ${{ runner.temp }}/junit-e2e-sandbox.xml
+          if-no-files-found: ignore
+          retention-days: 14
