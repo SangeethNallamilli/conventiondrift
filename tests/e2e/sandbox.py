@@ -31,6 +31,7 @@ from e2e.parsers import (
     sticky_comments,
 )
 from e2e.plans import FixturePlan
+from e2e.templates import missing_workflow_variables
 
 OUTCOME_MARKER: Final = re.compile(r"CD_E2E_OUTCOME=([A-Za-z]+)")
 _LOG_PREFIX: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z\s?")
@@ -436,6 +437,12 @@ class Sandbox:
         pr_client: GitHubClient | None = None,
         variables: Mapping[str, str] | None = None,
     ) -> SeededFixture:
+        missing_vars = missing_workflow_variables(workflow_text, variables)
+        if missing_vars:
+            raise DriverError(
+                "workflow references repository variable(s) not supplied in fixture variables: "
+                + ", ".join(missing_vars)
+            )
         persistent = existing_repo is not None
         if existing_repo is None:
             repo, created = self.repo(slug=slug or plan.name.replace("_", "-"))

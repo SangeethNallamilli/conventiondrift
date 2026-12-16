@@ -14,6 +14,7 @@ TEMPLATES_DIR: Final = Path(__file__).resolve().parent / "templates"
 _PLACEHOLDER: Final = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
 _ARTIFACT_NAME: Final = re.compile(r"[A-Za-z0-9_.-]{1,80}")
 _VARIABLE_NAME: Final = re.compile(r"[A-Z_][A-Z0-9_]*")
+_VARS_REFERENCE: Final = re.compile(r"\$\{\{\s*vars\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
 MATRIX_RUNNER_VARIABLE: Final = "CD_E2E_RUNNER"
 _PREFERRED_ARTIFACT_NAME: Final = "conventiondrift-artifacts"
 MIN_PERMISSIONS: Final[Mapping[str, str]] = {
@@ -131,24 +132,53 @@ def render_no_execution_workflow(
     )
 
 
+def required_workflow_variables(workflow_text: str) -> tuple[str, ...]:
+    """Repository ``vars.<NAME>`` names referenced by a rendered workflow."""
+    return tuple(sorted(set(_VARS_REFERENCE.findall(workflow_text))))
+
+
+def missing_workflow_variables(
+    workflow_text: str, variables: Mapping[str, str] | None
+) -> tuple[str, ...]:
+    """Referenced ``vars.<NAME>`` names not supplied with a non-empty fixture value."""
+    supplied = {name for name, value in (variables or {}).items() if value.strip()}
+    return tuple(
+        name for name in required_workflow_variables(workflow_text) if name not in supplied
+    )
+
+
 def render_artifact_action_workflow(
     *,
     action_repo: str,
     action_ref: str,
-    runner_variable: str = MATRIX_RUNNER_VARIABLE,
+    runner: str = "ubuntu-latest",
+    runner_variable: str | None = None,
     permissions: Mapping[str, str] | None = None,
     inputs: Mapping[str, object] | None = None,
     artifact_name: str = "cd-e2e-artifacts",
 ) -> str:
-    """Render the artifact workflow; ``runs-on`` reads a repo variable so bytes are shared."""
+    """Render the artifact workflow.
+
+    By default ``runs-on`` is a literal runner, so the workflow works on a fresh repository
+    with no Actions variables. Pass ``runner_variable=MATRIX_RUNNER_VARIABLE`` (or another
+    valid repo variable name) only when the caller creates that variable in the fixture
+    repository before the PR opens; the rendered ``runs-on`` then reads
+    ``${{ vars.<NAME> }}`` and stays byte-identical across runner repositories.
+    """
     _validated_artifact_name(artifact_name)
-    _validated_variable_name(runner_variable)
+    if runner_variable is not None:
+        _validated_variable_name(runner_variable)
+        runs_on = "${{ vars." + runner_variable + " }}"
+    else:
+        if not runner.strip() or any(char.isspace() for char in runner):
+            raise TemplateError(f"invalid runner label: {runner!r}")
+        runs_on = runner
     return render_template(
         "artifact_action_workflow.yml",
         _action_values(
             action_repo,
             action_ref,
-            RUNNER_VARIABLE=runner_variable,
+            RUNNER=runs_on,
             PERMISSIONS_LINES=_permissions_lines(
                 MIN_PERMISSIONS if permissions is None else permissions
             ),

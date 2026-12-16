@@ -300,6 +300,9 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         "test_download_artifact_containing_searches_artifacts_for_file": (
             "in-memory artifact list and filesystem writes only; no wall-time budget"
         ),
+        "test_workflow_variable_guard_fails_closed_for_missing_fixture_variables": (
+            "fails closed before any repo or polling work; fake client only, no wall-time budget"
+        ),
     },
 }
 EXEMPT: dict[str, str] = {

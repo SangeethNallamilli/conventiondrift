@@ -3,11 +3,11 @@
 
 Each test job writes JUnit XML; the ``cli-matrix`` job downloads them all and sums the
 counts per leg for the event that ran. The expected numbers in ``tests/ci_shards.json``
-are pinned to this tree: the pull_request legs (Python 3.11) execute 11468 tests, the
-serial legs execute a per-Python-version total (11468 on 3.11 and 3.12, 11477 on 3.13,
-11484 on 3.14, 11541 on 3.15: the totals measured on workflow_dispatch run 49703275702 plus
-the 69 offline tests added by CON-56: 32 in tests/unit/test_e2e_framework.py, 11 in
-tests/unit/test_e2e_drivers.py, 25 in tests/unit/test_e2e_slice3.py and the manifest
+are pinned to this tree: the pull_request legs (Python 3.11) execute 11469 tests, the
+serial legs execute a per-Python-version total (11469 on 3.11 and 3.12, 11478 on 3.13,
+11485 on 3.14, 11542 on 3.15: the totals measured on workflow_dispatch run 49703275702 plus
+the 70 offline tests added by CON-56: 32 in tests/unit/test_e2e_framework.py, 11 in
+tests/unit/test_e2e_drivers.py, 26 in tests/unit/test_e2e_slice3.py and the manifest
 exclusion guard in tests/unit/test_ci_gate_checkers.py), the
 pull_request legs have the measured skips ubuntu 43, Windows 222, macOS 50 and
 git-minimum 59, and the serial matrix pins each Python version's skip total. The

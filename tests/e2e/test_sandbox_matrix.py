@@ -39,6 +39,7 @@ def test_ac_n5_1_runner_matrix_byte_identical(live_sandbox: Sandbox, tmp_path: P
     shared_workflow = render_artifact_action_workflow(
         action_repo=sandbox.config.action_repo,
         action_ref=sandbox.config.action_ref,
+        runner_variable=MATRIX_RUNNER_VARIABLE,
         artifact_name=_ARTIFACT,
     )
     for index, runner in enumerate(sandbox.config.matrix_runners):

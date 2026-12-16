@@ -68,6 +68,7 @@ from e2e.templates import (
     MATRIX_RUNNER_VARIABLE,
     MIN_PERMISSIONS,
     TemplateError,
+    missing_workflow_variables,
     render_action_workflow,
     render_artifact_action_workflow,
     render_injection_command_workflow,
@@ -77,6 +78,7 @@ from e2e.templates import (
     render_prt_workflow,
     render_shadow_package_workflow,
     render_trigger_matrix_workflow,
+    required_workflow_variables,
 )
 
 _PLACEHOLDER = re.compile(r"\{\{[A-Z][A-Z0-9_]*\}\}")
@@ -589,6 +591,48 @@ def test_download_artifact_containing_searches_artifacts_for_file(tmp_path: Path
         download_artifact_containing(sandbox, "acme/demo", 5, "missing.json", tmp_path)
 
 
+def test_workflow_variable_guard_fails_closed_for_missing_fixture_variables() -> None:
+    matrix_workflow = render_artifact_action_workflow(
+        action_repo="acme/conventiondrift",
+        action_ref="v1",
+        runner_variable=MATRIX_RUNNER_VARIABLE,
+    )
+    assert required_workflow_variables("runs-on: ${{ vars.CD_E2E_RUNNER }}") == ("CD_E2E_RUNNER",)
+    assert missing_workflow_variables("runs-on: ${{ vars.CD_E2E_RUNNER }}", None) == (
+        "CD_E2E_RUNNER",
+    )
+    assert missing_workflow_variables(
+        "runs-on: ${{ vars.CD_E2E_RUNNER }}", {MATRIX_RUNNER_VARIABLE: " "}
+    ) == ("CD_E2E_RUNNER",)
+    assert (
+        missing_workflow_variables(
+            "runs-on: ${{ vars.CD_E2E_RUNNER }}", {MATRIX_RUNNER_VARIABLE: "ubuntu-latest"}
+        )
+        == ()
+    )
+    assert missing_workflow_variables(matrix_workflow, None) == (MATRIX_RUNNER_VARIABLE,)
+    default_workflow = render_artifact_action_workflow(
+        action_repo="acme/conventiondrift", action_ref="v1"
+    )
+    assert required_workflow_variables(default_workflow) == ()
+
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    with pytest.raises(DriverError, match=MATRIX_RUNNER_VARIABLE):
+        run_fixture(sandbox, _tiny_plan(), workflow_text=matrix_workflow, slug="guard")
+    assert client.created == [] and client.git_refs == {}
+    with pytest.raises(DriverError, match=MATRIX_RUNNER_VARIABLE):
+        sandbox.seed_fixture(_tiny_plan(), workflow_text=matrix_workflow, slug="guard")
+    assert client.created == []
+    seeded = sandbox.seed_fixture(
+        _tiny_plan(),
+        workflow_text=matrix_workflow,
+        slug="guard",
+        variables={MATRIX_RUNNER_VARIABLE: "ubuntu-latest"},
+    )
+    assert client.created_variables == [(seeded.repo, MATRIX_RUNNER_VARIABLE, "ubuntu-latest")]
+
+
 # --------------------------------------------------------------------------- matrix offline
 
 
@@ -701,13 +745,16 @@ def test_matrix_fixture_shared_workflow_reports_match_for_same_shas(tmp_path: Pa
     workflow = render_artifact_action_workflow(
         action_repo="acme/conventiondrift",
         action_ref="v1",
+        runner_variable=MATRIX_RUNNER_VARIABLE,
         artifact_name="cd-e2e-report",
     )
     assert workflow == render_artifact_action_workflow(
         action_repo="acme/conventiondrift",
         action_ref="v1",
+        runner_variable=MATRIX_RUNNER_VARIABLE,
         artifact_name="cd-e2e-report",
     )
+    assert required_workflow_variables(workflow) == (MATRIX_RUNNER_VARIABLE,)
     first = _run_plan_action(f5_1_plan(tmp_path / "plan-a"), tmp_path / "a", workflow)
     second = _run_plan_action(f5_1_plan(tmp_path / "plan-b"), tmp_path / "b", workflow)
     assert first[0] == second[0], "shared workflow fixture must produce identical base SHAs"
@@ -888,11 +935,23 @@ def test_artifact_labeled_and_trigger_templates_render_inputs_and_runners() -> N
         inputs={"fail-on": "none"},
         artifact_name="cd-e2e-report",
     )
-    assert "runs-on: ${{ vars.CD_E2E_RUNNER }}" in rendered
+    assert "runs-on: ubuntu-latest" in rendered
+    assert required_workflow_variables(rendered) == ()
     assert MATRIX_RUNNER_VARIABLE == "CD_E2E_RUNNER"
-    assert rendered == render_artifact_action_workflow(
+    shared = render_artifact_action_workflow(
         action_repo=repo,
         action_ref=ref,
+        runner_variable=MATRIX_RUNNER_VARIABLE,
+        permissions=MIN_PERMISSIONS,
+        inputs={"fail-on": "none"},
+        artifact_name="cd-e2e-report",
+    )
+    assert "runs-on: ${{ vars.CD_E2E_RUNNER }}" in shared
+    assert required_workflow_variables(shared) == (MATRIX_RUNNER_VARIABLE,)
+    assert shared == render_artifact_action_workflow(
+        action_repo=repo,
+        action_ref=ref,
+        runner_variable=MATRIX_RUNNER_VARIABLE,
         permissions=MIN_PERMISSIONS,
         inputs={"fail-on": "none"},
         artifact_name="cd-e2e-report",
@@ -905,6 +964,7 @@ def test_artifact_labeled_and_trigger_templates_render_inputs_and_runners() -> N
     assert 'fail-on: "none"' in rendered
     assert "pull-requests: write" in rendered
     assert _PLACEHOLDER.search(rendered) is None
+    assert _PLACEHOLDER.search(shared) is None
     action_workflow = render_action_workflow(
         action_repo=repo, action_ref=ref, artifact_name="ci-artifacts"
     )
@@ -920,6 +980,8 @@ def test_artifact_labeled_and_trigger_templates_render_inputs_and_runners() -> N
         render_artifact_action_workflow(
             action_repo=repo, action_ref=ref, runner_variable="bad name"
         )
+    with pytest.raises(TemplateError):
+        render_artifact_action_workflow(action_repo=repo, action_ref=ref, runner="bad runner")
     labeled = render_labeled_action_workflow(
         action_repo=repo, action_ref=ref, inputs={"comment": "true"}
     )
@@ -945,6 +1007,11 @@ def test_rendered_slice3_templates_are_valid_yaml() -> None:
             action_repo=repo,
             action_ref=ref,
             inputs={"fail-on": "none"},
+        ),
+        render_artifact_action_workflow(
+            action_repo=repo,
+            action_ref=ref,
+            runner_variable=MATRIX_RUNNER_VARIABLE,
         ),
         render_action_workflow(action_repo=repo, action_ref=ref),
         render_injection_command_workflow(action_repo=repo, action_ref=ref),
