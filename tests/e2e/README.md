@@ -75,7 +75,18 @@ pull-request, push, or schedule trigger, so sandbox secrets are never exposed to
 PR code. It has a minimal top-level `permissions` block (`contents: read`), SHA-pinned
 actions, and uploads results as an artifact.
 
-1. Configure the secrets and variables above in repository settings.
+**Default-branch prerequisite:** GitHub only fires `workflow_dispatch` when the workflow
+file exists on the repository's default branch, which is `main` here (this repository's PRs
+target `release/develop`). The workflow file must first land on `main` through the normal
+`release/develop` promotion/merge. Until it is on `main`, the Actions **Run workflow**
+button is unavailable and `gh workflow run e2e-sandbox.yml --ref release/develop` fails;
+`gh run list --workflow e2e-sandbox.yml` returns **HTTP 404: workflow e2e-sandbox.yml not
+found on the default branch**. Dispatching before promotion/merge will not find the
+workflow. This is a GitHub platform rule for `workflow_dispatch`, not a repository setting.
+
+1. Ensure `.github/workflows/e2e-sandbox.yml` exists on `main` (promote/merge from
+   `release/develop`), then configure the secrets and variables above in repository
+   settings.
 2. Open **Actions → e2e-sandbox → Run workflow** on the desired branch, or run
    `gh workflow run e2e-sandbox.yml --ref release/develop` (use the branch you want).
 3. Watch the single `live-sandbox` job. The preflight command
