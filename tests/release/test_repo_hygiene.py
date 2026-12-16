@@ -14,6 +14,11 @@ gap is reported on CON-34 instead of being hidden behind a skip.
 
 from __future__ import annotations
 
+import hashlib
+import shutil
+import subprocess
+import sys
+import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +27,38 @@ import conventiondrift._vendor.yaml as vendored_yaml
 REPO = Path(__file__).resolve().parents[2]
 TEMPLATES = REPO / ".github" / "ISSUE_TEMPLATE"
 SPDX_DIR = Path(__file__).resolve().parent / "data"
+VENDOR = REPO / "src" / "conventiondrift" / "_vendor"
+CHECK_VENDOR = REPO / "scripts" / "ci" / "check_vendor.py"
+
+# Runs the real script against a copied vendor tree and a local sdist. The absolute pin
+# cannot match a tarball we build here, so the pin is moved to this tarball's hash and the
+# copied MANIFEST header is rewritten to agree. ``urlopen`` refuses, so a run that still
+# tried the network would crash instead of reporting the tampered file.
+CHECK_VENDOR_DRIVER = """\
+import hashlib
+import shutil
+import sys
+import urllib.request
+from pathlib import Path
+
+ci, vendor, sdist = (Path(argument) for argument in sys.argv[1:4])
+sys.path.insert(0, str(ci))
+import check_vendor as cv
+
+cv.REPO = vendor.parent.parent
+cv.VENDOR = vendor
+cv.MANIFEST = vendor / "MANIFEST"
+cv.EXPECTED_SDIST_SHA256 = hashlib.sha256(sdist.read_bytes()).hexdigest()
+cv.download_sdist = lambda url, destination: shutil.copyfile(sdist, destination)
+
+
+def refuses(*args: object, **kwargs: object) -> None:
+    raise AssertionError("network access attempted")
+
+
+urllib.request.urlopen = refuses
+raise SystemExit(cv.main())
+"""
 
 # The canonical Apache License 2.0 text, as published by SPDX / apache.org. Stored beside the
 # test (not fetched) so the comparison is the whole text and stays offline and reproducible.
@@ -173,3 +210,74 @@ def test_ac_r_8_required_files() -> None:
         path = REPO / name
         assert path.is_file(), f"missing required release file: {name}"
         assert path.stat().st_size > 0, f"required release file is empty: {name}"
+
+
+def _vendor_copy(tmp_path: Path) -> Path:
+    """A writable copy of the vendored payload and MANIFEST, never ``src/`` itself."""
+    copy = tmp_path / "_vendor"
+    # The imported vendored package leaves __pycache__ here; it is not payload and the
+    # production check refuses it, so it must not reach the copied tree.
+    shutil.copytree(VENDOR, copy, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    # A Windows checkout may hold CRLF; the committed payload and the MANIFEST hashes are
+    # LF, so the copy is normalised to what the repository stores.
+    for path in [*(copy / "yaml").glob("*.py"), copy / "LICENSE"]:
+        data = path.read_bytes()
+        normalised = data.replace(b"\r\n", b"\n")
+        if normalised != data:
+            path.write_bytes(normalised)
+    return copy
+
+
+def _build_sdist(vendor: Path, dest: Path) -> str:
+    """A sdist with the same ``lib/yaml/*.py`` set and LICENSE as the copied vendor tree."""
+    root = "pyyaml-6.0.3"
+    with tarfile.open(dest, "w:gz") as archive:
+        for path in sorted((vendor / "yaml").glob("*.py")):
+            archive.add(path, arcname=f"{root}/lib/yaml/{path.name}")
+        archive.add(vendor / "LICENSE", arcname=f"{root}/LICENSE")
+    return hashlib.sha256(dest.read_bytes()).hexdigest()
+
+
+def _run_check_vendor(
+    tmp_path: Path, vendor: Path, sdist: Path
+) -> subprocess.CompletedProcess[str]:
+    driver = tmp_path / "run_check_vendor.py"
+    driver.write_text(CHECK_VENDOR_DRIVER, encoding="utf-8")
+    # Our own driver, run with this interpreter and no shell; nothing here is user input.
+    return subprocess.run(  # noqa: S603
+        [sys.executable, str(driver), str(CHECK_VENDOR.parent), str(vendor), str(sdist)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_sec_t16_vendor_manifest_hash_mismatch_fails(tmp_path: Path) -> None:
+    """SEC-T16: a tampered vendored file fails the hash check, offline; clean bytes pass."""
+    vendor = _vendor_copy(tmp_path)
+    sdist = tmp_path / "pyyaml-6.0.3.tar.gz"
+    digest = _build_sdist(vendor, sdist)
+
+    manifest = vendor / "MANIFEST"
+    lines = manifest.read_text(encoding="utf-8").splitlines(keepends=True)
+    rewritten = [
+        f"# sdist-sha256: {digest}\n" if line.startswith("# sdist-sha256:") else line
+        for line in lines
+    ]
+    assert rewritten != lines, "MANIFEST must carry the sdist-sha256 header"
+    manifest.write_text("".join(rewritten), encoding="utf-8")
+
+    clean = _run_check_vendor(tmp_path, vendor, sdist)
+    assert clean.returncode == 0, clean.stderr
+    assert "ok:" in clean.stdout
+    assert "network access attempted" not in clean.stderr
+
+    tampered = vendor / "yaml" / "reader.py"
+    tampered.write_bytes(tampered.read_bytes() + b"\n# tampered\n")
+
+    failed = _run_check_vendor(tmp_path, vendor, sdist)
+    assert failed.returncode != 0
+    assert "yaml/reader.py" in failed.stderr, failed.stderr
+    assert "MANIFEST hash does not match" in failed.stderr, failed.stderr
+    assert "network access attempted" not in failed.stderr, failed.stderr

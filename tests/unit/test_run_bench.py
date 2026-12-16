@@ -66,7 +66,9 @@ SET_TEST = "test_a3_7_b10k_near_cap_discovery_stage_within_125pct"
 CLASSNAME = "tests.bench.test_bench_near_cap"
 DEFAULT_TARGET = "tests/bench/test_bench_near_cap.py"
 STOCK_NAME = "test_a3_7_stock_python_gitignore_near_walk_cap_has_no_note"
-OVER_LIMIT_TAIL = "discovery {seconds} s > 5 s (125% of the 4 s B10k budget, DESIGN §5; A-3 #7)"
+OVER_LIMIT_TAIL = (
+    "discovery {seconds} s > 4.80 s (1.60x the same-run empty-ignore baseline of 3.00 s; A-3 #7)"
+)
 MARKERS = "timing and not network"
 XFAIL_STRICT = "xfail_strict=true"
 
@@ -1185,7 +1187,7 @@ def test_rerun_reason_accepts_one_over_limit_and_missing_results_json(
     why = rb.rerun_reason(case, tmp_path)
     assert why is not None
     assert why.startswith("cr-k90: one run over the limit (")
-    assert "run 0: discovery 5.01 s > 5 s " in why
+    assert "run 0: discovery 5.01 s > 4.80 s " in why
 
 
 def test_rerun_reason_rejects_ineligible_failures(tmp_path: Path) -> None:

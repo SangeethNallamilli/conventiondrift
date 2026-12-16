@@ -4,3 +4,6 @@ tests/snapshot/** text eol=lf
 eval/** text eol=lf
 # The vendored SARIF schema is digest-pinned: keep LF so its SHA-256 is stable on every OS.
 tests/schema/** text eol=lf
+# The vendored PyYAML is digest-pinned in _vendor/MANIFEST (ADR-0002): keep LF on every OS,
+# otherwise a Windows checkout hashes CRLF bytes and SEC-T01's vendor pin fails offline.
+src/conventiondrift/_vendor/** text eol=lf

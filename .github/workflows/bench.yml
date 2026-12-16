@@ -38,8 +38,9 @@ concurrency:
   # One bench at a time, across every branch and event (CON-93). The group used
   # to be per PR/ref, like ci.yml, which let two branches bench at once. On
   # 2026-12-11 the same discovery code passed at 05:39 solo (run 48722297055,
-  # cr-deep median 3.166 s against the 5.00 s limit, step 294 s) and failed at
-  # 05:42 while the 05:39 run overlapped (run 48722682433): that pair is the
+  # cr-deep median 3.166 s against what was then a flat 5.00 s limit, step
+  # 294 s) and failed at 05:42 while the 05:39 run overlapped (run
+  # 48722682433): that pair is the
   # evidence that contention breaks this measurement. The 05:53 run is a
   # different cause: run 48724034843 failed alone, with 8 of 9 sets failed and
   # the failing set medians at 5.46 to 6.27 s (cr-k100 the 6.27), discovery
@@ -47,7 +48,9 @@ concurrency:
   # (ratio 1.78), so the host was roughly 1.8x slower end to end. That is host
   # variance, not contention, and no concurrency group can prevent it. This
   # serialises the measurement and does not fix host variance. The ceiling is
-  # unchanged and still 5.0 s; queued runs wait here instead of being cancelled.
+  # therefore a ratio, not a wall clock: discovery must stay within 1.60x of the
+  # same-run empty-ignore baseline and under an absolute 10 s guard
+  # (tests/bench/benchlib.py). Queued runs wait here instead of being cancelled.
   group: bench
   cancel-in-progress: false
 
@@ -64,7 +67,8 @@ jobs:
     # scripts/ci/run_bench.py runs the A-3 #7 near-cap bench with CD_BENCH=1
     # and CD_BENCH_REQUIRE=1. It fails the job if no test runs or any test
     # skips (D-TL-78 #4). A set whose only problem is exactly one run over
-    # the 5 s limit is re-run once by itself and every run must pass; any
+    # the ceiling (1.60x its same-run baseline, 10 s absolute guard) is re-run
+    # once by itself and every run must pass; any
     # other failure, or a set over again, fails the job (D-TL-80 #2,
     # D-TL-87 #2). test_benchmarks.py is added after T-031, T-033 and the
     # T-039 baseline land (D-TL-87 #1).

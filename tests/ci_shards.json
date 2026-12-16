@@ -31,7 +31,9 @@
         "junit-ubuntu-traced-all.xml",
         "junit-ubuntu-untraced.xml"
       ],
-      "tests": 11357
+      "tests": 11399,
+      "os": "ubuntu",
+      "python": "3.11"
     },
     "windows": {
       "timing": 16,
@@ -43,7 +45,9 @@
         "junit-windows-traced-b.xml",
         "junit-windows-untraced.xml"
       ],
-      "tests": 11357
+      "tests": 11399,
+      "os": "windows",
+      "python": "3.11"
     },
     "macos": {
       "timing": 14,
@@ -54,7 +58,9 @@
         "junit-macos-traced-all.xml",
         "junit-macos-untraced.xml"
       ],
-      "tests": 11357
+      "tests": 11399,
+      "os": "macos",
+      "python": "3.11"
     },
     "git-minimum": {
       "total": 59,
@@ -62,7 +68,220 @@
         "junit-git-minimum-a.xml",
         "junit-git-minimum-b.xml"
       ],
-      "tests": 11357
+      "tests": 11399,
+      "os": "linux",
+      "python": "3.12",
+      "git_version": "2.30.9"
+    },
+    "serial-ubuntu-3.11": {
+      "tests": 11399,
+      "total": 43,
+      "junit": [
+        "junit-serial-ubuntu-3.11-timing.xml",
+        "junit-serial-ubuntu-3.11-traced.xml"
+      ],
+      "os": "ubuntu",
+      "python": "3.11"
+    },
+    "serial-ubuntu-3.12": {
+      "tests": 11399,
+      "total": 42,
+      "junit": [
+        "junit-serial-ubuntu-3.12-timing.xml",
+        "junit-serial-ubuntu-3.12-traced.xml"
+      ],
+      "os": "ubuntu",
+      "python": "3.12"
+    },
+    "serial-ubuntu-3.13": {
+      "tests": 11399,
+      "total": 39,
+      "junit": [
+        "junit-serial-ubuntu-3.13-timing.xml",
+        "junit-serial-ubuntu-3.13-traced.xml"
+      ],
+      "os": "ubuntu",
+      "python": "3.13"
+    },
+    "serial-ubuntu-3.14": {
+      "tests": 11399,
+      "total": 39,
+      "junit": [
+        "junit-serial-ubuntu-3.14-timing.xml",
+        "junit-serial-ubuntu-3.14-traced.xml"
+      ],
+      "os": "ubuntu",
+      "python": "3.14"
+    },
+    "serial-ubuntu-3.15": {
+      "tests": 11399,
+      "total": 39,
+      "junit": [
+        "junit-serial-ubuntu-3.15-timing.xml",
+        "junit-serial-ubuntu-3.15-traced.xml"
+      ],
+      "os": "ubuntu",
+      "python": "3.15"
+    },
+    "serial-windows-3.11": {
+      "tests": 11399,
+      "total": 222,
+      "junit": [
+        "junit-serial-windows-3.11-timing.xml",
+        "junit-serial-windows-3.11-traced.xml"
+      ],
+      "os": "windows",
+      "python": "3.11"
+    },
+    "serial-windows-3.12": {
+      "tests": 11399,
+      "total": 221,
+      "junit": [
+        "junit-serial-windows-3.12-timing.xml",
+        "junit-serial-windows-3.12-traced.xml"
+      ],
+      "os": "windows",
+      "python": "3.12"
+    },
+    "serial-windows-3.13": {
+      "tests": 11399,
+      "total": 218,
+      "junit": [
+        "junit-serial-windows-3.13-timing.xml",
+        "junit-serial-windows-3.13-traced.xml"
+      ],
+      "os": "windows",
+      "python": "3.13"
+    },
+    "serial-windows-3.14": {
+      "tests": 11399,
+      "total": 218,
+      "junit": [
+        "junit-serial-windows-3.14-timing.xml",
+        "junit-serial-windows-3.14-traced.xml"
+      ],
+      "os": "windows",
+      "python": "3.14"
+    },
+    "serial-windows-3.15": {
+      "tests": 11399,
+      "total": 218,
+      "junit": [
+        "junit-serial-windows-3.15-timing.xml",
+        "junit-serial-windows-3.15-traced.xml"
+      ],
+      "os": "windows",
+      "python": "3.15"
+    },
+    "serial-macos-3.11": {
+      "tests": 11399,
+      "total": 50,
+      "junit": [
+        "junit-serial-macos-3.11-timing.xml",
+        "junit-serial-macos-3.11-traced.xml"
+      ],
+      "os": "macos",
+      "python": "3.11"
+    },
+    "serial-macos-3.12": {
+      "tests": 11399,
+      "total": 49,
+      "junit": [
+        "junit-serial-macos-3.12-timing.xml",
+        "junit-serial-macos-3.12-traced.xml"
+      ],
+      "os": "macos",
+      "python": "3.12"
+    },
+    "serial-macos-3.13": {
+      "tests": 11399,
+      "total": 46,
+      "junit": [
+        "junit-serial-macos-3.13-timing.xml",
+        "junit-serial-macos-3.13-traced.xml"
+      ],
+      "os": "macos",
+      "python": "3.13"
+    },
+    "serial-macos-3.14": {
+      "tests": 11399,
+      "total": 46,
+      "junit": [
+        "junit-serial-macos-3.14-timing.xml",
+        "junit-serial-macos-3.14-traced.xml"
+      ],
+      "os": "macos",
+      "python": "3.14"
+    },
+    "serial-macos-3.15": {
+      "tests": 11399,
+      "total": 46,
+      "junit": [
+        "junit-serial-macos-3.15-timing.xml",
+        "junit-serial-macos-3.15-traced.xml"
+      ],
+      "os": "macos",
+      "python": "3.15"
+    },
+    "git-minimum-all": {
+      "tests": 11399,
+      "total": 59,
+      "junit": [
+        "junit-git-minimum-all.xml"
+      ],
+      "os": "linux",
+      "python": "3.12",
+      "git_version": "2.30.9"
     }
+  },
+  "events": {
+    "pull_request": [
+      "ubuntu",
+      "windows",
+      "macos",
+      "git-minimum"
+    ],
+    "push": [
+      "serial-ubuntu-3.11",
+      "serial-windows-3.11",
+      "serial-macos-3.11",
+      "git-minimum-all"
+    ],
+    "schedule": [
+      "serial-ubuntu-3.11",
+      "serial-ubuntu-3.12",
+      "serial-ubuntu-3.13",
+      "serial-ubuntu-3.14",
+      "serial-ubuntu-3.15",
+      "serial-windows-3.11",
+      "serial-windows-3.12",
+      "serial-windows-3.13",
+      "serial-windows-3.14",
+      "serial-windows-3.15",
+      "serial-macos-3.11",
+      "serial-macos-3.12",
+      "serial-macos-3.13",
+      "serial-macos-3.14",
+      "serial-macos-3.15",
+      "git-minimum-all"
+    ],
+    "workflow_dispatch": [
+      "serial-ubuntu-3.11",
+      "serial-ubuntu-3.12",
+      "serial-ubuntu-3.13",
+      "serial-ubuntu-3.14",
+      "serial-ubuntu-3.15",
+      "serial-windows-3.11",
+      "serial-windows-3.12",
+      "serial-windows-3.13",
+      "serial-windows-3.14",
+      "serial-windows-3.15",
+      "serial-macos-3.11",
+      "serial-macos-3.12",
+      "serial-macos-3.13",
+      "serial-macos-3.14",
+      "serial-macos-3.15",
+      "git-minimum-all"
+    ]
   }
 }

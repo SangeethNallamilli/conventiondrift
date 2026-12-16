@@ -8,7 +8,8 @@ Usage: python scripts/ci/run_bench.py WORKDIR [PYTEST_TARGET ...]
 2. Fails if no test ran, or if any test was skipped (D-TL-78 #4).
 3. Re-run rule (D-TL-80 #2): a near-cap set is one parametrized case of
    `test_a3_7_b10k_near_cap_discovery_stage_within_125pct[<set>]`, with
-   benchlib.RUNS timed runs against benchlib.NEAR_CAP_DISCOVER_S (5 s). When a set
+   benchlib.RUNS timed runs against the near-cap ceiling in benchlib: 1.60x the
+   same-run empty-ignore baseline, capped by a 10 s absolute guard. When a set
    fails and its only problem is exactly one run over that limit, that set alone is
    run once more, and every run of the re-run must pass. Any other failure, a set
    with more than one run over, or a re-run that fails (a set that fails twice) fails
