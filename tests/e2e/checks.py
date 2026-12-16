@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import Any, NoReturn
 
 import pytest
 
+from e2e.config import live_required
 from e2e.http import GitHubApiError
 from e2e.parsers import Annotation, RunSummary
 from e2e.plans import FixturePlan
@@ -20,8 +22,14 @@ DEPENDABOT_READ_ONLY_LINE = "The comment was skipped because the token is read-o
 
 
 def skip_missing_resource(reason: str) -> NoReturn:
-    """Skip a live driver whose required T-038 resource is not present (never a pass)."""
-    pytest.skip(f"{RESOURCE_SKIP_PREFIX}: {reason}")
+    """Skip a live driver whose required T-038 resource is missing; fail closed when required."""
+    message = f"{RESOURCE_SKIP_PREFIX}: {reason}"
+    if live_required(os.environ):
+        pytest.fail(
+            f"CD_E2E_REQUIRE_LIVE=1 but a required live sandbox resource is missing: {message}",
+            pytrace=False,
+        )
+    pytest.skip(message)
 
 
 @dataclass(frozen=True, slots=True)

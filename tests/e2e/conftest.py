@@ -1,9 +1,10 @@
-"""Pytest fixtures for the Set T sandbox drivers (CON-56 slices 1-3).
+"""Pytest fixtures for the Set T sandbox drivers (CON-56 slices 1-4).
 
 The autouse guard skips every ``e2e_live`` test unless explicit live mode and the sandbox
 variables are present. Default CI ignores ``tests/e2e``; running ``pytest tests/e2e`` locally
-collects the drivers and shows them as skipped with the CON-28/T-038 reason. A skipped driver
-is never a pass.
+collects the drivers and shows them as skipped with the CON-28/T-038 reason. With
+``CD_E2E_REQUIRE_LIVE=1`` (the opt-in live workflow) a missing sandbox configuration fails the
+tests instead of skipping. A skipped driver is never a pass.
 """
 
 from __future__ import annotations
@@ -38,20 +39,29 @@ def sandbox_config() -> SandboxConfig:
     return SandboxConfig.from_env(os.environ)
 
 
+def _guard_live(config: SandboxConfig) -> None:
+    """Skip or, under ``CD_E2E_REQUIRE_LIVE=1``, fail closed when live config is missing."""
+    reason = _skip_reason(config)
+    if reason is None:
+        return
+    if config.require_live:
+        pytest.fail(
+            f"CD_E2E_REQUIRE_LIVE=1 requires a configured live Set T sandbox: {reason}",
+            pytrace=False,
+        )
+    pytest.skip(reason)
+
+
 @pytest.fixture(autouse=True)
 def _live_sandbox_guard(request: pytest.FixtureRequest, sandbox_config: SandboxConfig) -> None:
     if request.node.get_closest_marker("e2e_live") is None:
         return
-    reason = _skip_reason(sandbox_config)
-    if reason is not None:
-        pytest.skip(reason)
+    _guard_live(sandbox_config)
 
 
 @pytest.fixture(scope="session")
 def live_sandbox(sandbox_config: SandboxConfig) -> Iterator[Sandbox]:
-    reason = _skip_reason(sandbox_config)
-    if reason is not None:
-        pytest.skip(reason)
+    _guard_live(sandbox_config)
     sandbox = Sandbox.from_config(sandbox_config)
     try:
         yield sandbox

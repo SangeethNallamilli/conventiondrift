@@ -10,7 +10,7 @@ The historical spec-gate review lives in the team copy of this file.
 |---|---|---|
 | unit / spec | In-process component tests, or CLI / `run(argv, env)` against a fixture repo. Expected values come from SPEC.md and INTERFACES.md, not from the implementation. | every PR, fast stage |
 | integration | Multi-component runs on fixture repos (real git, controlled dates) | every PR, fast stage |
-| e2e | The real Action on GitHub-hosted runners in the TE sandbox (Set T) | sandbox workflow |
+| e2e | The real Action on GitHub-hosted runners in the TE sandbox (Set T) | opt-in manual `workflow_dispatch` workflow `.github/workflows/e2e-sandbox.yml` (never part of default CI; see `tests/e2e/README.md`) |
 | property | Hypothesis tests; fixed seed in CI, random seeds nightly | fast stage + nightly |
 | snapshot | Raw comment/summary Markdown compared byte-for-byte with `tests/snapshot/approved/`. Changes need PM sign-off (AC-F6.7). | fast stage |
 | regression | Every closed bug has a test that names the issue | every PR |
