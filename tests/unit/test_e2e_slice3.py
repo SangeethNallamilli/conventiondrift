@@ -7,6 +7,7 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -221,6 +222,7 @@ class LifecycleClient:
         self.deleted_comments: list[tuple[str, int]] = []
         self.fail_cleanup: set[str] = set()
         self.next_comment_id = 100
+        self.created_commits: list[dict[str, Any]] = []
 
     def create_repo(self, owner: str, name: str, **_: Any) -> dict[str, Any]:
         full = f"{owner}/{name}"
@@ -230,9 +232,26 @@ class LifecycleClient:
         return {"full_name": full, "default_branch": "main"}
 
     def create_commit_with_files(
-        self, repo: str, files: Any, message: str, *, parents: Any = (), **_: Any
+        self,
+        repo: str,
+        files: Any,
+        message: str,
+        *,
+        parents: Any = (),
+        author: Mapping[str, str] | None = None,
+        committer: Mapping[str, str] | None = None,
+        **_: Any,
     ) -> str:
-        del files, message
+        self.created_commits.append(
+            {
+                "repo": repo,
+                "files": files,
+                "message": message,
+                "parents": parents,
+                "author": author,
+                "committer": committer,
+            }
+        )
         return f"{len(parents) + 1}" * 40
 
     def delete_repo(self, repo: str) -> None:
@@ -583,6 +602,48 @@ def test_sandbox_run_ids_and_run_fixture_exclude_preexisting_runs() -> None:
     assert seeded.created_repo is False and run.id == 10
     assert client.events == ["pull_request", "pull_request"]
     assert client.created_variables == [("acme/bot-repo", MATRIX_RUNNER_VARIABLE, "ubuntu-latest")]
+
+
+def test_sandbox_push_files_forwards_author_and_committer() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    seeded = sandbox.seed_fixture(
+        _tiny_plan(), workflow_text="name: x\n", existing_repo="acme/bot-repo", slug="push"
+    )
+    client.created_commits.clear()
+    author = {
+        "name": "Fixture Author",
+        "email": "fixture@example.invalid",
+        "date": "2026-06-15T12:00:00+00:00",
+    }
+    committer = {
+        "name": "Fixture Committer",
+        "email": "committer@example.invalid",
+        "date": "2026-06-15T12:05:00+00:00",
+    }
+    pushed = sandbox.push_files(
+        seeded.repo,
+        seeded.head_branch,
+        seeded.head_sha,
+        {"src/api/users.py": "changed"},
+        "Second push",
+        author=author,
+        committer=committer,
+    )
+    assert client.created_commits == [
+        {
+            "repo": seeded.repo,
+            "files": {"src/api/users.py": "changed"},
+            "message": "Second push",
+            "parents": [seeded.head_sha],
+            "author": author,
+            "committer": committer,
+        }
+    ]
+    assert client.git_refs[f"{seeded.repo}:refs/heads/{seeded.head_branch}"] == (
+        f"refs/heads/{seeded.head_branch}",
+        pushed,
+    )
 
 
 def test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort() -> None:

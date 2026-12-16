@@ -556,7 +556,22 @@ class Sandbox:
         parent_sha: str,
         files: Mapping[str, bytes | str],
         message: str,
+        *,
+        author: Mapping[str, str] | None = None,
+        committer: Mapping[str, str] | None = None,
     ) -> str:
-        sha = self.client.create_commit_with_files(repo, files, message, parents=[parent_sha])
+        """Create a child commit with ``files`` and advance ``branch`` to it.
+
+        ``author`` and ``committer`` accept GitHub's ``name``, ``email`` and ISO ``date``
+        mappings so follow-up pushes can keep fixture commit dates controlled.
+        """
+        sha = self.client.create_commit_with_files(
+            repo,
+            files,
+            message,
+            parents=[parent_sha],
+            author=author,
+            committer=committer,
+        )
         self.client.update_ref(repo, f"refs/heads/{branch}", sha)
         return sha

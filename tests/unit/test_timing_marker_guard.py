@@ -314,6 +314,9 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         "test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort": (
             "fake clients only; asserts cleanup bookkeeping with no polling or wall-time budget"
         ),
+        "test_sandbox_push_files_forwards_author_and_committer": (
+            "constructs Sandbox and pushes through a synchronous fake client; no wall-time budget"
+        ),
         "test_download_artifact_containing_searches_artifacts_for_file": (
             "in-memory artifact list and filesystem writes only; no wall-time budget"
         ),
