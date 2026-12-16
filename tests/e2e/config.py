@@ -109,10 +109,12 @@ class SandboxConfig:
     bot_login: str = DEFAULT_BOT_LOGIN
     bot_repo: str = ""
     matrix_runners: tuple[str, ...] = MATRIX_RUNNERS
+    require_live: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> SandboxConfig:
         live = _flag(env, "CD_E2E_LIVE")
+        require_live = _flag(env, "CD_E2E_REQUIRE_LIVE")
         owner = env.get("CD_E2E_SANDBOX_OWNER", "").strip()
         if owner:
             _validated(owner, _OWNER, "CD_E2E_SANDBOX_OWNER")
@@ -175,6 +177,7 @@ class SandboxConfig:
             bot_token=bot_token,
             bot_login=bot_login,
             bot_repo=bot_repo,
+            require_live=require_live,
         )
 
     def missing_requirements(self, *, gh_available: bool = False) -> tuple[str, ...]:
@@ -196,6 +199,12 @@ class SandboxConfig:
         if not missing:
             return None
         return f"{LIVE_SKIP_PREFIX}: " + "; ".join(missing)
+
+
+def live_required(env: Mapping[str, str] | None = None) -> bool:
+    """True when ``CD_E2E_REQUIRE_LIVE`` asks for fail-closed live execution."""
+    source = os.environ if env is None else env
+    return _flag(source, "CD_E2E_REQUIRE_LIVE")
 
 
 def gh_cli_authenticated(env: Mapping[str, str] | None = None) -> bool:
