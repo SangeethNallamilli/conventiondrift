@@ -309,6 +309,19 @@ def test_the_fixture_skips_the_guard_for_a_network_marked_test() -> None:
         next(generated)
 
 
+def test_the_fixture_skips_the_guard_for_an_e2e_live_marked_test() -> None:
+    request = SimpleNamespace(
+        node=SimpleNamespace(
+            nodeid="t",
+            get_closest_marker=lambda name: object() if name == "e2e_live" else None,
+        )
+    )
+    generated: Iterator[NetworkGuard | None] = network_guard.__wrapped__(request)  # type: ignore[attr-defined]
+    assert next(generated) is None
+    with pytest.raises(StopIteration):
+        next(generated)
+
+
 def test_the_fixture_installs_and_removes_its_guard_for_an_offline_test() -> None:
     request = SimpleNamespace(
         node=SimpleNamespace(nodeid="t", get_closest_marker=lambda name: None),
