@@ -109,7 +109,9 @@ class GitHubClient:
         self, owner: str, name: str, *, private: bool = False, description: str = ""
     ) -> dict[str, Any]:
         info = self.get_owner(owner)
-        body = {"name": name, "private": private, "description": description, "auto_init": False}
+        # GitHub's Git Data API refuses blobs/trees/commits in a truly empty repository, so
+        # every sandbox repo starts with an auto-init commit that seeding replaces.
+        body = {"name": name, "private": private, "description": description, "auto_init": True}
         if info.get("type") == "Organization":
             path = f"/orgs/{urllib.parse.quote(owner, safe='')}/repos"
         else:
@@ -392,9 +394,9 @@ class GitHubClient:
         return [dict(item) for item in items if isinstance(item, Mapping)]
 
     def _download_bytes(self, path: str) -> bytes:
-        response = self.request(
-            "GET", path, accept="application/octet-stream", allow=(200, 302, 301, 307, 308)
-        )
+        # The REST API rejects an octet-stream Accept header with HTTP 415; it replies with
+        # a redirect (or the bytes), and the signed external URL is fetched without auth.
+        response = self.request("GET", path, accept=JSON_ACCEPT, allow=(200, 302, 301, 307, 308))
         if response.status == 200:
             return response.body
         location = response.headers.get("location")

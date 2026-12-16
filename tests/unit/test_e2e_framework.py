@@ -297,7 +297,10 @@ def test_urllib_transport_returns_redirect_without_contacting_target_or_leaking_
             request = HttpRequest(
                 method="GET",
                 url=f"{start_url}/logs",
-                headers={"Accept": "application/octet-stream", "Authorization": f"Bearer {TOKEN}"},
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "Authorization": f"Bearer {TOKEN}",
+                },
             )
             response = UrllibTokenTransport().send(request)
             assert response.status == 302
@@ -375,6 +378,19 @@ def test_create_repo_uses_org_or_user_endpoint_by_owner_type() -> None:
         "/user/repos",
     ]
     assert json.loads(posts[0].body or b"{}")["private"] is False
+
+
+def test_create_repo_requests_auto_init_true_for_git_data_seeding() -> None:
+    def handler(request: HttpRequest) -> HttpResponse:
+        if request.url.endswith("/users/acme"):
+            return _json({"login": "acme", "type": "Organization"})
+        return _json({"full_name": "acme/demo", "default_branch": "main"}, status=201)
+
+    client, transport = _client(handler)
+    client.create_repo("acme", "demo")
+    posts = [request for request in transport.requests if request.method == "POST"]
+    assert len(posts) == 1
+    assert json.loads(posts[0].body or b"{}")["auto_init"] is True
 
 
 def test_create_commit_with_files_uploads_blobs_tree_and_commit_in_order() -> None:
@@ -474,10 +490,25 @@ def test_job_log_follows_redirect_without_authorization_and_artifact_download_ex
     transport.external_response = HttpResponse(200, {}, zip_buffer.getvalue())
     files = client.download_artifact(REPO, 10, {"id": 9, "name": "art"}, tmp_path / "out")
     assert [path.name for path in files] == ["egress-result.json"]
+    assert [request.url.split("api.github.com", 1)[1] for request in transport.requests] == [
+        "/repos/acme/e2e-fixture/actions/jobs/5/logs",
+        "/repos/acme/e2e-fixture/actions/artifacts/9/zip",
+    ]
+    assert all(
+        request.headers.get("Accept") == "application/vnd.github+json"
+        for request in transport.requests
+    )
     assert all(
         request.headers.get("Authorization") == f"Bearer {TOKEN}" for request in transport.requests
     )
     assert transport.external == ["https://signed.example/logs", "https://signed.example/zip"]
+
+
+def test_job_log_direct_200_uses_json_accept_without_external_fetch() -> None:
+    client, transport = _client(lambda request: HttpResponse(200, {}, b"direct log bytes"))
+    assert client.get_job_log(REPO, 8) == "direct log bytes"
+    assert transport.requests[0].headers.get("Accept") == "application/vnd.github+json"
+    assert transport.external == []
 
 
 # --------------------------------------------------------------------------- parsers
@@ -633,6 +664,42 @@ def test_parse_action_markers_reads_outputs_and_summary_with_timestamp_prefixes(
     assert summary == "## Head-only report"
     with pytest.raises(DriverError):
         parse_action_markers("no markers")
+
+
+def test_parse_action_markers_ignores_ansi_echoed_shell_lines_and_bom() -> None:
+    log = "\n".join(
+        [
+            (
+                "\ufeff2026-12-16T01:02:03.1000000Z "
+                '\x1b[36;1mecho "CD_E2E_OUTCOME=${CD_OUTCOME}"\x1b[0m'
+            ),
+            '2026-12-16T01:02:03.1000001Z \x1b[36;1mecho "CD_E2E_OUTPUTS_BEGIN"\x1b[0m',
+            "2026-12-16T01:02:03.1000002Z \x1b[36;1mprintf '%s\\n' \"${CD_OUTPUTS}\"\x1b[0m",
+            '2026-12-16T01:02:03.1000003Z \x1b[36;1mecho "CD_E2E_OUTPUTS_END"\x1b[0m',
+            '2026-12-16T01:02:03.1000004Z \x1b[36;1mecho "CD_E2E_SUMMARY_BEGIN"\x1b[0m',
+            '2026-12-16T01:02:03.1000005Z \x1b[36;1mcat "${GITHUB_STEP_SUMMARY}" || true\x1b[0m',
+            '2026-12-16T01:02:03.1000006Z \x1b[36;1mecho ""\x1b[0m',
+            '2026-12-16T01:02:03.1000007Z \x1b[36;1mecho "CD_E2E_SUMMARY_END"\x1b[0m',
+            '2026-12-16T01:02:03.1000008Z echo "CD_E2E_OUTPUTS_BEGIN"',
+            "2026-12-16T01:02:03.1000009Z \x1b[36;1mCD_E2E_OUTCOME=success\x1b[0m",
+            "2026-12-16T01:02:03.1000010Z CD_E2E_OUTPUTS_BEGIN",
+            '2026-12-16T01:02:03.1000011Z {"new-stale-count":"1","stale-count":"1"}',
+            "2026-12-16T01:02:03.1000012Z CD_E2E_OUTPUTS_END",
+            "2026-12-16T01:02:03.1000013Z CD_E2E_SUMMARY_BEGIN",
+            "2026-12-16T01:02:03.1000014Z \x1b[36;1m## Dependabot report\x1b[0m",
+            "2026-12-16T01:02:03.1000015Z ",
+            "2026-12-16T01:02:03.1000016Z - **warning**: `AGENTS.md:1`",
+            "2026-12-16T01:02:03.1000017Z ",
+            "2026-12-16T01:02:03.1000018Z The comment was skipped.",
+            "2026-12-16T01:02:03.1000019Z CD_E2E_SUMMARY_END",
+        ]
+    )
+    outcome, outputs, summary = parse_action_markers(log)
+    assert outcome == "success"
+    assert outputs == {"new-stale-count": "1", "stale-count": "1"}
+    assert summary == (
+        "## Dependabot report\n\n- **warning**: `AGENTS.md:1`\n\nThe comment was skipped."
+    )
 
 
 # --------------------------------------------------------------------------- templates

@@ -13,7 +13,7 @@ jobs:
       matrix:
         fail-on: [none, new-stale, any-stale]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
       - id: cd
@@ -31,6 +31,7 @@ jobs:
           printf '%s\n' "${CD_OUTPUTS}"
           echo "CD_E2E_OUTPUTS_END"
           echo "CD_E2E_SUMMARY_BEGIN"
-          cat "${GITHUB_STEP_SUMMARY}" || true
+          summary_file="$(ls -t "$RUNNER_TEMP"/_runner_file_commands/step_summary_* 2>/dev/null | grep -v -F "${GITHUB_STEP_SUMMARY##*/}" | grep -v -- '-scrubbed$' | head -1 || true)"
+          if [ -n "$summary_file" ]; then cat "$summary_file" || true; fi
           echo ""
           echo "CD_E2E_SUMMARY_END"

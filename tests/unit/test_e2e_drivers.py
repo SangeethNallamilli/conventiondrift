@@ -242,6 +242,47 @@ def test_sandbox_collects_comments_and_annotations_through_parsers() -> None:
     assert [item["id"] for item in sticky] == [5]
 
 
+def test_all_comments_filters_only_the_code_scanning_onboarding_notice() -> None:
+    client = FakeClient()
+    onboarding_body = (
+        "You are seeing this message because GitHub Code Scanning has recently been set up "
+        "for this repository. Learn more at https://docs.github.com/code-security."
+    )
+    client.comments = [
+        {
+            "id": 1,
+            "user": {"login": "github-advanced-security[bot]", "type": "Bot"},
+            "body": onboarding_body,
+        },
+        {
+            "id": 2,
+            "user": {"login": "github-actions[bot]", "type": "Bot"},
+            "body": "<!-- conventiondrift:sticky v1 -->\n## report",
+            "issue_url": "https://api.github.com/repos/acme/repo/issues/4",
+        },
+        {
+            "id": 3,
+            "user": {"login": "github-actions[bot]", "type": "Bot"},
+            "body": "<!-- conventiondrift:sticky v1 -->\n## duplicate",
+            "issue_url": "https://api.github.com/repos/acme/repo/issues/4",
+        },
+        {"id": 4, "user": {"login": "octocat", "type": "User"}, "body": "looks good"},
+        {
+            "id": 5,
+            "user": {"login": "github-advanced-security[bot]", "type": "Bot"},
+            "body": "A different Advanced Security bot comment",
+        },
+        {
+            "id": 6,
+            "user": {"login": "someone-else", "type": "User"},
+            "body": onboarding_body,
+        },
+    ]
+    sandbox = _sandbox(client)
+    assert [item["id"] for item in sandbox.all_comments("acme/repo", 4)] == [2, 3, 4, 5, 6]
+    assert [item["id"] for item in sandbox.sticky("acme/repo", 4)] == [2, 3]
+
+
 def test_code_scanning_analysis_matches_merge_commit_or_pr_ref_not_head() -> None:
     head_sha = "a" * 40
     merge_sha = "c" * 40

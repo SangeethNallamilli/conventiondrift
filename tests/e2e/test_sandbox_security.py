@@ -129,6 +129,7 @@ def test_ac_n3_5_prt_workflow_refused(live_sandbox: Sandbox, tmp_path: Path) -> 
         plan,
         workflow_text=workflow,
         slug="n3-5",
+        private=True,
         event="pull_request_target",
     )
     assert run.completed and not run.succeeded, (

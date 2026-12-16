@@ -200,6 +200,11 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
             "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
         ),
     },
+    "tests/unit/test_e2e_slice4.py": {
+        "test_setup_drivers_reuse_the_plan_built_for_appendix_a": (
+            "calls setup drivers with a fake sandbox only; asserts plan reuse, no wall-time budget"
+        ),
+    },
     "tests/unit/test_e2e_framework.py": {
         "test_poll_until_returns_and_times_out_on_injected_clock": (
             "calls poll_until with an injected fake clock and sleep; asserts no wall time"
@@ -209,6 +214,9 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         ),
     },
     "tests/unit/test_e2e_drivers.py": {
+        "test_all_comments_filters_only_the_code_scanning_onboarding_notice": (
+            "fake client answers immediately; no polling loop runs and no wall-time budget"
+        ),
         "test_sandbox_collects_comments_and_annotations_through_parsers": (
             "fake client answers immediately; no polling loop runs and no wall-time budget"
         ),
@@ -285,8 +293,23 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         "test_sandbox_fork_repo_waits_and_tracks_created_fork": (
             "fake get_repo answers on the first poll; no sleep or wall-time budget"
         ),
+        "test_sandbox_repo_and_seed_fixture_forward_private_flag": (
+            "constructs Sandbox against a synchronous fake client; no polling or wall-time budget"
+        ),
+        "test_run_fixture_uses_head_sha_for_pull_request_target_and_forwards_private": (
+            "uses a fake sandbox only to record arguments; no polling or wall-time budget"
+        ),
         "test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch": (
             "constructs Sandbox to seed refs through a fake client; no polling or wall-time budget"
+        ),
+        "test_sandbox_seed_fixture_replaces_auto_init_branch_when_create_ref_returns_422": (
+            "uses a synchronous fake client and auto-init ref fallback only; no wall-time budget"
+        ),
+        "test_sandbox_seed_fixture_persistent_repo_keeps_random_refs_and_never_updates": (
+            "fake persistent-repo client only; random refs, no polling or wall-time budget"
+        ),
+        "test_sandbox_seed_fixture_persistent_repo_propagates_create_ref_422_without_fallback": (
+            "fake client raises 422 immediately; no fallback, polling or wall-time budget"
         ),
         "test_sandbox_wait_for_new_pr_run_passes_event_and_approves_fork_run": (
             "fake run list is already completed on the first poll; no wall-time budget"
@@ -296,6 +319,9 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         ),
         "test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort": (
             "fake clients only; asserts cleanup bookkeeping with no polling or wall-time budget"
+        ),
+        "test_sandbox_push_files_forwards_author_and_committer": (
+            "constructs Sandbox and pushes through a synchronous fake client; no wall-time budget"
         ),
         "test_download_artifact_containing_searches_artifacts_for_file": (
             "in-memory artifact list and filesystem writes only; no wall-time budget"

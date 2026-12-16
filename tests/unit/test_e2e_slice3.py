@@ -7,8 +7,10 @@ import json
 import os
 import re
 import subprocess
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -27,7 +29,7 @@ from e2e.checks import (
 )
 from e2e.client import GitHubClient
 from e2e.config import MATRIX_RUNNERS, SandboxConfig, SandboxConfigError
-from e2e.http import HttpResponse
+from e2e.http import GitHubApiError, HttpResponse
 from e2e.parsers import DriverError
 from e2e.plans import (
     CommitSpec,
@@ -70,13 +72,16 @@ from e2e.templates import (
     TemplateError,
     missing_workflow_variables,
     render_action_workflow,
+    render_appendix_a_workflow,
     render_artifact_action_workflow,
+    render_egress_workflow,
     render_injection_command_workflow,
     render_injection_n314_workflow,
     render_labeled_action_workflow,
     render_no_execution_workflow,
     render_prt_workflow,
     render_shadow_package_workflow,
+    render_shallow_workflow,
     render_trigger_matrix_workflow,
     required_workflow_variables,
 )
@@ -199,6 +204,8 @@ class LifecycleClient:
         self.fail: set[str] = set()
         self.created: list[dict[str, Any]] = []
         self.git_refs: dict[str, tuple[str, str]] = {}
+        self.updated_refs: list[tuple[str, str, str, bool]] = []
+        self.create_ref_status: int | None = None
         self.pulls: list[dict[str, Any]] = []
         self.pr_client_pulls: list[dict[str, Any]] = []
         self.runs: list[dict[str, Any]] = []
@@ -216,16 +223,40 @@ class LifecycleClient:
         self.deleted_comments: list[tuple[str, int]] = []
         self.fail_cleanup: set[str] = set()
         self.next_comment_id = 100
+        self.created_commits: list[dict[str, Any]] = []
+        self.created_repo_private: list[bool] = []
 
-    def create_repo(self, owner: str, name: str, **_: Any) -> dict[str, Any]:
+    def create_repo(
+        self, owner: str, name: str, *, private: bool = False, **_: Any
+    ) -> dict[str, Any]:
         full = f"{owner}/{name}"
         self.created.append({"full_name": full})
-        return {"full_name": full}
+        self.created_repo_private.append(private)
+        # auto_init creates the default branch with an initial README commit.
+        self.git_refs[f"{full}:refs/heads/main"] = ("refs/heads/main", "0" * 40)
+        return {"full_name": full, "default_branch": "main"}
 
     def create_commit_with_files(
-        self, repo: str, files: Any, message: str, *, parents: Any = (), **_: Any
+        self,
+        repo: str,
+        files: Any,
+        message: str,
+        *,
+        parents: Any = (),
+        author: Mapping[str, str] | None = None,
+        committer: Mapping[str, str] | None = None,
+        **_: Any,
     ) -> str:
-        del files, message
+        self.created_commits.append(
+            {
+                "repo": repo,
+                "files": files,
+                "message": message,
+                "parents": parents,
+                "author": author,
+                "committer": committer,
+            }
+        )
         return f"{len(parents) + 1}" * 40
 
     def delete_repo(self, repo: str) -> None:
@@ -261,8 +292,21 @@ class LifecycleClient:
         return f"{len(parents) + 1}" * 40
 
     def create_ref(self, repo: str, ref: str, sha: str) -> dict[str, Any]:
-        self.git_refs[f"{repo}:{ref}"] = (ref, sha)
-        return {"ref": ref, "object": {"sha": sha}}
+        full = ref if ref.startswith("refs/") else f"refs/{ref}"
+        if self.create_ref_status is not None:
+            raise GitHubApiError(self.create_ref_status, "POST", f"/repos/{repo}/git/refs", b"")
+        if f"{repo}:{full}" in self.git_refs:
+            raise GitHubApiError(422, "POST", f"/repos/{repo}/git/refs", b"already exists")
+        self.git_refs[f"{repo}:{full}"] = (full, sha)
+        return {"ref": full, "object": {"sha": sha}}
+
+    def update_ref(self, repo: str, ref: str, sha: str, *, force: bool = False) -> dict[str, Any]:
+        full = ref if ref.startswith("refs/") else f"refs/{ref}"
+        if f"{repo}:{full}" not in self.git_refs:
+            raise GitHubApiError(404, "PATCH", f"/repos/{repo}/git/refs/{full}", b"")
+        self.git_refs[f"{repo}:{full}"] = (full, sha)
+        self.updated_refs.append((repo, full, sha, force))
+        return {"ref": full, "object": {"sha": sha}}
 
     def create_pull_request(self, repo: str, **kwargs: Any) -> dict[str, Any]:
         self.pulls.append(kwargs)
@@ -388,6 +432,64 @@ def _tiny_plan() -> FixturePlan:
     )
 
 
+def test_sandbox_repo_and_seed_fixture_forward_private_flag() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    sandbox.repo(slug="public")
+    sandbox.repo(slug="private", private=True)
+    sandbox.seed_fixture(
+        _tiny_plan(), workflow_text="name: x\n", slug="seed-public", create_pr=False
+    )
+    sandbox.seed_fixture(
+        _tiny_plan(),
+        workflow_text="name: x\n",
+        slug="seed-private",
+        private=True,
+        create_pr=False,
+    )
+    assert client.created_repo_private == [False, True, False, True]
+
+
+class _RunFixtureSandbox:
+    def __init__(self) -> None:
+        self.seed_kwargs: dict[str, Any] = {}
+        self.wait_call: tuple[str, str | None, dict[str, Any]] | None = None
+
+    def seed_fixture(self, plan: FixturePlan, **kwargs: Any) -> Any:
+        del plan
+        self.seed_kwargs = kwargs
+        return SimpleNamespace(
+            repo="acme/demo",
+            base_sha="b" * 40,
+            head_sha="h" * 40,
+            pr_number=1,
+        )
+
+    def wait_for_new_pr_run(self, repo: str, head_sha: str | None, **kwargs: Any) -> Any:
+        self.wait_call = (repo, head_sha, kwargs)
+        return SimpleNamespace(id=5)
+
+
+def test_run_fixture_uses_head_sha_for_pull_request_target_and_forwards_private() -> None:
+    fake = _RunFixtureSandbox()
+    seeded, run = run_fixture(
+        cast(Any, fake),
+        _tiny_plan(),
+        workflow_text="name: x\n",
+        slug="n3-5",
+        private=True,
+        event="pull_request_target",
+    )
+    assert seeded.base_sha == "b" * 40 and seeded.head_sha == "h" * 40
+    assert run.id == 5
+    assert fake.seed_kwargs["private"] is True
+    assert fake.wait_call is not None
+    repo, expected_sha, kwargs = fake.wait_call
+    assert repo == "acme/demo"
+    assert expected_sha == seeded.head_sha
+    assert kwargs["event"] == "pull_request_target"
+
+
 def test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch() -> None:
     client = LifecycleClient()
     sandbox = _lifecycle_sandbox(client)
@@ -402,6 +504,66 @@ def test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch() -
     assert seeded.head_branch == BRANCH_DOLLAR
     assert client.pulls == []
     assert f"{seeded.repo}:refs/heads/{BRANCH_DOLLAR}" in client.git_refs
+
+
+def test_sandbox_seed_fixture_replaces_auto_init_branch_when_create_ref_returns_422() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    seeded = sandbox.seed_fixture(
+        _tiny_plan(),
+        workflow_text="name: x\n",
+        head_branch_name="feature/auto-init",
+        create_pr=False,
+    )
+    assert seeded.created_repo is True
+    assert seeded.base_branch == "main"
+    assert seeded.base_sha == "1" * 40
+    assert client.updated_refs == [(seeded.repo, "refs/heads/main", seeded.base_sha, True)]
+    assert client.git_refs[f"{seeded.repo}:refs/heads/main"] == ("refs/heads/main", seeded.base_sha)
+    assert client.git_refs[f"{seeded.repo}:refs/heads/feature/auto-init"] == (
+        "refs/heads/feature/auto-init",
+        seeded.head_sha,
+    )
+
+
+def test_sandbox_seed_fixture_persistent_repo_keeps_random_refs_and_never_updates() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    seeded = sandbox.seed_fixture(
+        _tiny_plan(),
+        workflow_text="name: x\n",
+        existing_repo="acme/bot-repo",
+        slug="persistent",
+        create_pr=False,
+    )
+    assert seeded.created_repo is False
+    assert seeded.base_branch.startswith("e2e-base-")
+    assert seeded.head_branch.startswith("e2e-head-")
+    assert client.updated_refs == []
+    assert client.git_refs[f"{seeded.repo}:refs/heads/{seeded.base_branch}"] == (
+        f"refs/heads/{seeded.base_branch}",
+        seeded.base_sha,
+    )
+    assert client.git_refs[f"{seeded.repo}:refs/heads/{seeded.head_branch}"] == (
+        f"refs/heads/{seeded.head_branch}",
+        seeded.head_sha,
+    )
+
+
+def test_sandbox_seed_fixture_persistent_repo_propagates_create_ref_422_without_fallback() -> None:
+    client = LifecycleClient()
+    client.create_ref_status = 422
+    sandbox = _lifecycle_sandbox(client)
+    with pytest.raises(GitHubApiError) as caught:
+        sandbox.seed_fixture(
+            _tiny_plan(),
+            workflow_text="name: x\n",
+            existing_repo="acme/bot-repo",
+            slug="persistent-422",
+            create_pr=False,
+        )
+    assert caught.value.status == 422
+    assert client.updated_refs == []
 
 
 def test_sandbox_wait_for_new_pr_run_passes_event_and_approves_fork_run() -> None:
@@ -505,6 +667,48 @@ def test_sandbox_run_ids_and_run_fixture_exclude_preexisting_runs() -> None:
     assert client.created_variables == [("acme/bot-repo", MATRIX_RUNNER_VARIABLE, "ubuntu-latest")]
 
 
+def test_sandbox_push_files_forwards_author_and_committer() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    seeded = sandbox.seed_fixture(
+        _tiny_plan(), workflow_text="name: x\n", existing_repo="acme/bot-repo", slug="push"
+    )
+    client.created_commits.clear()
+    author = {
+        "name": "Fixture Author",
+        "email": "fixture@example.invalid",
+        "date": "2026-06-15T12:00:00+00:00",
+    }
+    committer = {
+        "name": "Fixture Committer",
+        "email": "committer@example.invalid",
+        "date": "2026-06-15T12:05:00+00:00",
+    }
+    pushed = sandbox.push_files(
+        seeded.repo,
+        seeded.head_branch,
+        seeded.head_sha,
+        {"src/api/users.py": "changed"},
+        "Second push",
+        author=author,
+        committer=committer,
+    )
+    assert client.created_commits == [
+        {
+            "repo": seeded.repo,
+            "files": {"src/api/users.py": "changed"},
+            "message": "Second push",
+            "parents": [seeded.head_sha],
+            "author": author,
+            "committer": committer,
+        }
+    ]
+    assert client.git_refs[f"{seeded.repo}:refs/heads/{seeded.head_branch}"] == (
+        f"refs/heads/{seeded.head_branch}",
+        pushed,
+    )
+
+
 def test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort() -> None:
     client = LifecycleClient()
     sandbox = _lifecycle_sandbox(client)
@@ -514,7 +718,17 @@ def test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort() -> None:
     assert sandbox.created_repos == ()
     user = sandbox.create_comment(seeded.repo, seeded.pr_number, "decoy user")
     bot = sandbox.create_comment(seeded.repo, seeded.pr_number, "decoy bot")
-    client.pr_comments[(seeded.repo, seeded.pr_number)] = [{"id": 999, "body": "product"}]
+    client.pr_comments[(seeded.repo, seeded.pr_number)] = [
+        {"id": 999, "body": "product"},
+        {
+            "id": 1000,
+            "user": {"login": "github-advanced-security[bot]", "type": "Bot"},
+            "body": (
+                "You are seeing this message because GitHub Code Scanning has recently "
+                "been set up for this repository."
+            ),
+        },
+    ]
     sandbox.create_label(seeded.repo, "cd-e2e-run-1")
     client.fail_cleanup.update(
         {"label", "close_pr", f"ref:refs/heads/{seeded.head_branch}", f"comment:{user['id']}"}
@@ -524,6 +738,7 @@ def test_sandbox_persistent_repo_cleanup_bookkeeping_best_effort() -> None:
         (seeded.repo, bot["id"]),
         (seeded.repo, user["id"]),
         (seeded.repo, 999),
+        (seeded.repo, 1000),
     ]
     assert client.closed_prs == [(seeded.repo, seeded.pr_number, "closed")]
     assert set(client.deleted_refs) == {
@@ -821,6 +1036,19 @@ def test_json_marker_parser_handles_timestamps_and_rejects_bad_blocks() -> None:
         extract_json_marker("BEGIN\n[1]\nEND", "BEGIN", "END")
 
 
+def test_json_marker_parser_ignores_ansi_echoed_commands_and_bom() -> None:
+    log = "\n".join(
+        [
+            '\ufeff2026-12-16T01:02:03.1234567Z \x1b[36;1mecho "CD_BEGIN"\x1b[0m',
+            '2026-12-16T01:02:03.1234568Z echo "CD_END"',
+            "2026-12-16T01:02:03.1234569Z \x1b[36;1mCD_BEGIN\x1b[0m",
+            '2026-12-16T01:02:03.1234570Z {"ok": true, "n": 2}',
+            "2026-12-16T01:02:03.1234571Z CD_END",
+        ]
+    )
+    assert extract_json_marker(log, "CD_BEGIN", "CD_END") == {"ok": True, "n": 2}
+
+
 def test_generated_hostile_files_are_valid_python_and_carry_payloads() -> None:
     traps = booby_trap_files(port=12345)
     assert set(traps) == {
@@ -1023,3 +1251,64 @@ def test_rendered_slice3_templates_are_valid_yaml() -> None:
     for text in rendered:
         parsed = yaml.safe_load(text)
         assert isinstance(parsed, dict) and "jobs" in parsed
+
+
+def test_echo_steps_capture_the_previous_step_summary_file() -> None:
+    repo, ref = "acme/conventiondrift", "v1"
+    capture = (
+        '          summary_file="$(ls -t "$RUNNER_TEMP"/_runner_file_commands/step_summary_* '
+        "2>/dev/null | grep -v -F \"${GITHUB_STEP_SUMMARY##*/}\" | grep -v -- '-scrubbed$' "
+        '| head -1 || true)"\n'
+        '          if [ -n "$summary_file" ]; then cat "$summary_file" || true; fi'
+    )
+    templates_with_echo = (
+        render_action_workflow(action_repo=repo, action_ref=ref),
+        render_artifact_action_workflow(action_repo=repo, action_ref=ref),
+        render_injection_command_workflow(action_repo=repo, action_ref=ref),
+        render_injection_n314_workflow(action_repo=repo, action_ref=ref),
+        render_labeled_action_workflow(action_repo=repo, action_ref=ref),
+        render_no_execution_workflow(action_repo=repo, action_ref=ref),
+        render_shadow_package_workflow(action_repo=repo, action_ref=ref),
+        render_shallow_workflow(action_repo=repo, action_ref=ref),
+        render_trigger_matrix_workflow(action_repo=repo, action_ref=ref),
+    )
+    for text in templates_with_echo:
+        assert capture in text
+        assert 'cat "${GITHUB_STEP_SUMMARY}" || true' not in text
+    assert "summary_file" not in render_prt_workflow(action_repo=repo, action_ref=ref)
+    assert 'CD_E2E_SUMMARY_BYTES=$(wc -c < "$GITHUB_STEP_SUMMARY"' in render_prt_workflow(
+        action_repo=repo, action_ref=ref
+    )
+    assert "summary_file" not in render_appendix_a_workflow(repo, ref)
+
+
+def test_non_appendix_fixture_templates_pin_github_actions_by_sha() -> None:
+    repo, ref = "acme/conventiondrift", "v1"
+    checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+    upload = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2"
+    templates = (
+        render_action_workflow(action_repo=repo, action_ref=ref),
+        render_artifact_action_workflow(action_repo=repo, action_ref=ref),
+        render_egress_workflow(action_repo=repo, action_ref=ref),
+        render_injection_command_workflow(action_repo=repo, action_ref=ref),
+        render_injection_n314_workflow(action_repo=repo, action_ref=ref),
+        render_labeled_action_workflow(action_repo=repo, action_ref=ref),
+        render_no_execution_workflow(action_repo=repo, action_ref=ref),
+        render_shadow_package_workflow(action_repo=repo, action_ref=ref),
+        render_shallow_workflow(action_repo=repo, action_ref=ref),
+        render_trigger_matrix_workflow(action_repo=repo, action_ref=ref),
+    )
+    assert len(templates) == 10
+    for text in templates:
+        assert checkout in text
+        assert "actions/checkout@v4" not in text
+        assert "actions/upload-artifact@v4" not in text
+    for text in templates[:3]:
+        assert upload in text
+    appendix = render_appendix_a_workflow(repo, ref)
+    assert "uses: actions/checkout@v4" in appendix
+    assert "3d3c42e5aac5ba805825da76410c181273ba90b1" not in appendix
+    assert "cf430e030ddbb5b0abf93d22962f4752f3646cd9" not in appendix
+    prt = render_prt_workflow(action_repo=repo, action_ref=ref)
+    assert "actions/checkout" not in prt
+    assert "actions/upload-artifact" not in prt

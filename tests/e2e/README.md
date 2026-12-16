@@ -24,6 +24,13 @@ full AC assertions and will fail live until those product fixes land.
 | `test_sandbox_matrix.py` | 1 | AC-N5.1 four-runner matrix with byte-identical `report.json` and comment body |
 | **Total** | **29** | Every test is marked `e2e_live` |
 
+**AC-N3.5 fixture privacy:** `test_ac_n3_5_prt_workflow_refused` creates its fresh fixture
+repository with `private=True` (all other fresh fixture repos stay public). Since 2026-12-02
+GitHub blocks `pull_request_target` workflows in public repositories by default, failing the
+run immediately with `startup_failure` and 0 jobs before the product can exercise its refusal
+path. GitHub reports the PR head commit as the run's `head_sha` for `pull_request_target`,
+so `e2e.checks.run_fixture` matches that SHA for the AC-N3.5 run.
+
 ## Prerequisites (T-038 / CON-28)
 
 The sandbox owner must first provision the Set T sandbox: the sandbox account/org and main

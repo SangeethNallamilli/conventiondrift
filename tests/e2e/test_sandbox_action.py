@@ -133,7 +133,24 @@ def test_ac_f6_2_second_push_live(live_sandbox: Sandbox, tmp_path: Path) -> None
 
     message, files = second_push_files(plan)
     files[f".github/workflows/{_WORKFLOW}"] = workflow.encode("utf-8")
-    new_head = sandbox.push_files(seeded.repo, seeded.head_branch, seeded.head_sha, files, message)
+    head = plan.commit(plan.head_key)
+    new_head = sandbox.push_files(
+        seeded.repo,
+        seeded.head_branch,
+        seeded.head_sha,
+        files,
+        message,
+        author={
+            "name": head.author_name,
+            "email": head.author_email,
+            "date": head.author_date,
+        },
+        committer={
+            "name": head.committer_name,
+            "email": head.committer_email,
+            "date": head.committer_date,
+        },
+    )
     second_run = sandbox.wait_for_new_pr_run(
         seeded.repo,
         new_head,

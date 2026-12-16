@@ -23,6 +23,8 @@ from e2e.parsers import (
     DriverError,
     JobSummary,
     RunSummary,
+    clean_log_lines,
+    marker_block,
     parse_annotations,
     parse_comments,
     parse_jobs,
@@ -33,12 +35,28 @@ from e2e.parsers import (
 from e2e.plans import FixturePlan
 from e2e.templates import missing_workflow_variables
 
-OUTCOME_MARKER: Final = re.compile(r"CD_E2E_OUTCOME=([A-Za-z]+)")
-_LOG_PREFIX: Final = re.compile(r"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z\s?")
+OUTCOME_MARKER: Final = re.compile(r"^CD_E2E_OUTCOME=([A-Za-z]+)$")
 _OUTPUTS_BEGIN: Final = "CD_E2E_OUTPUTS_BEGIN"
 _OUTPUTS_END: Final = "CD_E2E_OUTPUTS_END"
 _SUMMARY_BEGIN: Final = "CD_E2E_SUMMARY_BEGIN"
 _SUMMARY_END: Final = "CD_E2E_SUMMARY_END"
+_CODE_SCANNING_ONBOARDING_LOGIN: Final = "github-advanced-security[bot]"
+_CODE_SCANNING_ONBOARDING_PREFIX: Final = (
+    "you are seeing this message because github code scanning has recently been set up "
+    "for this repository"
+)
+
+
+def _is_code_scanning_onboarding_notice(comment: Mapping[str, Any]) -> bool:
+    """Whether GitHub's Advanced Security bot posted its one-time scanning notice."""
+    user = comment.get("user")
+    login = user.get("login") if isinstance(user, Mapping) else None
+    if login != _CODE_SCANNING_ONBOARDING_LOGIN:
+        return False
+    body = comment.get("body")
+    if not isinstance(body, str):
+        return False
+    return body.lstrip().casefold().startswith(_CODE_SCANNING_ONBOARDING_PREFIX)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,22 +73,14 @@ class SeededFixture:
 
 def parse_action_markers(log_text: str) -> tuple[str | None, dict[str, str], str]:
     """Read the e2e echo step's outcome, Action outputs JSON and step summary from a job log."""
-    lines = [_LOG_PREFIX.sub("", line) for line in log_text.splitlines()]
-    text = "\n".join(lines)
-    outcome_match = OUTCOME_MARKER.search(text)
-    outcome = outcome_match.group(1) if outcome_match else None
-
-    def between(begin: str, end: str) -> str:
-        start = text.find(begin)
-        if start < 0:
-            raise DriverError(f"log marker {begin!r} not found")
-        start += len(begin)
-        stop = text.find(end, start)
-        if stop < 0:
-            raise DriverError(f"log marker {end!r} not found after {begin!r}")
-        return text[start:stop].strip()
-
-    outputs_text = between(_OUTPUTS_BEGIN, _OUTPUTS_END)
+    lines = clean_log_lines(log_text)
+    outcome: str | None = None
+    for line in lines:
+        outcome_match = OUTCOME_MARKER.fullmatch(line.strip())
+        if outcome_match is not None:
+            outcome = outcome_match.group(1)
+            break
+    outputs_text = marker_block(lines, _OUTPUTS_BEGIN, _OUTPUTS_END)
     try:
         outputs = json.loads(outputs_text)
     except json.JSONDecodeError as error:
@@ -80,7 +90,7 @@ def parse_action_markers(log_text: str) -> tuple[str | None, dict[str, str], str
     return (
         outcome,
         {str(k): str(v) for k, v in outputs.items()},
-        between(_SUMMARY_BEGIN, _SUMMARY_END),
+        marker_block(lines, _SUMMARY_BEGIN, _SUMMARY_END),
     )
 
 
@@ -198,9 +208,9 @@ class Sandbox:
     def interval(self) -> float:
         return float(self.config.poll_interval_seconds)
 
-    def repo(self, *, slug: str) -> tuple[str, bool]:
+    def repo(self, *, slug: str, private: bool = False) -> tuple[str, bool]:
         name = f"{self.config.fixture_prefix}-{slug}-{uuid.uuid4().hex[:8]}"
-        payload = self.client.create_repo(self.config.owner, name, private=False)
+        payload = self.client.create_repo(self.config.owner, name, private=private)
         full_name = payload.get("full_name")
         if not isinstance(full_name, str):
             raise DriverError("created repository has no full_name")
@@ -396,7 +406,19 @@ class Sandbox:
         return sticky_comments(comments, repo, number)
 
     def all_comments(self, repo: str, number: int) -> list[dict[str, Any]]:
-        return [dict(item) for item in parse_comments(self.client.list_comments(repo, number))]
+        """Countable PR comments, excluding GitHub's Code Scanning onboarding notice.
+
+        After the Action uploads SARIF on a fresh public repository, GitHub's
+        ``github-advanced-security[bot]`` posts a one-time platform onboarding comment.
+        It is not a product or user comment, so it must not break single-comment
+        assertions; product duplicates and other user/App-bot comments still count here.
+        Cleanup still deletes every comment returned by ``list_comments``.
+        """
+        return [
+            dict(item)
+            for item in parse_comments(self.client.list_comments(repo, number))
+            if not _is_code_scanning_onboarding_notice(item)
+        ]
 
     def create_comment(
         self, repo: str, number: int, body: str, *, client: GitHubClient | None = None
@@ -430,6 +452,7 @@ class Sandbox:
         extra_files: Mapping[str, bytes | str] | None = None,
         existing_repo: str | None = None,
         slug: str | None = None,
+        private: bool = False,
         draft: bool = False,
         head_branch_name: str | None = None,
         pr_title: str | None = None,
@@ -445,7 +468,7 @@ class Sandbox:
             )
         persistent = existing_repo is not None
         if existing_repo is None:
-            repo, created = self.repo(slug=slug or plan.name.replace("_", "-"))
+            repo, created = self.repo(slug=slug or plan.name.replace("_", "-"), private=private)
             base_branch = plan.base_branch
             head_branch = head_branch_name or plan.head_branch
         else:
@@ -481,9 +504,18 @@ class Sandbox:
             sha_by_key[spec.key] = sha
         base_sha = sha_by_key[plan.base_key]
         head_sha = sha_by_key[plan.head_key]
-        self.client.create_ref(repo, f"refs/heads/{base_branch}", base_sha)
         if persistent:
+            self.client.create_ref(repo, f"refs/heads/{base_branch}", base_sha)
             self._created_refs.append((repo, base_branch))
+        else:
+            try:
+                self.client.create_ref(repo, f"refs/heads/{base_branch}", base_sha)
+            except GitHubApiError as error:
+                # auto_init creates the default branch ref (for plans, "main"); replace its
+                # README commit with the fixture root commit so the base tree is fixture-only.
+                if error.status != 422:
+                    raise
+                self.client.update_ref(repo, f"refs/heads/{base_branch}", base_sha, force=True)
         self.client.create_ref(repo, f"refs/heads/{head_branch}", head_sha)
         if persistent:
             self._created_refs.append((repo, head_branch))
@@ -525,7 +557,22 @@ class Sandbox:
         parent_sha: str,
         files: Mapping[str, bytes | str],
         message: str,
+        *,
+        author: Mapping[str, str] | None = None,
+        committer: Mapping[str, str] | None = None,
     ) -> str:
-        sha = self.client.create_commit_with_files(repo, files, message, parents=[parent_sha])
+        """Create a child commit with ``files`` and advance ``branch`` to it.
+
+        ``author`` and ``committer`` accept GitHub's ``name``, ``email`` and ISO ``date``
+        mappings so follow-up pushes can keep fixture commit dates controlled.
+        """
+        sha = self.client.create_commit_with_files(
+            repo,
+            files,
+            message,
+            parents=[parent_sha],
+            author=author,
+            committer=committer,
+        )
         self.client.update_ref(repo, f"refs/heads/{branch}", sha)
         return sha
