@@ -11,7 +11,9 @@ git-minimum 59, and the serial matrix pins each Python version's skip total. The
 per-version total varies because ``tests/unit/test_safefs.py`` parametrizes
 ``test_every_stdlib_codec_cookie_decodes_or_is_skipped`` over the stdlib
 ``encodings.aliases`` set, whose entries differ between CPython versions; that is a test
-input, not a skipped or missing test. ``events`` in the manifest names the
+input, not a skipped or missing test. Run 49703275702's recorded ``cli-matrix`` job was
+red only because it ran the old constant pin before this manifest merged; the new pins
+replay green on that run's own artifacts. ``events`` in the manifest names the
 legs each event runs (pull_request shards, push 3.11 serial, schedule/workflow_dispatch
 3.11 to 3.15 serial). The total has moved with every test-adding PR since the serial
 layout at ``da19fdd`` (CON-33 eval fixtures, the T-053 harness, and the CON-34
