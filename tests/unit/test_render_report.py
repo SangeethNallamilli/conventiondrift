@@ -16,6 +16,7 @@ from conventiondrift.core import FailOn, RunContext
 from conventiondrift.fallback import WITHHELD
 from conventiondrift.model import (
     Case,
+    CausingFile,
     CheckerId,
     CheckerPolicy,
     Conflict,
@@ -170,6 +171,7 @@ def _item(
     conflict_with: tuple[str, ...] = (),
     conflict_total: int = 0,
     conflict_incomplete: bool = False,
+    causing: tuple[CausingFile, ...] = (),
 ) -> RuleResult:
     rule = rule or _rule()
     base_rule = None if omit_base else rule
@@ -184,7 +186,7 @@ def _item(
         conflict_with_total=conflict_total,
         conflict_incomplete=conflict_incomplete,
         case=case,
-        causing_files=(),
+        causing_files=causing,
         suggestion=NONE_SUGGESTION,
     )
 
@@ -477,6 +479,31 @@ def test_summary_escapes_a_hostile_path_and_rule_text() -> None:
     assert "<img>" not in remainder
     assert "\n::warning::" not in body
     assert f"{md(HOSTILE_PATH)} line 1: {md(HOSTILE_TEXT)}" in body
+
+
+def test_summary_escapes_a_hostile_rule_and_causing_path() -> None:
+    rule_text = (
+        "Use requests, ping @someone <img src=x onerror=alert(1)> "
+        "[link](https://evil.example) **bold** #123 ```python"
+    )
+    causing_path = "src/@someone/<b>x</b>.py"
+    rule = _rule(rule_text, file="AGENTS.md", line=9)
+    causing = (CausingFile(causing_path, -3, 3),)
+    body = render_summary(_result([_item(rule, causing=causing)]), _ctx())
+    assert rule_text in body and causing_path in body
+    assert md(rule_text) in body
+    assert f"removed in {md(causing_path)}" in body
+    remainder = body.replace(md(rule_text), "").replace(md(causing_path), "")
+    assert "<img" not in remainder
+    assert "<b>" not in remainder
+    assert "[link](https://evil.example)" not in remainder
+    assert "**bold**" not in remainder
+    assert "@someone" not in remainder
+    changed = _item(
+        _rule("Use httpx", line=10),
+        causing=(CausingFile("src/a.py", 2, -2), CausingFile("src/b.py", -1, 1)),
+    )
+    assert "changed in `src/a.py`, `src/b.py`" in render_summary(_result([changed]), _ctx())
 
 
 def test_text_hostile_rule_line_matches_the_layout_path_and_drops_the_id() -> None:

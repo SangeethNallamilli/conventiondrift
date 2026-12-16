@@ -9,6 +9,7 @@ error section through ``fallback`` (T-006b).
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, get_args
@@ -271,5 +272,10 @@ def run(
             render_usage_error(outcome)
         else:
             render_action_usage_error(outcome)
+    if isinstance(outcome, RefusedTriggerOutcome):
+        # AC-N3.5: stderr carries the refusal message; no workflow file or output is written.
+        from conventiondrift.render.strings import PRT_BODY
+
+        sys.stderr.write(PRT_BODY + "\n")
     allow = bool(parsed_cli is not None and parsed_cli.allow_internal_errors)
     return exit_code(outcome, allow_internal_errors=allow)
