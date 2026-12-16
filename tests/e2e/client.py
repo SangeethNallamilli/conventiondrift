@@ -24,6 +24,7 @@ from e2e.http import (
     extract_zip_bytes,
     prepare_request,
     repo_path,
+    resolve_https_redirect,
 )
 
 
@@ -340,7 +341,8 @@ class GitHubClient:
         location = response.headers.get("location")
         if not location:
             raise GitHubTransportError(f"redirect from {path} has no Location header")
-        external = self.transport.fetch_external(location)
+        target = resolve_https_redirect(self.api_url + path, location)
+        external = self.transport.fetch_external(target)
         if external.status != 200:
             raise GitHubTransportError(f"download failed with HTTP {external.status}")
         return external.body

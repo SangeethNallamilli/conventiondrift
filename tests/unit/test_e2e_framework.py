@@ -9,13 +9,17 @@ from __future__ import annotations
 
 import io
 import json
+import threading
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from e2e import http as http_module
 from e2e.client import GitHubClient
 from e2e.config import SandboxConfig, SandboxConfigError
 from e2e.http import (
@@ -253,6 +257,93 @@ def test_transports_reject_custom_api_url_for_gh_and_external_http() -> None:
     assert isinstance(UrllibTokenTransport(), UrllibTokenTransport)
     with pytest.raises(GitHubTransportError):
         UrllibTokenTransport().fetch_external("http://insecure.example/file")
+
+
+@contextmanager
+def _recording_http_server(
+    status: int, body: bytes, *, location: str | None = None
+) -> Iterator[tuple[str, list[dict[str, str]]]]:
+    """One real local HTTP server that records request headers and sends a fixed reply."""
+    seen: list[dict[str, str]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            seen.append({key.lower(): value for key, value in self.headers.items()})
+            self.send_response(status)
+            if location is not None:
+                self.send_header("Location", location)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", seen
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_urllib_transport_returns_redirect_without_contacting_target_or_leaking_token() -> None:
+    with _recording_http_server(200, b"signed-log-bytes") as (target_url, target_seen):
+        redirect = f"{target_url}/blob"
+        with _recording_http_server(302, b"", location=redirect) as (start_url, start_seen):
+            request = HttpRequest(
+                method="GET",
+                url=f"{start_url}/logs",
+                headers={"Accept": "application/octet-stream", "Authorization": f"Bearer {TOKEN}"},
+            )
+            response = UrllibTokenTransport().send(request)
+            assert response.status == 302
+            assert response.headers["location"] == redirect
+            assert start_seen[0]["authorization"] == f"Bearer {TOKEN}"
+            assert target_seen == []
+
+
+def test_download_redirects_require_https_and_public_fetch_never_sends_authorization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, transport = _client(
+        lambda request: HttpResponse(302, {"location": "http://blob.example/log"}, b"")
+    )
+    with pytest.raises(GitHubTransportError, match="non-https"):
+        client.get_job_log(REPO, 5)
+    assert transport.external == []
+
+    calls: list[HttpRequest] = []
+    replies = iter(
+        [
+            HttpResponse(302, {"location": "https://signed.example/next"}, b""),
+            HttpResponse(200, {}, b"signed log"),
+        ]
+    )
+
+    def fake_open(request: HttpRequest) -> HttpResponse:
+        calls.append(request)
+        return next(replies)
+
+    monkeypatch.setattr(http_module, "_open_urllib", fake_open)
+    response = http_module.fetch_public_url("https://signed.example/logs")
+    assert response.status == 200 and response.body == b"signed log"
+    assert [request.url for request in calls] == [
+        "https://signed.example/logs",
+        "https://signed.example/next",
+    ]
+    assert all("Authorization" not in request.headers for request in calls)
+
+    monkeypatch.setattr(
+        http_module,
+        "_open_urllib",
+        lambda request: HttpResponse(302, {"location": "http://signed.example/downgrade"}, b""),
+    )
+    with pytest.raises(GitHubTransportError, match="non-https"):
+        http_module.fetch_public_url("https://signed.example/logs")
 
 
 # --------------------------------------------------------------------------- REST client

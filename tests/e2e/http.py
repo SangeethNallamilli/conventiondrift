@@ -3,12 +3,14 @@
 Two transports sit behind the same small interface:
 
 * :class:`UrllibTokenTransport` sends a prepared request with a bearer token over stdlib
-  ``urllib``. The token is placed only in the ``Authorization`` header of API requests.
+  ``urllib``. The token is placed only in the ``Authorization`` header of API requests, and
+  redirects are returned to the caller rather than followed.
 * :class:`GhCliTransport` sends API requests through the already-authenticated ``gh api``
-  CLI, so no token ever enters this process. Signed download URLs are fetched without auth.
+  CLI, so no token ever enters this process. Signed download URLs are fetched without auth,
+  following https redirects only.
 
 Both share the same pure request builder (:func:`prepare_request`) and are covered offline by
-fake transports, so no test here needs a socket.
+fake transports and local loopback servers; no test here needs the internet.
 """
 
 from __future__ import annotations
@@ -154,13 +156,29 @@ def repo_path(repo: str, *parts: str, query: Mapping[str, object] | None = None)
     return base
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Leave redirects to callers so headers (above all Authorization) are never copied."""
+
+    def redirect_request(
+        self,
+        req: Any,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> None:
+        return None
+
+
 def _open_urllib(request: HttpRequest) -> HttpResponse:
-    """Send one request and turn HTTP error statuses into ordinary responses."""
+    """Send one request without following redirects; return 3xx replies to the caller."""
     req = urllib.request.Request(  # noqa: S310
         request.url, data=request.body, headers=dict(request.headers), method=request.method
     )
+    opener = urllib.request.build_opener(_NoRedirectHandler())
     try:
-        with urllib.request.urlopen(req, timeout=request.timeout) as response:  # noqa: S310
+        with opener.open(req, timeout=request.timeout) as response:
             headers = {key.lower(): value for key, value in response.headers.items()}
             return HttpResponse(status=int(response.status), headers=headers, body=response.read())
     except urllib.error.HTTPError as error:
@@ -176,14 +194,33 @@ def _open_urllib(request: HttpRequest) -> HttpResponse:
         ) from error
 
 
+def resolve_https_redirect(base_url: str, location: str) -> str:
+    """Resolve a Location header and refuse anything but an absolute https URL."""
+    target = urllib.parse.urljoin(base_url, location)
+    parsed = urllib.parse.urlsplit(target)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise GitHubTransportError("refusing to follow a redirect to a non-https URL")
+    return target
+
+
 def fetch_public_url(url: str, *, timeout: float = 60.0) -> HttpResponse:
-    """GET a signed download URL without any Authorization header."""
-    if not url.startswith("https://"):
+    """GET a signed download URL without any Authorization header, following https only."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or not parsed.netloc:
         raise GitHubTransportError("refusing to fetch a non-https URL")
-    request = HttpRequest(
-        method="GET", url=url, headers={"User-Agent": USER_AGENT}, timeout=timeout
-    )
-    return _open_urllib(request)
+    current = url
+    for _ in range(5):
+        request = HttpRequest(
+            method="GET", url=current, headers={"User-Agent": USER_AGENT}, timeout=timeout
+        )
+        response = _open_urllib(request)
+        if response.status not in {301, 302, 303, 307, 308}:
+            return response
+        location = response.headers.get("location")
+        if not location:
+            raise GitHubTransportError("redirect from public download has no Location header")
+        current = resolve_https_redirect(current, location)
+    raise GitHubTransportError("too many redirects fetching public download")
 
 
 def extract_zip_bytes(data: bytes, dest: Path) -> list[Path]:

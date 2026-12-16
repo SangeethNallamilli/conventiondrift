@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from e2e.parsers import Annotation, RunSummary
+from e2e.parsers import Annotation, RunSummary, matching_code_scanning_analyses
 from e2e.plans import FixturePlan, f5_1_plan, f5_2_plan, second_push_files
 from e2e.sandbox import Sandbox, SeededFixture, parse_action_markers
 from e2e.templates import (
@@ -173,16 +173,18 @@ def test_ac_f6_11_code_scanning_accepts_sarif(live_sandbox: Sandbox, tmp_path: P
     )
     assert run.succeeded, f"run {run.html_url} concluded {run.conclusion!r}"
     _assert_sticky_body(sandbox, seeded, "After this PR:  0 of 40")
+    pr = sandbox.client.get_pull_request(seeded.repo, seeded.pr_number)
+    raw_merge_sha = pr.get("merge_commit_sha")
+    merge_sha = raw_merge_sha if isinstance(raw_merge_sha, str) and raw_merge_sha else None
+    expected_ref = f"refs/pull/{seeded.pr_number}/merge"
     analyses = sandbox.client.list_code_scanning_analyses(seeded.repo, pr=seeded.pr_number)
-    matching = [
-        item
-        for item in analyses
-        if item.get("commit_sha") == seeded.head_sha
-        and str((item.get("tool") or {}).get("name", "")).casefold() == "conventiondrift"
-    ]
+    matching = matching_code_scanning_analyses(
+        analyses, merge_commit_sha=merge_sha, pr_number=seeded.pr_number
+    )
     assert matching, (
         "GitHub code scanning has no conventiondrift analysis for PR "
-        f"#{seeded.pr_number} at {seeded.head_sha}; analyses={analyses!r}"
+        f"#{seeded.pr_number} at merge commit {merge_sha!r} or ref {expected_ref}; "
+        f"analyses={analyses!r}"
     )
 
 

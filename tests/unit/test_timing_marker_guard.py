@@ -155,6 +155,73 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
             "checks _Gate writes no stack dump when stopped in time; asserts no budget"
         ),
     },
+    "tests/e2e/test_sandbox_action.py": {
+        "test_ac_e_22_rerun_twice_live": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_e_23_draft_pr_live": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_f4_11_fetch_depth_1": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_f5_1_case1_live": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_f6_11_code_scanning_accepts_sarif": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_f6_2_second_push_live": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_f6_8_annotation_live": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_n3_4_minimum_permissions_full_f5_1": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+    },
+    "tests/e2e/test_sandbox_egress.py": {
+        "test_ac_f2_1_action_blocked_mode": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_n3_2_action_egress_log": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_r_7_egress_log": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+    },
+    "tests/e2e/test_sandbox_setup.py": {
+        "test_ac_f10_1_appendix_a_only": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+        "test_ac_n3_3_no_repo_secrets": (
+            "live driver polls real GitHub runs until the configured timeout; no wall-time budget"
+        ),
+    },
+    "tests/unit/test_e2e_framework.py": {
+        "test_poll_until_returns_and_times_out_on_injected_clock": (
+            "calls poll_until with an injected fake clock and sleep; asserts no wall time"
+        ),
+        "test_sandbox_from_config_selects_transport_without_network": (
+            "constructs Sandbox only to check transport selection; no polling or wall-time budget"
+        ),
+    },
+    "tests/unit/test_e2e_drivers.py": {
+        "test_sandbox_collects_comments_and_annotations_through_parsers": (
+            "fake client answers immediately; no polling loop runs and no wall-time budget"
+        ),
+        "test_sandbox_dispatch_and_wait_selects_the_new_run": (
+            "polls a fake client until its next scripted run appears; no wall-time budget"
+        ),
+        "test_sandbox_wait_for_new_pr_run_ignores_excluded_and_filters_workflow": (
+            "polls a fake client until its next scripted run list appears; no wall-time budget"
+        ),
+        "test_sandbox_wait_for_run_polls_until_completed_attempt": (
+            "polls a fake client until its next scripted run appears; no wall-time budget"
+        ),
+    },
 }
 EXEMPT: dict[str, str] = {
     f"{path}::{name}": reason

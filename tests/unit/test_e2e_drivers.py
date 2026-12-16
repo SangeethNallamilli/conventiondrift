@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from e2e.client import GitHubClient
 from e2e.config import SandboxConfig
-from e2e.parsers import RunSummary
+from e2e.parsers import RunSummary, matching_code_scanning_analyses
 from e2e.plans import f5_1_plan, f5_2_plan, second_push_files
 from e2e.sandbox import Sandbox, SeededFixture, parse_action_markers
 from e2e.templates import egress_audit_script, egress_fixture_files
@@ -240,6 +240,30 @@ def test_sandbox_collects_comments_and_annotations_through_parsers() -> None:
     assert len(notes) == 1 and notes[0].start_line == 9
     sticky = sandbox.sticky("acme/repo", 4)
     assert [item["id"] for item in sticky] == [5]
+
+
+def test_code_scanning_analysis_matches_merge_commit_or_pr_ref_not_head() -> None:
+    head_sha = "a" * 40
+    merge_sha = "c" * 40
+    tool = {"name": "ConventionDrift"}
+    head_only = {
+        "tool": tool,
+        "commit_sha": head_sha,
+        "ref": "refs/heads/feature/httpx-client",
+    }
+    at_merge = {"tool": tool, "commit_sha": merge_sha, "ref": "refs/pull/7/merge"}
+    ref_only = {"tool": tool, "commit_sha": "d" * 40, "ref": "refs/pull/7/merge"}
+    other_tool = {"tool": {"name": "other"}, "commit_sha": merge_sha, "ref": "refs/pull/7/merge"}
+    analyses = [head_only, at_merge, ref_only, other_tool]
+    matched = matching_code_scanning_analyses(analyses, merge_commit_sha=merge_sha, pr_number=7)
+    assert matched == [at_merge, ref_only]
+    assert matching_code_scanning_analyses(analyses, merge_commit_sha=None, pr_number=7) == [
+        at_merge,
+        ref_only,
+    ]
+    assert (
+        matching_code_scanning_analyses([head_only], merge_commit_sha=merge_sha, pr_number=7) == []
+    )
 
 
 def test_seeded_fixture_is_a_plain_dataclass_and_markers_still_parse() -> None:

@@ -322,6 +322,27 @@ def poll_until(
         sleep(interval)
 
 
+def matching_code_scanning_analyses(
+    analyses: Sequence[Mapping[str, Any]], *, merge_commit_sha: str | None, pr_number: int
+) -> list[dict[str, Any]]:
+    """Analyses from our Action for the PR: uploaded at the merge commit or PR merge ref."""
+    expected_ref = f"refs/pull/{pr_number}/merge"
+    matching: list[dict[str, Any]] = []
+    for item in analyses:
+        tool = item.get("tool")
+        if not isinstance(tool, Mapping):
+            continue
+        if str(tool.get("name", "")).casefold() != "conventiondrift":
+            continue
+        at_merge_commit = (
+            bool(merge_commit_sha) and str(item.get("commit_sha", "")) == merge_commit_sha
+        )
+        at_merge_ref = item.get("ref") == expected_ref
+        if at_merge_commit or at_merge_ref:
+            matching.append(dict(item))
+    return matching
+
+
 def extract_marked(text: str, begin: str, end: str, *, what: str) -> str:
     """Return the text between two literal markers in a job log."""
     start = text.find(begin)
