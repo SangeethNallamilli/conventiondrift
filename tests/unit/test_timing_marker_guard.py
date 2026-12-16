@@ -293,6 +293,12 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         "test_sandbox_fork_repo_waits_and_tracks_created_fork": (
             "fake get_repo answers on the first poll; no sleep or wall-time budget"
         ),
+        "test_sandbox_repo_and_seed_fixture_forward_private_flag": (
+            "constructs Sandbox against a synchronous fake client; no polling or wall-time budget"
+        ),
+        "test_run_fixture_uses_head_sha_for_pull_request_target_and_forwards_private": (
+            "uses a fake sandbox only to record arguments; no polling or wall-time budget"
+        ),
         "test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch": (
             "constructs Sandbox to seed refs through a fake client; no polling or wall-time budget"
         ),

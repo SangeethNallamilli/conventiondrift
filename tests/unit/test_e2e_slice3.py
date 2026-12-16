@@ -10,6 +10,7 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -223,10 +224,14 @@ class LifecycleClient:
         self.fail_cleanup: set[str] = set()
         self.next_comment_id = 100
         self.created_commits: list[dict[str, Any]] = []
+        self.created_repo_private: list[bool] = []
 
-    def create_repo(self, owner: str, name: str, **_: Any) -> dict[str, Any]:
+    def create_repo(
+        self, owner: str, name: str, *, private: bool = False, **_: Any
+    ) -> dict[str, Any]:
         full = f"{owner}/{name}"
         self.created.append({"full_name": full})
+        self.created_repo_private.append(private)
         # auto_init creates the default branch with an initial README commit.
         self.git_refs[f"{full}:refs/heads/main"] = ("refs/heads/main", "0" * 40)
         return {"full_name": full, "default_branch": "main"}
@@ -425,6 +430,64 @@ def _tiny_plan() -> FixturePlan:
         head_key="base",
         facts={},
     )
+
+
+def test_sandbox_repo_and_seed_fixture_forward_private_flag() -> None:
+    client = LifecycleClient()
+    sandbox = _lifecycle_sandbox(client)
+    sandbox.repo(slug="public")
+    sandbox.repo(slug="private", private=True)
+    sandbox.seed_fixture(
+        _tiny_plan(), workflow_text="name: x\n", slug="seed-public", create_pr=False
+    )
+    sandbox.seed_fixture(
+        _tiny_plan(),
+        workflow_text="name: x\n",
+        slug="seed-private",
+        private=True,
+        create_pr=False,
+    )
+    assert client.created_repo_private == [False, True, False, True]
+
+
+class _RunFixtureSandbox:
+    def __init__(self) -> None:
+        self.seed_kwargs: dict[str, Any] = {}
+        self.wait_call: tuple[str, str | None, dict[str, Any]] | None = None
+
+    def seed_fixture(self, plan: FixturePlan, **kwargs: Any) -> Any:
+        del plan
+        self.seed_kwargs = kwargs
+        return SimpleNamespace(
+            repo="acme/demo",
+            base_sha="b" * 40,
+            head_sha="h" * 40,
+            pr_number=1,
+        )
+
+    def wait_for_new_pr_run(self, repo: str, head_sha: str | None, **kwargs: Any) -> Any:
+        self.wait_call = (repo, head_sha, kwargs)
+        return SimpleNamespace(id=5)
+
+
+def test_run_fixture_uses_head_sha_for_pull_request_target_and_forwards_private() -> None:
+    fake = _RunFixtureSandbox()
+    seeded, run = run_fixture(
+        cast(Any, fake),
+        _tiny_plan(),
+        workflow_text="name: x\n",
+        slug="n3-5",
+        private=True,
+        event="pull_request_target",
+    )
+    assert seeded.base_sha == "b" * 40 and seeded.head_sha == "h" * 40
+    assert run.id == 5
+    assert fake.seed_kwargs["private"] is True
+    assert fake.wait_call is not None
+    repo, expected_sha, kwargs = fake.wait_call
+    assert repo == "acme/demo"
+    assert expected_sha == seeded.head_sha
+    assert kwargs["event"] == "pull_request_target"
 
 
 def test_sandbox_seed_fixture_skips_pr_when_requested_and_uses_custom_branch() -> None:

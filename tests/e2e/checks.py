@@ -138,6 +138,7 @@ def run_fixture(
     slug: str,
     extra_files: Mapping[str, bytes | str] | None = None,
     existing_repo: str | None = None,
+    private: bool = False,
     workflow_name: str = "conventiondrift.yml",
     head_branch_name: str | None = None,
     pr_title: str | None = None,
@@ -164,6 +165,7 @@ def run_fixture(
         extra_files=extra_files,
         existing_repo=existing_repo,
         slug=slug,
+        private=private,
         head_branch_name=head_branch_name,
         pr_title=pr_title,
         pr_client=pr_client,
@@ -171,7 +173,8 @@ def run_fixture(
     )
     expected_sha = match_sha
     if expected_sha is None:
-        expected_sha = seeded.base_sha if event == "pull_request_target" else seeded.head_sha
+        # GitHub reports the PR head commit as run.head_sha for pull_request_target too.
+        expected_sha = seeded.head_sha
     run = sandbox.wait_for_new_pr_run(
         seeded.repo,
         expected_sha,

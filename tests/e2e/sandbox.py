@@ -208,9 +208,9 @@ class Sandbox:
     def interval(self) -> float:
         return float(self.config.poll_interval_seconds)
 
-    def repo(self, *, slug: str) -> tuple[str, bool]:
+    def repo(self, *, slug: str, private: bool = False) -> tuple[str, bool]:
         name = f"{self.config.fixture_prefix}-{slug}-{uuid.uuid4().hex[:8]}"
-        payload = self.client.create_repo(self.config.owner, name, private=False)
+        payload = self.client.create_repo(self.config.owner, name, private=private)
         full_name = payload.get("full_name")
         if not isinstance(full_name, str):
             raise DriverError("created repository has no full_name")
@@ -452,6 +452,7 @@ class Sandbox:
         extra_files: Mapping[str, bytes | str] | None = None,
         existing_repo: str | None = None,
         slug: str | None = None,
+        private: bool = False,
         draft: bool = False,
         head_branch_name: str | None = None,
         pr_title: str | None = None,
@@ -467,7 +468,7 @@ class Sandbox:
             )
         persistent = existing_repo is not None
         if existing_repo is None:
-            repo, created = self.repo(slug=slug or plan.name.replace("_", "-"))
+            repo, created = self.repo(slug=slug or plan.name.replace("_", "-"), private=private)
             base_branch = plan.base_branch
             head_branch = head_branch_name or plan.head_branch
         else:
