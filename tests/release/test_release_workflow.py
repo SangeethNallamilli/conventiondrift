@@ -308,10 +308,16 @@ def _rewrite_sdist(
     *,
     extra: dict[str, bytes] | None = None,
     changes: dict[str, bytes] | None = None,
+    specials: list[tarfile.TarInfo] | None = None,
+    replaces: dict[str, tarfile.TarInfo] | None = None,
 ) -> None:
     with tarfile.open(source) as src, tarfile.open(dest, "w:gz") as out:
         for member in src.getmembers():
             if not member.isfile():
+                continue
+            replacement = (replaces or {}).get(member.name)
+            if replacement is not None:
+                out.addfile(replacement)
                 continue
             handle = src.extractfile(member)
             assert handle is not None
@@ -324,6 +330,8 @@ def _rewrite_sdist(
             info = tarfile.TarInfo(name)
             info.size = len(data)
             out.addfile(info, io.BytesIO(data))
+        for info in specials or []:
+            out.addfile(info)
 
 
 def test_build_release_detects_a_tampered_artifact_source(
@@ -378,6 +386,95 @@ def test_build_release_rejects_extra_sdist_files(
             br.verify_artifacts(
                 wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
             )
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "fifo", "chr", "blk"])
+def test_build_release_rejects_extra_sdist_special_members(
+    built_dist: tuple[Path, str], tmp_path: Path, kind: str
+) -> None:
+    out, version = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    root = f"conventiondrift-{version}"
+    info = tarfile.TarInfo(
+        {
+            "symlink": f"{root}/sitecustomize.py",
+            "hardlink": f"{root}/src/sitecustomize.py",
+            "fifo": f"{root}/src/evil_fifo",
+            "chr": f"{root}/src/evil_chr",
+            "blk": f"{root}/src/evil_blk",
+        }[kind]
+    )
+    if kind == "symlink":
+        info.type = tarfile.SYMTYPE
+        info.linkname = "pyproject.toml"
+    elif kind == "hardlink":
+        info.type = tarfile.LNKTYPE
+        info.linkname = f"{root}/src/conventiondrift/core.py"
+    else:
+        info.type = {
+            "fifo": tarfile.FIFOTYPE,
+            "chr": tarfile.CHRTYPE,
+            "blk": tarfile.BLKTYPE,
+        }[kind]
+    variant = tmp_path / f"special-sdist-{kind}"
+    variant.mkdir()
+    tampered = variant / sdist.name
+    _rewrite_sdist(sdist, tampered, specials=[info])
+    with pytest.raises(ValueError, match="not a regular file or directory"):
+        br.verify_artifacts(
+            wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+        )
+
+
+def test_build_release_rejects_symlink_replacing_allowed_sdist_file(
+    built_dist: tuple[Path, str], tmp_path: Path
+) -> None:
+    out, version = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    root = f"conventiondrift-{version}"
+    info = tarfile.TarInfo(f"{root}/pyproject.toml")
+    info.type = tarfile.SYMTYPE
+    info.linkname = "/etc/passwd"
+    variant = tmp_path / "replaced-sdist"
+    variant.mkdir()
+    tampered = variant / sdist.name
+    _rewrite_sdist(sdist, tampered, replaces={f"{root}/pyproject.toml": info})
+    with pytest.raises(ValueError, match="not a regular file or directory"):
+        br.verify_artifacts(
+            wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+        )
+
+
+@pytest.mark.parametrize("case", ["duplicate-file-symlink", "duplicate-file-dir", "duplicate-dirs"])
+def test_build_release_rejects_duplicate_sdist_member_names(
+    built_dist: tuple[Path, str], tmp_path: Path, case: str
+) -> None:
+    out, version = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    root = f"conventiondrift-{version}"
+    if case == "duplicate-file-symlink":
+        info = tarfile.TarInfo(f"{root}/src/conventiondrift/core.py")
+        info.type = tarfile.SYMTYPE
+        info.linkname = "evil.py"
+        specials = [info]
+    elif case == "duplicate-file-dir":
+        info = tarfile.TarInfo(f"{root}/pyproject.toml")
+        info.type = tarfile.DIRTYPE
+        specials = [info]
+    else:
+        first = tarfile.TarInfo(f"{root}/extra-dir")
+        first.type = tarfile.DIRTYPE
+        second = tarfile.TarInfo(f"{root}/extra-dir")
+        second.type = tarfile.DIRTYPE
+        specials = [first, second]
+    variant = tmp_path / case
+    variant.mkdir()
+    tampered = variant / sdist.name
+    _rewrite_sdist(sdist, tampered, specials=specials)
+    with pytest.raises(ValueError, match="duplicate member"):
+        br.verify_artifacts(
+            wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+        )
 
 
 def test_build_release_rejects_tampered_sdist_source(

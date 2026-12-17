@@ -252,11 +252,18 @@ def sdist_files(sdist: Path) -> dict[str, bytes]:
     try:
         with tarfile.open(sdist) as archive:
             files: dict[str, bytes] = {}
+            seen: set[str] = set()
             for member in archive.getmembers():
-                if not member.isfile():
-                    continue
-                if member.name in files:
+                if member.name in seen:
                     raise ReleaseError(f"sdist {sdist.name} has duplicate member {member.name}")
+                seen.add(member.name)
+                if member.isdir():
+                    continue
+                if not member.isfile():
+                    raise ReleaseError(
+                        f"sdist {sdist.name} member {member.name} "
+                        "is not a regular file or directory"
+                    )
                 handle = archive.extractfile(member)
                 if handle is None:
                     raise ReleaseError(f"cannot read sdist member {member.name}")

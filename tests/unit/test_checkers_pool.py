@@ -488,7 +488,11 @@ def test_the_worker_backstop_runs_in_every_worker_and_fails_closed(
     with pytest.raises(ComponentError) as info:
         analyze(_many(65), checkers=reg(PRINT), is_script=never, max_workers=2)
     assert info.value.component == "checkers"
-    assert info.value.message == "process pool failed: BrokenProcessPool"
+    # Windows may surface OSError when the worker initializer refuses the path.
+    assert info.value.message in (
+        "process pool failed: BrokenProcessPool",
+        "process pool failed: OSError",
+    )
 
 
 # --- manifests (I-10 manifest_sites) ------------------------------------------------------
