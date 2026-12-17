@@ -15,7 +15,7 @@ Merge gate #6 (GATES.md): every AC a change touches must map to a test here. The
 | spec/integration | The CLI (`conventiondrift check …`) or the Action entrypoint `run(argv, env)` against a **fixture repo** built by the suite (real `git`, controlled `GIT_COMMITTER_DATE`). Action runs use `fake_gh` (a local fake GitHub API, plus emulated `GITHUB_EVENT_PATH`, `GITHUB_OUTPUT`, `GITHUB_STEP_SUMMARY` and a parser for workflow commands on stdout) | fast stage, every PR |
 | e2e (sandbox) | The real Action on GitHub-hosted runners in the Test Engineer's sandbox (Set T, D-TL-01, E2E-SANDBOX-PLAN.md §2) | sandbox workflow; needs Set T to exist |
 | snapshot | Raw comment/summary Markdown compared byte for byte with approved files in `tests/snapshot/approved/`. Changes need PM sign-off (AC-F6.7) | fast stage |
-| property | Hypothesis tests; fixed seed in CI, random seeds nightly (TEST-STRATEGY.md §2) | fast stage + nightly |
+| property | Hypothesis tests; fixed seed in CI, random seeds nightly (TEST-STRATEGY.md §2) | fast stage + nightly (3.11, 3.14, 3.15; CON-94) |
 | benchmark | TEST-STRATEGY.md §4 method: 5 fresh `ubuntu-latest` jobs, all under the limit; regression by median vs main | sandbox bench repos + project CI |
 | eval | The evaluation harness on the evaluation set (AC-N1.x) | project CI eval job |
 | manual | Human checklist in `tests/manual/CHECKLIST.md` | release time |
