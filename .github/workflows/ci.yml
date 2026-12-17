@@ -8,11 +8,12 @@ on:
   push:
     branches: [main, release/develop]
   schedule:
-    # The nightly full matrix now runs on the nightly promotion PR
-    # (nightly-promote.yml dispatches this workflow on nightly/promote at
-    # 07:00 UTC = 02:00 EST / 03:00 EDT); this workflow keeps only the
-    # weekly mutation schedule.
-    # Weekly mutation run (owner decision 2026-11-13): Mondays 07:41 UTC.
+    # The nightly full matrix runs on the nightly promotion PR; the
+    # nightly-promote.yml header is the source of truth for that schedule
+    # (09:00 UTC = 04:00 EST / 05:00 EDT; its counted `ci` run is fired by
+    # the standing DevOps close/reopen or a real push, never by a dispatch
+    # from this workflow). This workflow's own cron below keeps only the
+    # weekly mutation schedule (owner decision 2026-11-13): Mondays 07:41 UTC.
     # Only the mutation job keys on this cron; see its `if:`.
     - cron: '41 7 * * 1'
   workflow_dispatch:
@@ -66,6 +67,22 @@ jobs:
           echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz" | sha256sum -c -
           tar -xzf "${RUNNER_TEMP}/actionlint.tar.gz" -C "${RUNNER_TEMP}" actionlint
           "${RUNNER_TEMP}/actionlint" -version
+      - name: Install checksum-pinned shellcheck
+        # CON-103: actionlint lints every workflow run: block only when
+        # shellcheck is available on PATH. The hash is of the official release
+        # tarball, measured from the asset at the pinned version.
+        env:
+          SHELLCHECK_VERSION: "0.12.0"
+          # sha256 of shellcheck-v0.12.0.linux.x86_64.tar.gz from the release asset.
+          SHELLCHECK_SHA256: "11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e"
+        run: |
+          url="https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz"
+          curl -fsSL --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 2 "${url}" -o "${RUNNER_TEMP}/shellcheck.tar.gz"
+          echo "${SHELLCHECK_SHA256}  ${RUNNER_TEMP}/shellcheck.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/shellcheck.tar.gz" -C "${RUNNER_TEMP}"
+          shellcheck_dir="${RUNNER_TEMP}/shellcheck-v${SHELLCHECK_VERSION}"
+          "${shellcheck_dir}/shellcheck" --version
+          echo "${shellcheck_dir}" >> "${GITHUB_PATH}"
       - name: Lint the workflow files with actionlint
         # Workflows with no pull_request trigger (nightly-promote.yml,
         # nightly-property.yml) are never started by a PR, so a schema error in
@@ -73,12 +90,14 @@ jobs:
         # with zero jobs (PR #171: a workflow-level env used runner.temp, which
         # is not an allowed context there). actionlint validates the files
         # statically, offline, and this job runs on pull_request, so it gates
-        # that class of error before it can land.
+        # that class of error before it can land. CON-103: shellcheck is
+        # installed above, so actionlint also lints every run: block.
         run: |
-          # -shellcheck= : actionlint otherwise asks shellcheck to lint the
-          # run: blocks, and shellcheck is not installed here. The yaml and
-          # expression checks are what catch this class of error.
-          "${RUNNER_TEMP}/actionlint" -shellcheck= .github/workflows/*.yml
+          # CON-103: lint both workflow extensions; nullglob keeps a missing
+          # extension from becoming a literal path argument.
+          shopt -s nullglob
+          workflows=(.github/workflows/*.yml .github/workflows/*.yaml)
+          "${RUNNER_TEMP}/actionlint" "${workflows[@]}"
 
   dco:
     # Runs on pull_request, on workflow_dispatch when the ref is not
@@ -129,26 +148,28 @@ jobs:
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main refs/heads/release/develop:refs/remotes/origin/release/develop
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            printf '%s\n' "DCO_BASE_SHA=${PR_BASE_SHA}" >> "$GITHUB_ENV"
-            printf '%s\n' "DCO_HEAD_SHA=${PR_HEAD_SHA}" >> "$GITHUB_ENV"
-            printf '%s\n' "DCO_EXCLUDE_REFS=origin/main origin/release/develop" >> "$GITHUB_ENV"
-          else
-            base="${PUSH_BEFORE_SHA}"
-            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
-              # Not a push (workflow_dispatch): fall back to the merge base and exclude
-              # release/develop too, so the branch's own older history needs no trailer.
-              base="$(git merge-base origin/main HEAD)"
-              printf '%s\n' "DCO_EXCLUDE_REFS=origin/main origin/release/develop" >> "$GITHUB_ENV"
+          {
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              printf '%s\n' "DCO_BASE_SHA=${PR_BASE_SHA}"
+              printf '%s\n' "DCO_HEAD_SHA=${PR_HEAD_SHA}"
+              printf '%s\n' "DCO_EXCLUDE_REFS=origin/main origin/release/develop"
             else
-              # A push: release/develop is the pushed head, so excluding it would leave
-              # nothing to check. Only main is excluded; the range is this push's commits.
-              printf '%s\n' "DCO_EXCLUDE_REFS=origin/main" >> "$GITHUB_ENV"
+              base="${PUSH_BEFORE_SHA}"
+              if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+                # Not a push (workflow_dispatch): fall back to the merge base and exclude
+                # release/develop too, so the branch's own older history needs no trailer.
+                base="$(git merge-base origin/main HEAD)"
+                printf '%s\n' "DCO_EXCLUDE_REFS=origin/main origin/release/develop"
+              else
+                # A push: release/develop is the pushed head, so excluding it would leave
+                # nothing to check. Only main is excluded; the range is this push's commits.
+                printf '%s\n' "DCO_EXCLUDE_REFS=origin/main"
+              fi
+              head="$(git rev-parse HEAD)"
+              printf '%s\n' "DCO_BASE_SHA=${base}"
+              printf '%s\n' "DCO_HEAD_SHA=${head}"
             fi
-            head="$(git rev-parse HEAD)"
-            printf '%s\n' "DCO_BASE_SHA=${base}" >> "$GITHUB_ENV"
-            printf '%s\n' "DCO_HEAD_SHA=${head}" >> "$GITHUB_ENV"
-          fi
+          } >> "$GITHUB_ENV"
       - name: Check Signed-off-by on each commit in the range
         # EVENT_NAME lets check_dco.py apply its narrow GitHub-squash
         # exemption on the push path only (PRs into release/develop land
@@ -298,7 +319,7 @@ jobs:
           python -m venv .venv
           uv pip install --python .venv/Scripts/python.exe --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt -r requirements/dev.txt
           uv pip install --python .venv/Scripts/python.exe --no-deps --no-build-isolation -e .
-          echo "$(cygpath -w "${PWD}/.venv/Scripts")" >> "$GITHUB_PATH"
+          cygpath -w "${PWD}/.venv/Scripts" >> "$GITHUB_PATH"
           .venv/Scripts/conventiondrift --version
       - name: Install hashed locks with uv
         if: runner.os != 'Windows'
@@ -576,7 +597,7 @@ jobs:
           python -m venv .venv
           uv pip install --python .venv/Scripts/python.exe --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt -r requirements/dev.txt
           uv pip install --python .venv/Scripts/python.exe --no-deps --no-build-isolation -e .
-          echo "$(cygpath -w "${PWD}/.venv/Scripts")" >> "$GITHUB_PATH"
+          cygpath -w "${PWD}/.venv/Scripts" >> "$GITHUB_PATH"
           .venv/Scripts/conventiondrift --version
       - &pr_unix_install
         name: Install hashed locks and the package (Unix)
@@ -727,8 +748,18 @@ jobs:
       - name: pytest coverage-free files without coverage
         run: |
           unset COVERAGE_PROCESS_START
-          files=$(python scripts/ci/check_test_manifest.py --paths --group coverage-free)
-          python -m pytest $files --ignore=tests/e2e -m "not network and not timing" -rs \
+          # Assign first so a failing manifest exits nonzero under set -e.
+          files="$(python scripts/ci/check_test_manifest.py --paths --group coverage-free)"
+          if [ -z "${files}" ]; then
+            echo "::error::check_test_manifest.py returned no coverage-free files" >&2
+            exit 1
+          fi
+          # Split the space-separated paths without pathname expansion (POSIX-safe).
+          set -f
+          # shellcheck disable=SC2086 # manifest prints space-separated test paths
+          set -- ${files}
+          set +f
+          python -m pytest "$@" --ignore=tests/e2e -m "not network and not timing" -rs \
             --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 \
             --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-untraced.xml"
       - name: Upload JUnit XML
@@ -783,8 +814,18 @@ jobs:
           # Tag the parallel data with this shard's group so the gate can prove that this
           # group, not a sibling, delivered its payload: .coverage.<group>.<host>.<pid>.<random>.
           export COVERAGE_FILE=".coverage.${{ matrix.group }}"
-          files=$(python scripts/ci/check_test_manifest.py --paths --group "traced-${{ matrix.group }}")
-          python -m coverage run --parallel-mode -m pytest $files --ignore=tests/e2e -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml"
+          # Assign first so a failing manifest exits nonzero under set -e.
+          files="$(python scripts/ci/check_test_manifest.py --paths --group "traced-${{ matrix.group }}")"
+          if [ -z "${files}" ]; then
+            echo "::error::check_test_manifest.py returned no traced-${{ matrix.group }} files" >&2
+            exit 1
+          fi
+          # Split the space-separated paths without pathname expansion (POSIX-safe).
+          set -f
+          # shellcheck disable=SC2086 # manifest prints space-separated test paths
+          set -- ${files}
+          set +f
+          python -m coverage run --parallel-mode -m pytest "$@" --ignore=tests/e2e -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml"
           python - <<'PY'
           import json, pathlib
           pathlib.Path("coverage-shard-${{ matrix.group }}.json").write_text(
@@ -1045,8 +1086,18 @@ jobs:
             --out "${RUNNER_TEMP}/collect-git-minimum-${{ matrix.half }}.json"
       - name: pytest against the minimum Git (one fixed half)
         run: |
-          files=$(python scripts/ci/check_test_manifest.py --paths --group "git-${{ matrix.half }}")
-          python -m pytest $files --ignore=tests/e2e --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-git-minimum-${{ matrix.half }}.xml"
+          # This container job runs under POSIX /bin/sh; keep the split POSIX-safe.
+          # Assign first so a failing manifest exits nonzero under set -e.
+          files="$(python scripts/ci/check_test_manifest.py --paths --group "git-${{ matrix.half }}")"
+          if [ -z "${files}" ]; then
+            echo "::error::check_test_manifest.py returned no git-${{ matrix.half }} files" >&2
+            exit 1
+          fi
+          set -f
+          # shellcheck disable=SC2086 # manifest prints space-separated test paths
+          set -- ${files}
+          set +f
+          python -m pytest "$@" --ignore=tests/e2e --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-git-minimum-${{ matrix.half }}.xml"
       - name: Upload JUnit XML
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

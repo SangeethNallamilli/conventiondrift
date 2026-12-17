@@ -15,8 +15,11 @@
 #
 # The seed is derived from github.run_id (and run_attempt), so it is random
 # per run but deterministic given a run: the same run always means the same
-# seed and a failure can be replayed exactly. A workflow_dispatch run may pass
-# `seed` explicitly to replay a known value.
+# seed and a failure can be replayed exactly. A re-run increments
+# github.run_attempt and deliberately derives a new seed (a re-run explores
+# new cases, so a new seed is intended, not a flake source); to replay an
+# earlier attempt exactly, dispatch with its printed seed in `seed`. A
+# workflow_dispatch run may pass `seed` explicitly to replay a known value.
 #
 # Non-blocking by design: this workflow is not part of the required `ci`
 # aggregate and adds no check to PRs, so a red night is visible (Actions tab,
@@ -62,9 +65,9 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   # No HYPOTHESIS_SEED here on purpose: the fixed seed belongs to ci.yml only,
   # and the seed is passed explicitly with --hypothesis-seed below.
-  # No runner context here either: workflow- and job-level env allow only
-  # github, inputs, secrets and vars, so a runner.temp path is set at step
-  # level where it is needed (and the cache below uses pip's default dir).
+  # No runner context in this env block: workflow- and job-level env allow only
+  # github, inputs, secrets and vars, and the pip cache below uses pip's
+  # default dir.
 
 jobs:
   property:
@@ -129,6 +132,8 @@ jobs:
           else
             # (run_id * 31 + run_attempt) mod 2^31-1: hypothesis wants a
             # positive int below 2^32; run_id alone differs only in the tail.
+            # Mixing run_attempt is intentional: a re-run gets a fresh seed
+            # and explores new cases; replay an earlier attempt via inputs.seed.
             seed=$(( (RUN_ID * 31 + RUN_ATTEMPT) % 2147483647 ))
             origin="github.run_id ${RUN_ID} attempt ${RUN_ATTEMPT}"
           fi
@@ -157,8 +162,10 @@ jobs:
         # ones that import hypothesis, discovered from the tree so a new
         # property-based unit test joins this lane without editing it.
         run: |
-          unit_files=$(grep -rlE '^(from|import) hypothesis' tests/unit --include='*.py' | sort)
-          if [ -z "${unit_files}" ]; then
+          # || true makes the empty-list guard below reachable under
+          # set -e + pipefail: grep exits 1 when no file matches.
+          mapfile -t unit_files < <(grep -rlE '^(from|import) hypothesis' tests/unit --include='*.py' | sort || true)
+          if [ "${#unit_files[@]}" -eq 0 ]; then
             echo "::error::no hypothesis-importing unit files found; the selection is broken"
             exit 1
           fi
@@ -178,24 +185,24 @@ jobs:
           fi
           echo "property suites: tests/property (${property_count} tests collected)"
           echo "property-based unit files:"
-          printf '%s\n' "${unit_files}"
+          printf '%s\n' "${unit_files[@]}"
           # The exact command this lane runs, so a red run replays the same
           # selection and not the much larger whole tests/unit.
-          file_args=$(printf '%s ' ${unit_files})
-          printf 'replay: python -m pytest tests/property %s-m "not network and not timing" -rs -q --hypothesis-seed=%s\n' \
+          file_args=$(printf '%s ' "${unit_files[@]}")
+          printf 'replay: python -m pytest tests/property %s-m "not network and not timing" -rs -q --hypothesis-seed=%s -p no:cacheprovider\n' \
             "${file_args}" "${PROPERTY_SEED}"
           {
             echo "- property tests collected: ${property_count}"
             echo "- exact replay command:"
             echo ""
             echo '  ```'
-            echo "  python -m pytest tests/property ${file_args}-m \"not network and not timing\" -rs -q --hypothesis-seed=${PROPERTY_SEED}"
+            echo "  python -m pytest tests/property ${file_args}-m \"not network and not timing\" -rs -q --hypothesis-seed=${PROPERTY_SEED} -p no:cacheprovider"
             echo '  ```'
           } >> "$GITHUB_STEP_SUMMARY"
           # -m replaces addopts' "not network", so restate it. The elapsed time
           # is printed so the cost of this lane stays visible.
           start=${SECONDS}
-          python -m pytest tests/property ${unit_files} \
+          python -m pytest tests/property "${unit_files[@]}" \
             -m "not network and not timing" -rs -q \
             --hypothesis-seed="${PROPERTY_SEED}" -p no:cacheprovider
           echo "property lane elapsed: $((SECONDS - start))s" | tee -a "$GITHUB_STEP_SUMMARY"
