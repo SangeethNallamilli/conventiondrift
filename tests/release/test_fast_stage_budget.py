@@ -370,6 +370,30 @@ def test_budgeted_work_steps_are_not_excluded(name: str) -> None:
     assert not fast_stage.is_setup_step(name)
 
 
+def test_runner_matrix_jobs_are_in_the_fast_stage_budget(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """T-035: the four-runner Action matrix and its byte-identity verifier are fast jobs."""
+    path = _write(
+        tmp_path,
+        {
+            "jobs": [
+                _job("action-runner-matrix (ubuntu-22.04)", 21),
+                _job("action-runner-matrix-verify", 4),
+            ]
+        },
+    )
+
+    code, out, err = _run(capsys, path)
+
+    assert code == 0, err
+    assert "  21.0s action-runner-matrix (ubuntu-22.04)" in out
+    assert "   4.0s action-runner-matrix-verify" in out
+    assert out.splitlines()[-1] == (
+        "fast-stage budget 300 s: ok (2 jobs, max job 21.0 s, stage span 21.0 s)"
+    )
+
+
 def test_usage_error_on_bad_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     path = tmp_path / "jobs.json"
     path.write_text("{not json", encoding="utf-8")
