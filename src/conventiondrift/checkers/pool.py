@@ -22,6 +22,7 @@ and a pool whose ``PYTHONSAFEPATH`` was removed while it was alive fails closed.
 """
 
 import concurrent.futures
+import gc
 import multiprocessing
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -59,9 +60,18 @@ class BatchOutcome:
 
 def analyze_batch(checkers: tuple[Checker, ...], jobs: tuple[FileJob, ...]) -> BatchOutcome:
     """Walk each file of one batch once (the pool's task; also run inline)."""
-    walker = Walker(checkers)
-    files = tuple(walker.walk(job) for job in jobs)
-    return BatchOutcome(files, tuple(sorted(walker.failed.items())))
+    # Parsed trees and Site rows are acyclic and dropped by refcounting after each file;
+    # cyclic GC during large batches only adds pauses (observed ~20% of walker CPU).
+    gc_was_enabled = gc.isenabled()
+    if gc_was_enabled:
+        gc.disable()
+    try:
+        walker = Walker(checkers)
+        files = tuple(walker.walk(job) for job in jobs)
+        return BatchOutcome(files, tuple(sorted(walker.failed.items())))
+    finally:
+        if gc_was_enabled:
+            gc.enable()
 
 
 def batches(jobs: Sequence[FileJob], size: int = BATCH_SIZE) -> list[tuple[FileJob, ...]]:
@@ -144,8 +154,17 @@ class Analysis:
     def sites(self, checker_id: str) -> tuple[Site, ...]:
         """All of one checker's sites on this side, sorted (file, line, col, option)."""
         files = self.py_sites.get(checker_id, _EMPTY)
+        manifests = self.manifest_sites.get(checker_id, ())
+        if not manifests:
+            if not files:
+                return ()
+            if len(files) == 1:
+                return next(iter(files.values()))
+            # Per-file tuples are already sorted by site_key and the file map is sorted
+            # by path (``_build``), so concatenation is globally sorted and duplicate-free.
+            return tuple(site for per_file in files.values() for site in per_file)
         merged = [s for per_file in files.values() for s in per_file]
-        merged.extend(self.manifest_sites.get(checker_id, ()))
+        merged.extend(manifests)
         return tuple(sorted(set(merged), key=site_key))
 
     def errors(self) -> tuple[ComponentError, ...]:
@@ -206,37 +225,48 @@ def analyze(
     Raises ``ValueError`` for a malformed registry or duplicate paths (caller
     bugs) and ``ComponentError("checkers")`` if the pool itself breaks.
     """
-    ordered = _validate(checkers)
-    paths = [f.path for f in py_files]
-    if len(set(paths)) != len(paths):
-        raise ValueError("duplicate Python file paths")
-    jobs = [
-        FileJob(f.path, f.data, is_test_file(f.path), f.path in entry_points or is_script(f.path))
-        for f in sorted(py_files, key=lambda f: f.path.encode("utf-8", "surrogateescape"))
-    ]
-    outcomes, workers = _run_batches(ordered, batches(jobs), max_workers, repo_root)
+    # Workers pause GC around parsing batches; the parent also unpickles and merges a
+    # few million Site rows, so pause it for the whole analysis (acyclic ephemeral data).
+    gc_was_enabled = gc.isenabled()
+    if gc_was_enabled:
+        gc.disable()
+    try:
+        ordered = _validate(checkers)
+        paths = [f.path for f in py_files]
+        if len(set(paths)) != len(paths):
+            raise ValueError("duplicate Python file paths")
+        jobs = [
+            FileJob(
+                f.path, f.data, is_test_file(f.path), f.path in entry_points or is_script(f.path)
+            )
+            for f in sorted(py_files, key=lambda f: f.path.encode("utf-8", "surrogateescape"))
+        ]
+        outcomes, workers = _run_batches(ordered, batches(jobs), max_workers, repo_root)
 
-    failed: dict[str, str] = {}
-    for outcome in outcomes:
-        for cid, name in outcome.failed:
-            failed.setdefault(cid, name)
-    manifest = _manifest_sites(ordered, manifests, failed)
+        failed: dict[str, str] = {}
+        for outcome in outcomes:
+            for cid, name in outcome.failed:
+                failed.setdefault(cid, name)
+        manifest = _manifest_sites(ordered, manifests, failed)
 
-    ast_ids = [c.id for c in ordered if "python-ast" in c.inputs and c.id not in failed]
-    per_checker: dict[str, dict[str, tuple[Site, ...]]] = {cid: {} for cid in ast_ids}
-    skipped: list[SkippedFile] = []
-    parsed = nodes = 0
-    for outcome in outcomes:
-        for file in outcome.files:
-            if file.skipped is not None:
-                skipped.append(SkippedFile(file.path, file.skipped))
-                continue
-            parsed += 1
-            nodes += file.nodes
-            for cid, sites in file.sites:
-                if cid in per_checker and sites:
-                    per_checker[cid][file.path] = sites
-    return _build(per_checker, manifest, skipped, failed, parsed, nodes, workers)
+        ast_ids = [c.id for c in ordered if "python-ast" in c.inputs and c.id not in failed]
+        per_checker: dict[str, dict[str, tuple[Site, ...]]] = {cid: {} for cid in ast_ids}
+        skipped: list[SkippedFile] = []
+        parsed = nodes = 0
+        for outcome in outcomes:
+            for file in outcome.files:
+                if file.skipped is not None:
+                    skipped.append(SkippedFile(file.path, file.skipped))
+                    continue
+                parsed += 1
+                nodes += file.nodes
+                for cid, sites in file.sites:
+                    if cid in per_checker and sites:
+                        per_checker[cid][file.path] = sites
+        return _build(per_checker, manifest, skipped, failed, parsed, nodes, workers)
+    finally:
+        if gc_was_enabled:
+            gc.enable()
 
 
 def _build(

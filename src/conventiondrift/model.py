@@ -8,14 +8,14 @@ names and value sets follow I-13, which C11 maps one-to-one to the I-9 report.
 ``RuleMatch`` validity conditions, and raises ``ValueError`` when one is broken.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from heapq import merge
 from itertools import islice, pairwise
 from types import MappingProxyType
-from typing import Any, Final, Literal, Protocol, cast, get_args
+from typing import Any, Final, Literal, Protocol, cast, get_args, overload
 
 CheckerId = Literal[
     "logging",
@@ -440,21 +440,175 @@ class SiteResult:
     recent: bool
 
 
+class TrustedSiteResults(tuple):  # type: ignore[type-arg]
+    """Site rows a caller marks as validated for the JSON writer's fast path.
+
+    ``verdicts.side_result`` returns ``CompactSiteResults`` for non-empty sides; this
+    tuple marker remains for callers and tests that build already-validated rows. It is
+    a plain ``tuple`` subclass so equality, indexing and the I-11 model contract are
+    unchanged; hand-built ``SideResult`` objects without either marker keep the
+    defensive formatting path.
+    """
+
+    __slots__ = ()
+
+
+class CompactSiteResults(Sequence[SiteResult]):
+    """A read-only, lazily materialised site-row sequence for large side results.
+
+    B10k has millions of sites per side; materialising every ``SiteResult`` dataclass
+    (and copying them into tuples) dominated verdict construction and memory without
+    changing the report. The compact view keeps the already-sorted ``Site`` tuple and
+    derives ``follows``/``recent`` from the small maps when rows are iterated or
+    serialized, so equality and the I-11 ``Sequence[SiteResult]`` contract are unchanged.
+    """
+
+    __slots__ = ("_fast_json", "_follow_map", "_option_counts", "_recent_by_file", "_sites")
+
+    def __init__(
+        self,
+        sites: tuple[Site, ...],
+        follow_map: Mapping[str, bool],
+        recent_by_file: Mapping[str, frozenset[int]],
+        option_counts: Mapping[str, int],
+    ) -> None:
+        self._sites = sites
+        self._follow_map = follow_map
+        self._recent_by_file = recent_by_file
+        self._option_counts = option_counts
+        # The JSON streaming fast path is exact-type only; a hand-built Site with a
+        # bool/float/str/None position or a non-bool follow flag must use the eager
+        # scalar fallback so both writers agree and strict JSON holds.
+        self._fast_json = all(
+            type(site.col) is int
+            and type(site.line) is int
+            and isinstance(site.file, str)
+            and (site.option is None or isinstance(site.option, str))
+            for site in sites
+        ) and all(type(flag) is bool for flag in follow_map.values())
+
+    @property
+    def sites(self) -> tuple[Site, ...]:
+        return self._sites
+
+    @property
+    def fast_json(self) -> bool:
+        return self._fast_json
+
+    @property
+    def follow_map(self) -> Mapping[str, bool]:
+        return self._follow_map
+
+    @property
+    def recent_by_file(self) -> Mapping[str, frozenset[int]]:
+        return self._recent_by_file
+
+    @property
+    def option_counts(self) -> Mapping[str, int]:
+        return self._option_counts
+
+    def __len__(self) -> int:
+        return len(self._sites)
+
+    def __iter__(self) -> Iterator[SiteResult]:
+        follow_map = self._follow_map
+        recent_by_file = self._recent_by_file
+        empty: frozenset[int] = frozenset()
+        for site in self._sites:
+            yield SiteResult(
+                site=site,
+                follows=follow_map[site.option],
+                recent=site.line in recent_by_file.get(site.file, empty),
+            )
+
+    @overload
+    def __getitem__(self, index: int) -> SiteResult: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> tuple[SiteResult, ...]: ...
+
+    def __getitem__(self, index: int | slice) -> SiteResult | tuple[SiteResult, ...]:
+        if isinstance(index, slice):
+            return tuple(self._row(site) for site in self._sites[index])
+        return self._row(self._sites[index])
+
+    def _row(self, site: Site) -> SiteResult:
+        lines = self._recent_by_file.get(site.file)
+        return SiteResult(
+            site=site,
+            follows=self._follow_map[site.option],
+            recent=False if lines is None else site.line in lines,
+        )
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is CompactSiteResults:
+            return list(self) == list(other)
+        if isinstance(other, Sequence) and not isinstance(other, (str, bytes)):
+            return len(self) == len(other) and all(
+                a == b for a, b in zip(self, other, strict=False)
+            )
+        return NotImplemented
+
+    def __repr__(self) -> str:
+        return f"CompactSiteResults({len(self._sites)} sites)"
+
+    def file_counts(self, paths: Iterable[str]) -> dict[str, tuple[int, int]]:
+        """(following, contradicting) counts for the requested paths, via binary search."""
+        sites = self._sites
+        total = len(sites)
+        follow_map = self._follow_map
+        out: dict[str, tuple[int, int]] = {}
+        for path in paths:
+            lo = 0
+            hi = total
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if sites[mid].file < path:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            start = lo
+            hi = total
+            while lo < hi:
+                mid = (lo + hi) // 2
+                if sites[mid].file <= path:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            following = 0
+            contradicting = 0
+            for idx in range(start, lo):
+                if follow_map[sites[idx].option]:
+                    following += 1
+                else:
+                    contradicting += 1
+            if following or contradicting:
+                out[path] = (following, contradicting)
+        return out
+
+
 @dataclass(frozen=True, slots=True)
 class SideResult:
     """C9 output for one rule on one side (I-13 Q7)."""
 
     verdict: Verdict
-    sites: tuple[SiteResult, ...]
+    sites: tuple[SiteResult, ...] | CompactSiteResults
     overall: Counts
     recent: Counts | None
     recent_unavailable_reason: Literal["no history", "no relevant sites in the window"] | None
 
     def __post_init__(self) -> None:
-        _check_sorted(
-            ((s.site.file, s.site.line, s.site.col, s.site.option) for s in self.sites),
-            "SideResult.sites",
-        )
+        # CompactSiteResults is built from an already sorted Site tuple in side_result
+        # (or sorted there when _sites_sorted is false); no per-row tuple allocation here.
+        if type(self.sites) is CompactSiteResults:
+            return
+        previous: tuple[str, int, int, str] | None = None
+        for item in self.sites:
+            site = item.site
+            current = (site.file, site.line, site.col, site.option)
+            if previous is not None and current < previous:
+                raise ValueError("SideResult.sites must be sorted")
+            previous = current
 
 
 @dataclass(frozen=True, slots=True)

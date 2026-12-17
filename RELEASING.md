@@ -81,7 +81,7 @@ gh release download v0.1.0 --repo SangeethNallamilli/conventiondrift \
   --pattern '*' --dir release-assets
 (cd release-assets && sha256sum -c SHA256SUMS)
 
-gh attestation verify release-assets/conventiondrift-0.1.0-py3-none-any.whl \
+gh attestation verify release-assets/conventiondrift-0.1.0-*.whl \
   --repo SangeethNallamilli/conventiondrift
 gh attestation verify release-assets/conventiondrift-0.1.0.tar.gz \
   --repo SangeethNallamilli/conventiondrift
@@ -100,14 +100,19 @@ matching the tagged checkout, and that none contains a `tests/` path,
 
 The complete member list of the wheel and sdist is also allowlisted, not just the
 `conventiondrift/` payload. A wheel may contain only the `conventiondrift/` package
-files plus `conventiondrift-<version>.dist-info/{METADATA,WHEEL,entry_points.txt,
-top_level.txt,RECORD,licenses/LICENSE,licenses/src/conventiondrift/_vendor/LICENSE}`;
-an sdist may contain only `conventiondrift-<version>/{LICENSE,PKG-INFO,README.md,
-pyproject.toml,setup.cfg}`, `conventiondrift-<version>/src/conventiondrift.egg-info/
-{PKG-INFO,SOURCES.txt,dependency_links.txt,entry_points.txt,top_level.txt}` and
-`conventiondrift-<version>/src/conventiondrift/...`. Any other file (for example a
-top-level `sitecustomize.py`, an extra module, or a second top-level directory) is
-rejected before anything is signed or released.
+files, the optional compiled native walker `conventiondrift/_native_walk<extension-
+suffix>` (built from the shipped `_native_walk.c` by `setup.py`), plus
+`conventiondrift-<version>.dist-info/{METADATA,WHEEL,entry_points.txt,
+top_level.txt,RECORD,licenses/LICENSE,licenses/src/conventiondrift/_vendor/LICENSE}`.
+With a compiler the wheel is tagged for the current CPython/platform; if no compiler
+is available the optional extension is skipped and the wheel installs the pure-Python
+fallback. An sdist may contain only `conventiondrift-<version>/{LICENSE,PKG-INFO,
+README.md,pyproject.toml,setup.cfg,setup.py}`, `conventiondrift-<version>/src/
+conventiondrift.egg-info/{PKG-INFO,SOURCES.txt,dependency_links.txt,entry_points.txt,
+top_level.txt}` and `conventiondrift-<version>/src/conventiondrift/...` (including
+`_native_walk.c` and `.pyi`). Any other file (for example a top-level
+`sitecustomize.py`, an extra module, or a second top-level directory) is rejected
+before anything is signed or released.
 
 ### Release gate and PyPI publish
 
@@ -145,7 +150,9 @@ action:
   the hash-pinned build lock; the sdist is not stripped, because the same
   `src/`-match and packaging checks run against it and the Action archive.
 - The Action archive is a deterministic zip of the tagged `action.yml`, `entry/`
-  and `src/`; the release tag itself is the Action ref users pin.
+  and `src/`; the release tag itself is the Action ref users pin. It carries the C
+  source but no build step (T-030 forbids pip/setup in `action.yml`), so a `uses:`
+  Action run uses the pure-Python walker fallback.
 - The workflow runs only on protected final tags and manual dispatches on a tag;
   it never runs on pull requests and never uses `pull_request_target` or
   `workflow_run`.

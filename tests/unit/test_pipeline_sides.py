@@ -470,3 +470,136 @@ def test_compare_falls_back_to_full_analysis_when_script_paths_change(
     )
     assert seen_paths == [["src/app.py", "tools/cli.py"]]
     assert {s.file for s in head.analysis.sites("logging")} == {"src/app.py"}
+
+
+def test_deferred_compare_matches_eager_analysis_and_splits_the_stages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deferred compare parses the full head and only changed base files, matching eager."""
+    from conventiondrift.checkers.pool import analyze as real_analyze
+
+    base_files = {
+        "AGENTS.md": b"# Rules\n\nUse requests for HTTP calls.\n",
+        "src/unchanged.py": b'import requests\nrequests.get("http://a")\n',
+        "src/changed.py": b'import requests\nrequests.get("http://b")\n',
+        "src/deleted.py": b'import urllib.request\nurllib.request.urlopen("http://c")\n',
+        "src/renamed_old.py": b'import requests\nrequests.get("http://d")\n',
+    }
+    head_files = {
+        "AGENTS.md": b"# Rules\n\nUse requests for HTTP calls.\n",
+        "src/unchanged.py": b'import requests\nrequests.get("http://a")\n',
+        "src/changed.py": b'import httpx\nhttpx.get("http://b")\n',
+        "src/renamed_new.py": b'import httpx\nhttpx.get("http://d")\n',
+    }
+
+    class DiffGit(FakeGit):
+        def changed_files(self, base_sha: str, head_sha: str) -> list[tuple[str, str | None, str]]:
+            return [
+                ("M", None, "src/changed.py"),
+                ("D", None, "src/deleted.py"),
+                ("R", "src/renamed_old.py", "src/renamed_new.py"),
+            ]
+
+    eager_base = read_base(git=FakeGit(base_files), sha=SHA, checkers=registry(), repo_root="/repo")
+    eager_head = read_head(
+        git=DiffGit(head_files),
+        sha="b" * 40,
+        mode="compare",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=eager_base,
+        repo_root="/repo",
+    )
+
+    deferred_base = read_base(
+        git=FakeGit(base_files),
+        sha=SHA,
+        checkers=registry(),
+        repo_root="/repo",
+        defer_analysis=True,
+    )
+    assert deferred_base.deferred_analysis is True
+    assert deferred_base.analysis.files_parsed == 0
+    seen_paths: list[list[str]] = []
+
+    def spy_analyze(py_files: object, **kwargs: object) -> object:
+        seen_paths.append(sorted(f.path for f in py_files))  # type: ignore[attr-defined]
+        return real_analyze(py_files, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("conventiondrift.pipeline.sides.analyze", spy_analyze)
+    head = read_head(
+        git=DiffGit(head_files),
+        sha="b" * 40,
+        mode="compare",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=deferred_base,
+        repo_root="/repo",
+    )
+    assert seen_paths == [
+        ["src/changed.py", "src/renamed_new.py", "src/unchanged.py"],
+        ["src/changed.py", "src/deleted.py", "src/renamed_old.py"],
+    ]
+    assert head.base is not None and head.base.deferred_analysis is False
+    assert head.analysis.py_sites == eager_head.analysis.py_sites
+    assert head.analysis.skipped == eager_head.analysis.skipped
+    # Disabled checkers are not run in the deferred path; every enabled checker matches.
+    assert set(head.base.analysis.py_sites) == set(head.analysis.py_sites)
+    for checker_id, files in head.base.analysis.py_sites.items():
+        assert files == eager_base.analysis.py_sites[checker_id]
+    assert head.base.analysis.skipped == eager_base.analysis.skipped
+    assert head.base.analysis.manifest_sites == eager_base.analysis.manifest_sites
+    assert head.analysis.files_parsed + head.base.analysis.files_parsed == (
+        eager_head.analysis.files_parsed + eager_base.analysis.files_parsed
+    )
+
+
+def test_deferred_compare_keeps_base_sites_when_head_deletes_instruction_file() -> None:
+    """AC-E.10: no head instruction scope must not drop base Python sites."""
+    base_files = {
+        "AGENTS.md": b"# Rules\n\nUse requests for HTTP calls.\n",
+        "src/app.py": b'import requests\nrequests.get("http://x")\n',
+    }
+    head_files = {"src/app.py": b'import requests\nrequests.get("http://x")\n'}
+
+    class DeleteInstructionGit(FakeGit):
+        def changed_files(self, base_sha: str, head_sha: str) -> list[tuple[str, str | None, str]]:
+            return [("D", None, "AGENTS.md")]
+
+    eager_base = read_base(git=FakeGit(base_files), sha=SHA, checkers=registry(), repo_root="/repo")
+    eager_head = read_head(
+        git=DeleteInstructionGit(head_files),
+        sha="b" * 40,
+        mode="compare",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=eager_base,
+        repo_root="/repo",
+    )
+    deferred_base = read_base(
+        git=FakeGit(base_files),
+        sha=SHA,
+        checkers=registry(),
+        repo_root="/repo",
+        defer_analysis=True,
+    )
+    head = read_head(
+        git=DeleteInstructionGit(head_files),
+        sha="b" * 40,
+        mode="compare",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=deferred_base,
+        repo_root="/repo",
+    )
+    assert head.base is not None
+    assert head.base.discovery.py_files == eager_base.discovery.py_files
+    assert set(head.base.analysis.py_sites) == set(head.analysis.py_sites)
+    for checker_id, files in head.base.analysis.py_sites.items():
+        assert files == eager_base.analysis.py_sites[checker_id]
+    assert head.analysis.py_sites == eager_head.analysis.py_sites
+    assert head.base.analysis.sites("http-client") == eager_base.analysis.sites("http-client")

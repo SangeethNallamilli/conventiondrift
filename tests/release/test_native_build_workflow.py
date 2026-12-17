@@ -1,0 +1,67 @@
+"""Static invariants for the optional native walker build matrix (CON-59)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import conventiondrift._vendor.yaml as vendored_yaml
+
+REPO = Path(__file__).resolve().parents[2]
+CI = REPO / ".github" / "workflows" / "ci.yml"
+BENCH = REPO / ".github" / "workflows" / "bench.yml"
+CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+SETUP_PYTHON = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+
+
+def _workflow(path: Path) -> dict[str, Any]:
+    document = vendored_yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(document, dict)
+    return document
+
+
+def _steps(job: dict[str, Any]) -> list[dict[str, Any]]:
+    steps = job["steps"]
+    assert isinstance(steps, list)
+    return [step for step in steps if isinstance(step, dict)]
+
+
+def test_native_build_compiles_on_all_supported_os_and_python_versions() -> None:
+    jobs = _workflow(CI)["jobs"]
+    job = jobs["native-build"]
+    matrix = job["strategy"]["matrix"]
+    assert matrix["os"] == ["ubuntu-latest", "macos-latest", "windows-latest"]
+    assert matrix["python-version"] == ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    steps = _steps(job)
+    assert steps[0]["uses"] == CHECKOUT
+    assert steps[1]["uses"] == SETUP_PYTHON
+    run_text = "\n".join(str(step.get("run", "")) for step in steps)
+    assert "python -m pip install --no-deps --no-build-isolation -e ." in run_text
+    assert "NATIVE_WALK_AVAILABLE" in run_text
+    assert "walk._native_walk = None" in run_text
+    assert "native-build" in jobs["ci"]["needs"]
+    assert "native-build" in jobs["fast-stage-budget"]["needs"]
+
+
+def test_native_build_checks_compiler_unavailable_fallback() -> None:
+    job = _workflow(CI)["jobs"]["native-build"]
+    steps = _steps(job)
+    fallback = next(
+        step
+        for step in steps
+        if step.get("name") == "Verify source-install fallback without a C compiler"
+    )
+    assert "matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'" in fallback["if"]
+    run_text = fallback["run"]
+    assert "CC=/nonexistent/cc" in run_text
+    assert "conventiondrift-*.whl" in run_text
+    assert '"_native_walk." in n' in run_text
+    assert "fallback wheel has no native binary" in run_text
+
+
+def test_bench_workflow_rebuilds_when_build_config_or_native_source_changes() -> None:
+    triggers = _workflow(BENCH)[True]
+    paths = triggers["pull_request"]["paths"]
+    assert "src/**" in paths
+    assert "pyproject.toml" in paths
+    assert "setup.py" in paths

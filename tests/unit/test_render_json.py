@@ -590,6 +590,72 @@ def test_streamed_report_is_byte_identical_to_render_json() -> None:
     assert b"".join(chunks) == render_json(value).encode("utf-8")
 
 
+def test_trusted_site_rows_and_duplicate_sides_stream_the_exact_eager_bytes() -> None:
+    """The writer's validated-row fast path and shared-side cache stay byte-identical."""
+    from conventiondrift.model import TrustedSiteResults
+
+    sites = TrustedSiteResults(
+        [
+            site("src/a.py", 1, 0, "httpx", follows=False),
+            site("src/a.py", 2, 4, "requests", follows=True),
+        ]
+    )
+    shared = side(1, 2, sites=sites, recent=Counts(1, 1, 2))
+    first = item(rule("Use requests for HTTP calls", line=9), base=shared, head=shared)
+    second = item(rule("Use httpx for HTTP calls", line=10), base=shared, head=shared)
+    value = result([first, second])
+    chunks: list[bytes] = []
+    write_report_json(value, chunks.append)
+    assert b"".join(chunks) == render_json(value).encode("utf-8")
+
+
+@pytest.mark.parametrize("count", [4096, 4097, 8193])
+def test_trusted_site_rows_cross_chunk_boundaries_byte_identically(count: int) -> None:
+    """Trusted rows past 4096 still serialize as one valid JSON array with commas."""
+    from conventiondrift.model import TrustedSiteResults
+
+    rows = TrustedSiteResults(
+        [site("src/a.py", index + 1, 0, "requests", follows=True) for index in range(count)]
+    )
+    value = result([item(head=side(count, count, sites=rows))])
+    chunks: list[bytes] = []
+    write_report_json(value, chunks.append)
+    assert b"".join(chunks) == render_json(value).encode("utf-8")
+    json.loads(b"".join(chunks))
+
+
+def test_compact_site_rows_cross_chunk_boundaries_byte_identically() -> None:
+    """side_result compact rows above 4096 keep the same bytes as the eager report."""
+    from conventiondrift.model import Site, Verdict
+    from conventiondrift.verdicts import side_result
+
+    sites = tuple(Site("src/a.py", index + 1, 0, "requests") for index in range(4097))
+    built = side_result(
+        rule(),
+        sites,
+        options=frozenset({"requests", "httpx"}),
+        recent_lines=(),
+        thresholds=policy().thresholds,
+        _sites_sorted=True,
+    )
+    assert built.verdict is Verdict.HOLDS
+    value = result([item(head=built)])
+    chunks: list[bytes] = []
+    write_report_json(value, chunks.append)
+    assert b"".join(chunks) == render_json(value).encode("utf-8")
+    json.loads(b"".join(chunks))
+
+
+def test_streamed_report_chunks_large_site_lists_without_changing_bytes() -> None:
+    """A site list larger than one chunk still streams the exact eager bytes."""
+    sites = tuple(site("src/a.py", index + 1, 0, "requests", follows=True) for index in range(8000))
+    value = result([item(head=side(4000, 8000, sites=sites))])
+    chunks: list[bytes] = []
+    write_report_json(value, chunks.append)
+    assert len(chunks) > 1
+    assert b"".join(chunks) == render_json(value).encode("utf-8")
+
+
 @pytest.mark.parametrize(
     "value",
     [True, False, 0, 1, -7, None, 1.5, float("nan"), "5", "\ud800"],
@@ -628,3 +694,47 @@ def test_streamed_site_scalars_match_the_eager_encoder(value: object) -> None:
         write_report_json(res, chunks.append)
         assert b"".join(chunks) == expected
         json.loads(expected)  # a bool or NaN would have produced invalid JSON
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, False, 0, 1, -7, None, 1.5, float("nan"), "5", "\ud800"],
+    ids=[
+        "true",
+        "false",
+        "zero",
+        "one",
+        "negative",
+        "none",
+        "float",
+        "nan",
+        "numeric-str",
+        "surrogate",
+    ],
+)
+def test_compact_side_result_scalars_match_the_eager_encoder(value: object) -> None:
+    """Compact rows built by ``side_result`` with non-int Site positions stay byte-identical."""
+    from conventiondrift.model import Site, Verdict
+    from conventiondrift.verdicts import side_result
+
+    scalar = cast("Any", value)
+    built = side_result(
+        rule(),
+        (Site("src/a.py", scalar, scalar, "requests"),),
+        options=frozenset({"requests", "httpx"}),
+        recent_lines=(),
+        thresholds=policy().thresholds,
+        _sites_sorted=True,
+    )
+    assert built.verdict is Verdict.INSUFFICIENT
+    res = result([item(head=built)])
+    chunks: list[bytes] = []
+    try:
+        expected = render_json(res).encode("utf-8")
+    except ValueError as exc:
+        with pytest.raises(type(exc)):
+            write_report_json(res, chunks.append)
+    else:
+        write_report_json(res, chunks.append)
+        assert b"".join(chunks) == expected
+        json.loads(expected)

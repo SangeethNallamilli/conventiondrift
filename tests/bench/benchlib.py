@@ -243,8 +243,17 @@ class Run:
     stderr: str
 
 
-def run_check(repo: Path, head_ref: str, outdir: Path, n: int, fmt: str = "json") -> Run:
-    """One CLI compare run: `check --base main --head <ref> --stats-out` (I-4, I-12)."""
+def run_check(
+    repo: Path, head_ref: str, outdir: Path, n: int, fmt: str = "json", *, load_report: bool = True
+) -> Run:
+    """One CLI compare run: `check --base main --head <ref> --stats-out` (I-4, I-12).
+
+    ``stdout`` is discarded (the JSON report is read from ``--output`` when requested):
+    on B10k the pretty-printed report is about 2 GB, and capturing it into a Python string
+    burns memory/time outside the product's measured stages. ``load_report=False`` also
+    skips parsing that file for benchmarks that only assert ``stats``/exit/wall; callers
+    needing the parsed report (AC-E.12 findings) keep the default ``True``.
+    """
     outdir.mkdir(parents=True, exist_ok=True)
     stats_path = outdir / f"stats-{n}.json"
     report_path = outdir / f"report-{n}.json"
@@ -287,14 +296,19 @@ def run_check(repo: Path, head_ref: str, outdir: Path, n: int, fmt: str = "json"
         cmd,
         cwd=repo,
         env=env,
-        capture_output=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
         text=True,
         check=False,
         timeout=600,
     )
     wall = time.monotonic() - t0
     stats = json.loads(stats_path.read_text(encoding="utf-8")) if stats_path.is_file() else {}
-    report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.is_file() else None
+    report = (
+        json.loads(report_path.read_text(encoding="utf-8"))
+        if load_report and report_path.is_file()
+        else None
+    )
     return Run(wall, proc.returncode, stats, report, proc.stderr)
 
 
@@ -349,7 +363,9 @@ def probe_cli(workdir: Path) -> str | None:
 
         init_with_branch(_git, "main")
         _git("commit", "-q", "--allow-empty", "-m", "p")
-    return not_implemented_reason(run_check(repo, "main", workdir / "probe-out", 0))
+    return not_implemented_reason(
+        run_check(repo, "main", workdir / "probe-out", 0, load_report=False)
+    )
 
 
 def write_results(profile: str, head_ref: str, manifest: dict, runs: list[Run]) -> None:

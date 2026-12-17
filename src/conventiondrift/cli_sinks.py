@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
 from conventiondrift.model import Outputs, SinkStatus
+from conventiondrift.sinks import stream_json_chunks
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from conventiondrift.components import PublishOutcome, Rendered
@@ -109,6 +110,18 @@ class CliSinks:
 
         self._write_side_files(rendered, parsed)
 
+    def _write_stdout_chunk(self, chunk: bytes) -> None:
+        """Write ASCII JSON bytes to stdout without a decode/encode round trip when possible.
+
+        ``sys.stdout`` is a ``TextIOWrapper`` in production and exposes its binary
+        ``buffer``; tests inject a ``StringIO``, which has no buffer and takes the text path.
+        """
+        buffer = getattr(self._stdout, "buffer", None)
+        if buffer is not None:
+            buffer.write(chunk)
+        else:
+            self._stdout.write(chunk.decode("ascii"))
+
     def _write_json_stream(self, json_writer: object, output_path: str | None) -> None:
         """Stream the JSON chunks once, to stdout and ``--output`` as they arrive.
 
@@ -117,11 +130,7 @@ class CliSinks:
         output file (CON-87 review B2). The exception still propagates and the CLI fails.
         """
         if output_path is None:
-
-            def stdout_only(chunk: bytes) -> None:
-                self._stdout.write(chunk.decode("ascii"))
-
-            json_writer(stdout_only)  # type: ignore[operator]
+            json_writer(self._write_stdout_chunk)  # type: ignore[operator]
             return
         target_path = Path(output_path)
         fd, temp_name = tempfile.mkstemp(
@@ -132,11 +141,15 @@ class CliSinks:
         try:
             with temporary.open("wb") as target:
 
-                def both(chunk: bytes) -> None:
-                    self._stdout.write(chunk.decode("ascii"))
+                def both(stream: object, chunk: bytes) -> None:
+                    self._write_stdout_chunk(chunk)
                     target.write(chunk)
 
-                json_writer(both)  # type: ignore[operator]
+                stream_json_chunks(
+                    target,
+                    json_writer,  # type: ignore[arg-type]
+                    write_target=both,
+                )
             os.replace(temporary, target_path)
         finally:
             temporary.unlink(missing_ok=True)

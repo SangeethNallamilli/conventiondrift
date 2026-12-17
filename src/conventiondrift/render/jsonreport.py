@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from itertools import islice
 from typing import Final, TypeAlias
 
 from conventiondrift import __version__
@@ -30,6 +29,7 @@ from conventiondrift.fallback import safe_error
 from conventiondrift.model import (
     Alternative,
     CausingFile,
+    CompactSiteResults,
     Conflict,
     Counts,
     InternalError,
@@ -39,6 +39,7 @@ from conventiondrift.model import (
     SiteResult,
     SkippedFile,
     Suggestion,
+    TrustedSiteResults,
     Window,
 )
 from conventiondrift.render.display import display_rule
@@ -76,10 +77,14 @@ def dump_json(obj: Mapping[str, JsonValue]) -> str:
 class _SiteRows:
     """A side's sites, streamed straight from ``SiteResult`` (never a list of dicts)."""
 
-    __slots__ = ("sites",)
+    __slots__ = ("cache_key", "sites")
 
-    def __init__(self, sites: Sequence[SiteResult]) -> None:
+    def __init__(self, sites: Sequence[SiteResult], cache_key: int | None = None) -> None:
         self.sites = sites
+        self.cache_key = cache_key
+
+
+_SIDE_CHUNK_CACHE: dict[int, tuple[bytes, ...]] = {}
 
 
 class _StreamRows:
@@ -97,6 +102,8 @@ class _StreamRows:
 # The two caches below live for the process: the writer is single-run and single-threaded,
 # and the small caps bound their entry count, not their bytes. Do not reuse a thread.
 _STRING_CACHE: dict[str, bytes] = {}
+_INT_CACHE: dict[int, bytes] = {}
+_INT_TABLE: tuple[bytes, ...] = tuple(str(value).encode("ascii") for value in range(8192))
 _CACHE_LIMIT: Final = 100_000
 
 
@@ -109,6 +116,18 @@ def _string_bytes(value: str) -> bytes:
     if len(_STRING_CACHE) < _CACHE_LIMIT:
         _STRING_CACHE[value] = encoded
     return encoded
+
+
+def _int_bytes(value: int) -> bytes:
+    """``str(value).encode("ascii")`` cached: site line/column numbers repeat constantly."""
+    if 0 <= value < len(_INT_TABLE):
+        return _INT_TABLE[value]
+    cached = _INT_CACHE.get(value)
+    if cached is None:
+        cached = str(value).encode("ascii")
+        if len(_INT_CACHE) < _CACHE_LIMIT:
+            _INT_CACHE[value] = cached
+    return cached
 
 
 def _scalar_bytes(value: object) -> bytes:
@@ -127,7 +146,7 @@ def _scalar_bytes(value: object) -> bytes:
     if value is False:
         return b"false"
     if type(value) is int:
-        return str(value).encode("ascii")
+        return _int_bytes(value)
     return json.dumps(value, ensure_ascii=True, allow_nan=False).encode("ascii")
 
 
@@ -167,6 +186,49 @@ def _site_template(item_level: int) -> bytes:
 
 
 _SITE_TEMPLATES: dict[int, bytes] = {}
+_SITE_TAIL_CACHES: dict[int, dict[tuple[int, int, str | None, bool, bool], bytes]] = {}
+_SITE_TAIL_LIMIT: Final = 100_000
+
+
+def _cached_site_template(
+    item_level: int, col: int, line: int, option: str | None, follows: bool, recent: bool
+) -> bytes:
+    cache = _SITE_TAIL_CACHES.setdefault(item_level, {})
+    key = (col, line, option, follows, recent)
+    template = cache.get(key)
+    if template is None:
+        key_indent = b" " * (2 * (item_level + 1))
+        close_indent = b" " * (2 * item_level)
+        template = (
+            b"{\n"
+            + key_indent
+            + b'"col": '
+            + _int_bytes(col)
+            + b",\n"
+            + key_indent
+            + b'"file": %s,\n'
+            + key_indent
+            + b'"follows": '
+            + (b"true" if follows else b"false")
+            + b",\n"
+            + key_indent
+            + b'"line": '
+            + _int_bytes(line)
+            + b",\n"
+            + key_indent
+            + b'"option": '
+            + (b"null" if option is None else _string_bytes(option))
+            + b",\n"
+            + key_indent
+            + b'"recent": '
+            + (b"true" if recent else b"false")
+            + b"\n"
+            + close_indent
+            + b"}"
+        )
+        if len(cache) < _SITE_TAIL_LIMIT:
+            cache[key] = template
+    return template
 
 
 def _site_bytes(item: SiteResult, item_level: int) -> bytes:
@@ -188,15 +250,26 @@ def _site_bytes(item: SiteResult, item_level: int) -> bytes:
     option = site.option
     follows = item.follows
     recent = item.recent
+    if (
+        type(col) is int
+        and type(line) is int
+        and isinstance(file, str)
+        and (option is None or isinstance(option, str))
+        and (follows is True or follows is False)
+        and (recent is True or recent is False)
+    ):
+        return _cached_site_template(
+            item_level, col, line, option, follows, recent
+        ) % _string_bytes(file)
     return template % (
-        str(col).encode("ascii") if type(col) is int else _site_scalar_bytes(col),
+        _int_bytes(col) if type(col) is int else _site_scalar_bytes(col),
         _string_bytes(file) if isinstance(file, str) else _site_scalar_bytes(file),
         b"true"
         if follows is True
         else b"false"
         if follows is False
         else _site_scalar_bytes(follows),
-        str(line).encode("ascii") if type(line) is int else _site_scalar_bytes(line),
+        _int_bytes(line) if type(line) is int else _site_scalar_bytes(line),
         b"null"
         if option is None
         else _string_bytes(option)
@@ -286,38 +359,212 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
     if not sites:
         yield b"[]"
         return
+    cached = _SIDE_CHUNK_CACHE.get(rows.cache_key) if rows.cache_key is not None else None
+    if cached is not None:
+        yield from cached
+        return
     item_level = level + 1
     inner = _indent(item_level)
-    yield b"["
-    yield b"\n"
-    yield inner
-    yield _site_bytes(sites[0], item_level)
-    for item in islice(sites, 1, None):
-        yield b",\n"
-        yield inner
-        yield _site_bytes(item, item_level)
-    yield b"\n"
-    yield _indent(level)
-    yield b"]"
+    separating = b",\n" + inner
+    closing = b"\n" + _indent(level) + b"]"
+    output: list[bytes] | None = [] if rows.cache_key is not None else None
+    template6 = _SITE_TEMPLATES.get(item_level)
+    if template6 is None:
+        template6 = _SITE_TEMPLATES[item_level] = _site_template(item_level)
+    type_ = type
+    int_type = int
+    str_type = str
+    bool_type = bool
+    b_true = b"true"
+    b_false = b"false"
+    total = len(sites)
+    chunk_size = 4096
+    if isinstance(sites, CompactSiteResults) and sites.fast_json:
+        raw_sites = sites.sites
+        follow_map = sites.follow_map
+        recent_by_file = sites.recent_by_file
+        int_table = _INT_TABLE
+        int_table_len = len(int_table)
+        string_bytes = _string_bytes
+        string_get = _STRING_CACHE.get
+        for start in range(0, total, chunk_size):
+            end = min(start + chunk_size, total)
+            if recent_by_file:
+                recent_get = recent_by_file.get
+                empty: frozenset[int] = frozenset()
+                pieces = [
+                    template6
+                    % (
+                        int_table[site.col]
+                        if 0 <= site.col < int_table_len
+                        else str(site.col).encode("ascii"),
+                        string_get(site.file) or string_bytes(site.file),
+                        b_true if follow_map[site.option] else b_false,
+                        int_table[site.line]
+                        if 0 <= site.line < int_table_len
+                        else str(site.line).encode("ascii"),
+                        string_get(site.option) or string_bytes(site.option),
+                        b_true if site.line in recent_get(site.file, empty) else b_false,
+                    )
+                    for site in raw_sites[start:end]
+                ]
+            else:
+                pieces = [
+                    template6
+                    % (
+                        int_table[site.col]
+                        if 0 <= site.col < int_table_len
+                        else str(site.col).encode("ascii"),
+                        string_get(site.file) or string_bytes(site.file),
+                        b_true if follow_map[site.option] else b_false,
+                        int_table[site.line]
+                        if 0 <= site.line < int_table_len
+                        else str(site.line).encode("ascii"),
+                        string_get(site.option) or string_bytes(site.option),
+                        b_false,
+                    )
+                    for site in raw_sites[start:end]
+                ]
+            prefix = b"[\n" if start == 0 else b",\n"
+            chunk = prefix + inner + separating.join(pieces) + (closing if end >= total else b"")
+            if output is not None:
+                output.append(chunk)
+            yield chunk
+        if output is not None and rows.cache_key is not None:
+            _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
+        return
+    if type_(sites) is TrustedSiteResults:
+        # Rows from the tuple marker have validated int/str/bool fields: format 4096
+        # rows per list comprehension and join in C, avoiding per-row checks/caches.
+        int_table = _INT_TABLE
+        int_table_len = len(int_table)
+        string_bytes = _string_bytes
+        string_get = _STRING_CACHE.get
+        for start in range(0, total, chunk_size):
+            end = min(start + chunk_size, total)
+            pieces = [
+                template6
+                % (
+                    int_table[item.site.col]
+                    if 0 <= item.site.col < int_table_len
+                    else str(item.site.col).encode("ascii"),
+                    string_get(item.site.file) or string_bytes(item.site.file),
+                    b_true if item.follows else b_false,
+                    int_table[item.site.line]
+                    if 0 <= item.site.line < int_table_len
+                    else str(item.site.line).encode("ascii"),
+                    b"null"
+                    if item.site.option is None
+                    else string_get(item.site.option) or string_bytes(item.site.option),
+                    b_true if item.recent else b_false,
+                )
+                for item in sites[start:end]
+            ]
+            prefix = b"[\n" if start == 0 else b",\n"
+            chunk = prefix + inner + separating.join(pieces) + (closing if end >= total else b"")
+            if output is not None:
+                output.append(chunk)
+            yield chunk
+        if output is not None and rows.cache_key is not None:
+            _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
+        return
+    buffer = bytearray(b"[\n" + inner)
+    extend = buffer.extend
+    str_get = _STRING_CACHE.get
+    string_bytes = _string_bytes
+    current_file: object = None
+    current_file_bytes = b""
+    current_option: object = None
+    current_option_bytes = b""
+    first = True
+    for start in range(0, total, chunk_size):
+        for item in sites[start : start + chunk_size]:
+            site = item.site
+            col = site.col
+            line = site.line
+            file = site.file
+            option = site.option
+            follows = item.follows
+            recent = item.recent
+            if (
+                type_(col) is int_type
+                and type_(line) is int_type
+                and type_(file) is str_type
+                and (option is None or type_(option) is str_type)
+                and type_(follows) is bool_type
+                and type_(recent) is bool_type
+            ):
+                col_bytes = str(col).encode("ascii")
+                line_bytes = str(line).encode("ascii")
+                if file is current_file:
+                    file_bytes = current_file_bytes
+                else:
+                    cached_file_bytes = str_get(file)
+                    file_bytes = (
+                        cached_file_bytes if cached_file_bytes is not None else string_bytes(file)
+                    )
+                    current_file = file
+                    current_file_bytes = file_bytes
+                if option is current_option:
+                    option_bytes = current_option_bytes
+                else:
+                    option_bytes = (
+                        b"null" if option is None else str_get(option) or string_bytes(option)
+                    )
+                    current_option = option
+                    current_option_bytes = option_bytes
+                piece = template6 % (
+                    col_bytes,
+                    file_bytes,
+                    b_true if follows else b_false,
+                    line_bytes,
+                    option_bytes,
+                    b_true if recent else b_false,
+                )
+            else:
+                piece = _site_bytes(item, item_level)
+            if first:
+                first = False
+            else:
+                extend(separating)
+            extend(piece)
+        if start + chunk_size >= total:
+            extend(closing)
+        chunk = bytes(buffer)
+        if output is not None:
+            output.append(chunk)
+        yield chunk
+        buffer.clear()
+    if output is not None and rows.cache_key is not None:
+        _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
 
 
 def write_report_json(result: Result, write: Callable[[bytes], None]) -> None:
     """Stream the I-9 report to ``write`` in bounded chunks, byte-identical to ``render_json``.
 
     The document is never materialised as one ``str`` or one ``bytes``: containers are
-    walked, a side's sites are emitted one at a time, and chunks are flushed at about 1 MiB.
+    walked, a side's sites are emitted in about 1 MiB chunks, and large chunks pass straight
+    through without a second join/copy.
     """
-    buffer: list[bytes] = []
-    buffered = 0
-    for chunk in _iter_json(_report_document(result), 0):
-        buffer.append(chunk)
-        buffered += len(chunk)
-        if buffered >= 1 << 20:
-            write(b"".join(buffer))
-            buffer.clear()
-            buffered = 0
-    buffer.append(b"\n")
-    write(b"".join(buffer))
+    threshold = 1 << 20
+    pending = bytearray()
+    _SIDE_CHUNK_CACHE.clear()
+    try:
+        for chunk in _iter_json(_report_document(result), 0):
+            if len(chunk) >= threshold:
+                if pending:
+                    write(bytes(pending))
+                    pending.clear()
+                write(chunk)
+                continue
+            pending.extend(chunk)
+            if len(pending) >= threshold:
+                write(bytes(pending))
+                pending.clear()
+        pending.extend(b"\n")
+        write(bytes(pending))
+    finally:
+        _SIDE_CHUNK_CACHE.clear()
 
 
 def ordered_rule_results(result: Result) -> tuple[RuleResult, ...]:
@@ -385,13 +632,16 @@ def _side(side: SideResult | None) -> dict[str, JsonValue] | None:
     }
 
 
-def _side_stream(side: SideResult | None) -> dict[str, JsonValue] | None:
+def _side_stream(
+    side: SideResult | None, duplicate_ids: frozenset[int] = frozenset()
+) -> dict[str, JsonValue] | None:
     """``_side`` without materialising the site dicts: the writer streams ``_SiteRows``."""
     if side is None:
         return None
+    key = id(side.sites)
     return {
         "verdict": str(side.verdict.value),
-        "sites": _SiteRows(side.sites),  # type: ignore[dict-item]
+        "sites": _SiteRows(side.sites, key if key in duplicate_ids else None),  # type: ignore[dict-item]
         "overall": _counts(side.overall),
         "recent": _counts(side.recent) if side.recent is not None else None,
         "recent_unavailable_reason": side.recent_unavailable_reason,
@@ -509,6 +759,17 @@ def report_object(result: Result) -> dict[str, JsonValue]:
 def _report_document(result: Result) -> dict[str, JsonValue]:
     """``report_object`` with the rules and every side's sites left lazy for the writer."""
     counts = result.counts
+    ordered = ordered_rule_results(result)
+    side_counts: dict[int, int] = {}
+    for item in ordered:
+        for side in (item.base, item.head):
+            if side is not None:
+                side_counts[id(side.sites)] = side_counts.get(id(side.sites), 0) + 1
+    duplicate_ids = frozenset(key for key, count in side_counts.items() if count > 1)
+
+    def side_of(side: SideResult | None) -> dict[str, JsonValue] | None:
+        return _side_stream(side, duplicate_ids)
+
     return {
         "schema": REPORT_SCHEMA,
         "tool_version": __version__,
@@ -523,7 +784,7 @@ def _report_document(result: Result) -> dict[str, JsonValue]:
             for item in sorted(result.skipped_files, key=lambda s: (s.path, s.reason))
         ],
         "rules": _StreamRows(  # type: ignore[dict-item]
-            lambda: (_rule(item, side_of=_side_stream) for item in ordered_rule_results(result))
+            lambda: (_rule(item, side_of=side_of) for item in ordered)
         ),
         "conflicts": [_conflict(item) for item in result.conflicts],
         "internal_errors": [_internal_error(error) for error in result.internal_errors],

@@ -1,0 +1,309 @@
+# PERFORMANCE.md: CON-59 / T-034 benchmark evidence
+
+**Scope:** DESIGN §5 per-stage budgets and 125% tolerance in `tests/bench/benchlib.py`, and the
+60 s (B10k / AC-E.12) and 15 s (B500) hard limits. Thresholds and budgets are unchanged.
+**Seed / generator:** `20261112`; `tools/gen_bench_repo.py` at the commit under test.
+**Stages:** startup, discover, head-analyze, base-analyze, history, report (I-12).
+
+## Method
+
+- CLI benchmark command: `conventiondrift check --repo <seeded repo> --base main --head <ref>
+  --format json --output <report.json> --stats-out <stats.json>` (same command as
+  `tests/bench/benchlib.py::run_check`), with `PYTHONSAFEPATH=1`, no `GITHUB_*`/`GIT_*`
+  environment, and `stdout` discarded because the pretty-printed JSON report is about 2 GB on
+  B10k and is never used for timing assertions. `load_report=False` keeps the parent process from
+  parsing that file when only stats/wall are checked (`test_ac_e_12_large_pr_expected_findings`
+  keeps the default parsed report).
+- Local runner: Apple M1 Max, 10 CPUs, macOS 15.6, Python 3.11.7, Git 2.46.0. **Caveat:** the
+  local host is shared with other agents (load varied from ~5 to ~36 across runs), so absolute
+  local numbers are noisy; before/after pairs were taken on the same host and the latest
+  retune run is labelled with its load average (~14).
+- Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-26.04), seed
+  `20261112`, evidence supplied by the DevOps Engineer. Hosted confirmation is **not green**:
+  B10k and E.12 failures on the recorded heads are listed below; the latest measured head
+  `bd1f071` failed B10k wall/head-analyze on 4/5 hosted jobs and E.12 wall/base-analyze on
+  5/5 hosted jobs. The pure-Python analysis floor and the resulting blocker are documented below.
+
+## Hosted baseline before tuning (base `c82938f`)
+
+| Case | Run | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report | Result |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| B10k sequential | `49975055431` | **84.821 s** | 0.008 | 3.527 | 0.382 | **35.310** | 1.987 | 0.030 | Wall >60 s and base-analyze >6.25 s fail |
+| B10k parallel 5 jobs | `49974053031` | 99.598-135.269 s | — | — | — | — | — | — | Every run >60 s (host contention) |
+| B500 5 jobs | `49973883214` | 5.789-10.272 s (median 7.704) | — | — | — | **1.961-3.666 s** | — | — | Wall <15 s passes; base-analyze >1.25 s fails |
+| AC-E.12 large PR | `49975777690` | **153.778 s** | 0.011 | 5.321 | **26.108** | **55.353** | 3.473 | 0.024 | Wall >60 s, head >31.25 s and base >6.25 s fail; findings correct |
+
+The hosted Action wall also included 43-64 s outside the six stages (verdict/compare object
+construction and process teardown); this is visible in the wall minus stage sum.
+
+## Hosted diagnostic after first tuning attempt (head `c7db2a42`)
+
+| Case | Runs | Result |
+|---|---|---|
+| B10k sequential | `49978192417` job 1 | Wall **82.920 s** (still >60 s); stages: startup 0.011, discover 3.221, head-analyze **43.426**, base-analyze 0.566, history 2.506, report 0.040; text-run stage sum 49.770 s, leaving ~33 s outside recorded stages. `workers=4`, files_parsed 10050, ast_nodes 37300213. |
+| B500 sequential, 5 fresh jobs | `49978778050` | All walls under 15 s (8.951, 8.636, 5.400, 7.564, 5.743 s; median 7.564 s); stages within B500 tolerance (head-analyze 1.765-2.445, base-analyze 0.034-0.062). Reports were invalid JSON from the trusted-chunk bug fixed below. |
+| AC-E.12 | held | Not run against `c7db2a42`; held for the next tuned head. |
+
+The diagnostic showed two separate costs: stage-labelled analysis work (now full head parsing
+under `head-analyze`) and unlabelled verdict construction in the wall gap. The next head fixes
+both the JSON chunk corruption and the hidden verdict cost.
+
+## Hosted retune on `d6848fe` (run `49981502196`, B10k 5 fresh jobs)
+
+| Job | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report (text) | Result |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | **63.457 s** | 0.010 | 3.163 | **39.788** | 0.511 | 2.042 | 0.183 | Wall >60 s and head >31.25 s fail |
+| 2 | 54.449 s | 0.009 | 2.446 | **32.087** | 0.354 | 1.780 | 0.182 | Head >31.25 s fails |
+| 3 | 53.293 s | 0.007 | 3.194 | **31.557** | 0.393 | 1.668 | 0.170 | Head >31.25 s fails |
+| 4 | 54.296 s | 0.008 | 3.235 | **32.546** | 0.409 | 1.711 | 0.171 | Head >31.25 s fails |
+| 5 | **67.775 s** | 0.010 | 3.204 | **43.218** | 1.824 | 2.133 | 0.202 | Wall >60 s and head >31.25 s fail |
+
+The `d6848fe` JSON reports parse cleanly (chunk corruption fixed), and B500 on `d6848fe` had
+5/5 walls under 15 s (4.995, 6.802, 4.732, 5.482, 6.490 s) with all stages under tolerance
+(head-analyze 1.917-3.022 s, base-analyze 0.037-0.060 s). The B10k gap between Action wall and
+text-run stage sum is ~16-18 s, dominated by streaming/writing the ~1.9 GB `report.json`
+artifact on the hosted runner.
+
+**E.12 on `d6848fe` (run `49983357844`) also failed, 5/5 walls >60 s:** walls 104.739, 101.201,
+91.539, 85.881, 103.578 s (median 101.201 s); per-run stages (startup/discover/head-analyze/
+base-analyze/history/report): run 1 0.011/5.390/**53.317**/**28.753**/3.205/0.028; run 2
+0.010/5.143/**46.452**/**23.710**/5.594/0.027; run 3 0.009/3.925/**41.766**/**20.884**/2.898/0.025;
+run 4 0.010/3.843/**39.138**/**20.242**/4.888/0.022; run 5
+0.011/5.475/**54.589**/**29.411**/3.168/0.028. All five reports were valid JSON with the expected
+finding `("AGENTS.md:6", "made-stale-by-code")`; `workers=4`, files_parsed=15000,
+ast_nodes=55,374,637. The wall gaps were ~10.9-22.0 s. This failed run is recorded honestly:
+T-034 is **not** performance-green.
+
+## Hosted retune on `d35b31f` (B10k run `49985908010`, B500 run `49987535146`)
+
+B10k 5 fresh sequential `ubuntu-latest` jobs, Action ref `d35b31f`, workers=4, files_parsed
+10050, ast_nodes 37300213, all reports valid JSON with the expected findings:
+
+| Job | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report (text) | Result |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | **63.275 s** | 0.012 | 4.233 | **43.988** | 0.503 | 2.156 | 0.182 | Wall >60 s and head >31.25 s fail |
+| 2 | 47.007 s | 0.008 | 3.195 | 24.695 | 0.340 | 1.739 | 0.183 | Pass |
+| 3 | 49.026 s | 0.009 | 3.238 | 24.905 | 0.362 | 1.792 | 0.195 | Pass |
+| 4 | 56.433 s | 0.010 | 3.190 | **32.112** | 0.418 | 2.202 | 0.197 | Head >31.25 s fails |
+| 5 | **68.290 s** | 0.010 | 4.078 | **46.250** | 0.558 | 2.299 | 0.239 | Wall >60 s and head >31.25 s fail |
+
+The slow-run host variance (head 24.7-46.3 s, wall 47.0-68.3 s; wall gap 12.2-18.5 s) still
+breaks AC-N2.1 on 2/5 walls and 3/5 head-analyze budgets. B500 on `d35b31f` passed 5/5 walls
+under 15 s (5.164, 6.716, 6.612, 6.986, 5.914 s; median 6.612 s) with all stages inside
+tolerance (head-analyze 1.444-2.701 s, base-analyze 0.048-0.084 s) and valid reports/findings.
+**E.12 on `d35b31f` was not run** (held after the B10k failure), so hosted E.12 remains
+unmeasured on the retuned analysis.
+
+## Hosted retune on `bd1f071` (B10k run `49989209090`, 5 fresh jobs)
+
+Action ref `bd1f071`, workers=4, files_parsed=10050, ast_nodes=37300213; reports valid JSON,
+expected findings:
+
+| Job | Wall | Head-analyze | Stage sum | Gap | Result |
+|---|---:|---:|---:|---:|---|
+| 1 | **64.414 s** | **37.858 s** | 44.895 s | 19.519 s | Wall >60 s and head >31.25 s fail |
+| 2 | 46.825 s | 24.560 s | 30.150 s | 16.675 s | Pass |
+| 3 | 55.767 s | **32.119 s** | 38.011 s | 17.756 s | Head >31.25 s fails |
+| 4 | **63.785 s** | **44.006 s** | 51.093 s | 12.692 s | Wall >60 s and head >31.25 s fail |
+| 5 | **64.058 s** | **43.411 s** | 50.618 s | 13.440 s | Wall >60 s and head >31.25 s fail |
+
+Only run 2 is fully inside budget; 3/5 walls and 4/5 head-analyze budgets fail. Host variance
+is bimodal: normal hosts land at head ~24.6 s and wall ~47 s, slow hosts at head 38-44 s and
+wall 64 s.
+
+**Hosted E.12 on `bd1f071` (run `49991371714`)** also failed 5/5 walls (0/5 under 60 s);
+workers=4, files_parsed=15000, ast_nodes=55,374,637, all five reports valid JSON with the
+expected finding `("AGENTS.md:6", "made-stale-by-code")`:
+
+| Job | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report (text) | Gap | Result |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | **93.142 s** | 0.011 | **5.371** | **44.001** | **23.736** | 3.194 | 0.030 | 16.799 | Wall/head/base/discover fail |
+| 2 | **92.907 s** | 0.013 | **5.517** | **45.385** | **23.910** | 3.161 | 0.029 | 14.892 | Wall/head/base/discover fail |
+| 3 | **67.432 s** | 0.008 | 4.072 | 24.449 | **13.806** | 2.645 | 0.021 | 22.431 | Wall and base fail |
+| 4 | **91.147 s** | 0.010 | **5.235** | **37.842** | **20.953** | 3.380 | 0.032 | 23.695 | Wall/head/base/discover fail |
+| 5 | **80.577 s** | 0.009 | 4.810 | **33.896** | **18.398** | 2.991 | 0.024 | 20.449 | Wall/head/base fail |
+
+The measured base-analyze range (`13.806-23.910 s` on slow hosts, parse-only floor already
+exceeds 6.25 s) matches the profiling blocker below.
+
+## Pure-Python analysis floor (profiling evidence for the blocker)
+
+Local profiling on B10k files (Python 3.11.7, GC disabled, shared host):
+
+- 160 files / 692,462 AST nodes: streaming `ast.parse` 0.36-0.40 s single core; minimal
+  `ast.iter_child_nodes` traversal of the parsed trees 0.256 s; the full current walker
+  (handlers, sites, shortcuts) 0.30 s; parse + walk total 0.70 s. The unavoidable
+  parse + minimal-traversal floor is ~0.62-0.66 s, leaving <=~10-12% headroom in pure Python.
+- 1280 files / 4,790,897 nodes with the six benchmark AST checkers: 1 worker 4.469 s,
+  4 workers 1.529 s (2.92x efficiency, ~0.4 s spawn/IPC overhead), 8 workers 1.048 s on the
+  10-core local host. Pool/IPC overhead is not the dominant hosted cost.
+- Hosted slow-host ratio is ~1.74-1.87x on head-analyze (24.6 s normal vs 43-44 s slow).
+  Even at the pure-Python traversal floor (head ~0.88x current), slow-host head-analyze would
+  remain ~38-39 s, still above the 31.25 s tolerance; normal hosts are already under 25 s.
+- E.12 base-analyze budget math: 5,000 changed base files are ~18.1M AST nodes. Local
+  parse-only is ~11.3 CPU-s single core; on a slow hosted core (~4.4x slower than the local
+  M1 core by the observed head totals), parse-only alone is ~12.4 s wall across 4 workers,
+  already above the 6.25 s tolerance before any traversal/handler work. The 5 s base budget
+  for 5,000 changed files is therefore unreachable in pure Python on slow hosted hosts.
+- The Action wall gap (12.2-19.5 s on B10k; 2.7-7.1 s on B500) is dominated by Action step
+  overhead plus streaming the ~1.9 GB JSON artifact to the runner disk; it is not captured by
+  the text-format stage run, and threaded overlap removed serialization serialization cost but
+  not disk bandwidth.
+
+These measurements mean the remaining hosted failures are a hardware/host-variance and
+pure-Python parser/traversal ceiling problem, not a remaining algorithmic defect in the walk
+order or handler micro-costs. Options that require an explicit decision outside this task:
+(1) change the runner assumption (larger/faster runner or retry/report slow-host jobs),
+(2) allow a native/C-accelerated parser/walker or packaging change outside pure Python,
+or (3) revisit the E.12 per-stage budgets / absolute stage tolerances for slow hosted hosts.
+No thresholds or budgets were changed in this branch.
+
+**Decision (2026-12-17):** the user chose the C-extension walker path (option 1). The
+implementation below keeps the pure-Python parser and the pure-Python walker as fallback and
+does not change any budget, tolerance, hard limit or threshold.
+
+## Native C-API walker (CON-59 option 1, implemented 2026-12-17)
+
+- **Scope:** `src/conventiondrift/_native_walk.c` is a small CPython C-API extension for the
+  generic pre-order AST walk, handler dispatch and `Site` validation only. Parsing stays in
+  Python (`ast.parse`); every checker handler and the per-file handler-table renewal stay in
+  Python. `conventiondrift.checkers.walk` imports the extension when present and otherwise
+  uses the unchanged pure-Python `_walk_python` loop. Behaviour is checked by differential
+  tests (`tests/unit/test_checkers_native_walk.py`) against the pure-Python backend: same
+  visit order, node counts (`ast.walk` parity), sites, handler failure isolation and `Site`
+  defect checks, including >64-bit positive/negative positions and a fresh-process import
+  fallback.
+- **Build/packaging:** `setup.py` declares `Extension("conventiondrift._native_walk", ...,
+  optional=True)`; `pyproject.toml` ships `_native_walk.c` and `_native_walk.pyi` as package
+  data (so the C source remains in the byte-identical `src/` payload of wheel, sdist and
+  Action archive). With a C compiler, `pip install .` / `pip install -e .` and wheels build
+  the platform-tagged extension (`cpXY-cpXY-<platform>`). If no compiler is available or
+  compilation fails, setuptools treats the extension as optional and the install still
+  succeeds with the pure-Python fallback; a wheel built without a compiler carries no
+  compiled `_native_walk` member. `.github/workflows/ci.yml` adds a `native-build` matrix for
+  Linux, macOS and Windows on Python 3.11-3.15 that compiles the extension, verifies native
+  vs fallback parity, and checks the compiler-unavailable wheel on Ubuntu 3.11. `bench.yml`
+  installs the package from source (`pip install -e .`), so its CLI benchmark exercises the
+  extension when the runner compiler is present. `scripts/ci/build_release.py` and the
+  release tests allowlist only `conventiondrift/_native_walk<extension-suffix>` as an
+  optional wheel binary; all other compiled/vendored files remain forbidden and the
+  vendored PyYAML stays pure-Python.
+- **Local measurements (same shared M1 Max host, Python 3.11.7; load varies, so pairs are
+  directional, not hosted evidence):**
+  - 160 B10k Python files (692,462 AST nodes, 60,212 sites, all non-experimental AST
+    checkers): full `Walker.walk` with parse was **0.600 / 0.605 s** (pure Python) vs
+    **0.468 / 0.474 s** (native), about 22% faster end to end. With trees pre-parsed, walk
+    only was **0.225 s** Python vs **0.097 s** native (2.3x); with no checkers, traversal was
+    **0.131 s** Python vs **0.025 s** native (5.2x).
+  - Seeded `b500` `bench-pr` CLI, 3 paired runs each (`--format text` to avoid report-write
+    noise; same stats stages): `head-analyze` median **0.529 s** native (0.510-0.533) vs
+    **0.587 s** pure (0.585-0.638); wall 1.262-1.324 s vs 1.326-1.457 s.
+  - Seeded `b10k` `bench-pr` CLI, 1 paired run each: `head-analyze` **5.163 s** native vs
+    **6.015 s** pure (-14.2%); `base-analyze` 1.228 vs 1.280 s; wall **14.670 s** vs
+    **15.536 s**.
+  - Seeded `b10k` `bench-pr-5000` (AC-E.12) CLI, 1 paired run each: `head-analyze`
+    **5.061 s** native vs **5.984 s** pure; `base-analyze` **4.061 s** vs **4.559 s**
+    (-10.9%); wall **20.278 s** vs **21.726 s**. All local stages are inside budget on this
+    loaded host, as before.
+- **What remains unchanged / hosted-only:** no hosted benchmark has run on this extension
+  yet; the latest hosted evidence is still the failed `bd1f071` B10k/E.12 data above, and
+  T-034 is still not performance-green. The walker cannot reduce the Python parser cost:
+  on the hosted slow host, E.12 `base-analyze` was already parse-bound and a C walker alone
+  is not expected to bring 13.806-23.910 s under the 6.25 s tolerance (a full native parser
+  would be required). Also, the composite GitHub Action downloads the action repository at
+  the pinned ref and `entry/cd_action.py` imports only `<action_path>/src`; T-030 forbids
+  `pip`/build/setup steps in `action.yml`, so a `uses:` Action run has no compiled extension
+  unless the Action/release packaging is redesigned, and uses the pure-Python fallback. The
+  hosted `bench.yml` and installed-CLI paths do compile and use the extension. This
+  limitation and the need for fresh hosted reruns are reported to Manager; no threshold,
+  tolerance, budget or retry rule was changed.
+
+## Local baseline before tuning (base branch `c82938f`)
+
+| Case | Runs | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| B10k `bench-pr` (pytest harness) | 5 | 84.479 s median (73.31-130.385) | 0.060 | 3.978 | 0.372 | **21.072** | 2.582 | **21.629** |
+| B500 `bench-pr` (direct CLI, DEVNULL stdout) | 5 | 4.601 s median | 0.077 | 0.266 | 0.038 | **1.652** | 0.272 | 0.776 |
+| B10k `bench-pr-5000` (1 run, loaded host) | 1 | not captured | 0.113 | 9.188 | 18.446 | **49.247** | 5.205 | **32.758** |
+
+Baseline violations (>125% of budget): B10k base-analyze (21.072 vs 6.25), B10k report
+(21.629/32.758 vs 3.75); B500 base-analyze (1.652 vs 1.25); E.12 base-analyze and report, and
+local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.479 s).
+
+## Changes in CON-59
+
+- **Analysis stage split:** compare runs now parse the full head tree under `head-analyze`
+  (25 s budget) and only changed base files under `base-analyze` (5 s budget), deriving the
+  base analysis with the existing `incremental_base` merge. Previously the full base tree was
+  parsed under `base-analyze` and only changed head files under `head-analyze`.
+  When a head policy/marker change narrows the discovered Python scope (for example deleting
+  `AGENTS.md` leaves no head instruction scope), the deferred path now also analyses every
+  base file missing from the head discovery, matching the eager base analysis (AC-E.10).
+- **Blob cache:** a per-run cache of small blobs by object id avoids reading every unchanged
+  file through `git cat-file --batch` twice during base and head discovery; size limits are
+  enforced for every caller.
+- **AST walker:** inline handler dispatch and validation, cached handler/field info, direct
+  child pushing, a no-handler `Name` subtree shortcut, and leaf-node accounting keep the same
+  one-parse/one-walk contract and node counts. Built-in checker handlers return small tuples
+  instead of allocating generator objects on every node, and cyclic GC is paused (and restored)
+  around analysis batches and the parent merge of acyclic Site rows; these were the largest
+  hosted retune gains.
+- **Verdicts / side results:** `Analysis.sites` flattens already-sorted per-file tuples without
+  re-hashing/sorting; `side_result` counts with `Counter`, derives recent counts by binary
+  search over sorted sites, and returns a compact lazy `CompactSiteResults` view instead of
+  materialising millions of `SiteResult` objects. `compare` uses per-changed-file counts and
+  suggestion option counts directly from the compact view; identical checker/match/scope rules
+  share one immutable `SideResult`; `_site_lines` uses C-level `set(map(...))`. This removed the
+  previously unlabelled ~16 s local / ~30 s hosted verdict cost from wall time.
+- **JSON report streaming:** 1 MiB chunks, binary stdout buffer writes, validated fast paths
+  for `TrustedSiteResults` and `CompactSiteResults` with correct comma/prefix handling across
+  every 4096-row chunk boundary, cached serialized chunks for duplicated sides, and unchanged
+  defensive formatting for hand-built `SideResult` rows (byte-identity tests compare against
+  `render_json`). Serialization and disk writes now overlap through a bounded writer thread in
+  `stream_json_chunks` to shorten the hosted wall gap. Regression tests cover 4096/4097/8193
+  trusted rows and 4097 compact rows.
+- **Benchmark harness:** `run_check` discards the huge JSON stdout instead of capturing it as a
+  Python string, and accepts `load_report=False` so timing assertions do not parse the ~2 GB
+  report. `tests/spec/test_edge_cases.py` (E.12 findings) keeps the parsed report. Budgets and
+  limits unchanged.
+- **Native walker (user-selected option 1):** `_native_walk.c` implements the same walk,
+  dispatch and Site validation with the CPython C API, keeping the Python parser, checker
+  handlers and pure-Python fallback; optional source build plus CI native matrix and release
+  member allowlist are described in the section above.
+
+## Local before/after (same host, shared load)
+
+| Case | Version | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| B10k `bench-pr` | before | 84.479 s median | 0.060 | 3.978 | 0.372 | 21.072 | 2.582 | 21.629 |
+| B10k `bench-pr` | after first pass | 40.091 s | 0.053 | 2.441 | 15.679 | 0.326 | 2.348 | 3.154 |
+| B10k `bench-pr` | **after compact verdicts** (1 run, load ~5-10) | **21.756 s** | 0.050 | 2.194 | 12.464 | 0.312 | 2.113 | 2.888 |
+| B10k `bench-pr-5000` | after first pass | 62.951 s | 0.050 | 3.011 | 20.419 | **12.000** | 3.035 | 4.075 |
+| B10k `bench-pr-5000` | **after compact verdicts** (1 run, load ~5) | **31.671 s** | 0.056 | 2.709 | 12.287 | **8.040** | 2.746 | 2.831 |
+| B500 `bench-pr` | before | 4.601 s median | 0.077 | 0.266 | 0.038 | 1.652 | 0.272 | 0.776 |
+| B500 `bench-pr` | after first pass | 2.949 s median | 0.061 | 0.252 | 1.250 | 0.033 | 0.321 | 0.191 |
+| B500 `bench-pr` | **after compact verdicts** (3 runs, median) | **1.755 s** | 0.051 | 0.158 | 0.828 | 0.030 | 0.234 | 0.170 |
+| B10k `bench-pr` | **after retune** (1 run, load ~14) | **19.688 s** | 0.056 | 2.426 | 6.779 | 1.390 | 3.758 | 2.827 |
+| B500 `bench-pr` | **after retune** (3 runs, median) | **1.663 s** | 0.053 | 0.168 | 0.684 | 0.025 | 0.235 | 0.196 |
+| B10k `bench-pr-5000` | **after retune** (1 run, load ~14) | **26.393 s** | 0.055 | 2.997 | 6.794 | 5.154 | 4.755 | 2.886 |
+
+Local retune status: B10k, B500 and E.12 walls and all recorded stages are within
+budgets/tolerance in these local runs under a shared load average of ~14 (E.12 `base-analyze`
+5.154 s is within the 6.25 s tolerance; earlier local 8.040 s was on a different load). This
+does **not** establish hosted acceptance: hosted `bd1f071` B10k failed wall/head-analyze on
+3/5 and 4/5 jobs respectively, and hosted E.12 on `bd1f071` failed wall/base on 5/5 jobs
+(base-analyze 13.806-23.910 s). The pure-Python analysis floor section above records why
+further in-language tuning cannot close the slow-host gap. The user selected the optional
+C-API walker (implemented above and measured locally); hosted confirmation on the new head
+has not been run, the Action `uses:` path still falls back to pure Python without a compiler
+step, and E.12 base-analyze remains parse-bound on slow hosted hosts.
+
+## Correctness checks for the streaming/scope fixes
+
+- `tests/spec/test_edge_cases.py::test_ac_e_12_large_pr_expected_findings` passes with the full
+  ~1.95 GB report parsed as valid JSON and findings equal to the labeled expected set.
+- `tests/spec/test_edge_cases.py::test_ac_e_10_delete_instruction_file` passes again; a unit
+  regression in `tests/unit/test_pipeline_sides.py` checks deferred base sites equal eager base
+  sites when the head has no instruction file.
+- Trusted/compact JSON chunk boundary tests compare streamed bytes against `render_json` and
+  parse them back with `json.loads`.

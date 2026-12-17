@@ -32,6 +32,7 @@ import tempfile
 import tokenize
 import zipfile
 from collections.abc import Mapping, Sequence
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -68,6 +69,7 @@ SDIST_METADATA_FILES = (
     "README.md",
     "pyproject.toml",
     "setup.cfg",
+    "setup.py",
 )
 SDIST_EGG_INFO_FILES = (
     "PKG-INFO",
@@ -88,6 +90,16 @@ COPY_IGNORE = frozenset(
         "__pycache__",
     }
 )
+GENERATED_SUFFIXES = (".pyc", ".pyo", ".so", ".pyd")
+
+
+def _is_generated_member(parts: tuple[str, ...], suffix: str = "") -> bool:
+    """Build/cache output that is never part of the source payload."""
+    return (
+        "__pycache__" in parts
+        or any(part.endswith(".egg-info") for part in parts)
+        or suffix in GENERATED_SUFFIXES
+    )
 
 
 class ReleaseError(ValueError):
@@ -155,7 +167,7 @@ def source_tree(root: Path) -> dict[str, bytes]:
         if not path.is_file():
             continue
         rel_parts = path.relative_to(src).parts
-        if "__pycache__" in rel_parts or path.suffix in {".pyc", ".pyo"}:
+        if _is_generated_member(rel_parts, path.suffix):
             continue
         files[path.relative_to(src).as_posix()] = path.read_bytes()
     if not files:
@@ -174,7 +186,10 @@ def action_tree(root: Path) -> dict[str, bytes]:
         if not path.is_dir():
             raise ReleaseError(f"missing Action entry: {entry}")
         for file in sorted(path.rglob("*")):
-            if not file.is_file() or "__pycache__" in file.parts or file.suffix in {".pyc", ".pyo"}:
+            if not file.is_file():
+                continue
+            rel_parts = file.relative_to(root).parts
+            if _is_generated_member(rel_parts, file.suffix):
                 continue
             files[file.relative_to(root).as_posix()] = file.read_bytes()
     return files
@@ -273,6 +288,37 @@ def sdist_files(sdist: Path) -> dict[str, bytes]:
         raise ReleaseError(f"cannot read sdist {sdist}: {exc}") from exc
 
 
+NATIVE_MODULE = "conventiondrift/_native_walk"
+"""Optional CPython-API walker; the only compiled module a wheel may carry."""
+
+
+def native_wheel_members() -> set[str]:
+    """Compiled native-walker filenames valid for this interpreter (wheel allowlist)."""
+    return {f"{NATIVE_MODULE}{suffix}" for suffix in EXTENSION_SUFFIXES}
+
+
+def wheel_version_and_tag(path: Path) -> tuple[str, str]:
+    """Split ``conventiondrift-<version>-<tag>.whl`` into ``(version, tag)``."""
+    name = path.name
+    if not name.startswith("conventiondrift-") or not name.endswith(".whl"):
+        raise ReleaseError(f"unexpected artifact name: {name}")
+    rest = name[len("conventiondrift-") : -len(".whl")]
+    version, separator, tag = rest.partition("-")
+    if not version or not separator or not tag:
+        raise ReleaseError(f"unexpected artifact name: {name}")
+    return version, tag
+
+
+def _allowed_wheel_tag(tag: str) -> bool:
+    """Universal pure wheel, or the current CPython native tag (cpXY/abi3)."""
+    if tag == "py3-none-any":
+        return True
+    major, minor = sys.version_info[:2]
+    cp = f"cp{major}{minor}"
+    parts = tag.split("-")
+    return len(parts) == 3 and parts[0] == cp and parts[1] in {cp, "abi3"} and bool(parts[2])
+
+
 def _version_from_name(path: Path, *, prefix: str, suffix: str) -> str:
     if not path.name.startswith(prefix) or not path.name.endswith(suffix):
         raise ReleaseError(f"unexpected artifact name: {path.name}")
@@ -295,8 +341,13 @@ def expected_sdist_members(version: str, source_files: Mapping[str, bytes]) -> s
     return members
 
 
-def ensure_complete_members(label: str, actual: Mapping[str, bytes], allowed: set[str]) -> None:
-    """Require the artifact's complete file set to equal the allowlist exactly."""
+def ensure_complete_members(
+    label: str,
+    actual: Mapping[str, bytes],
+    allowed: set[str],
+    required: set[str] | None = None,
+) -> None:
+    """Require the artifact to stay within ``allowed`` and carry all ``required`` files."""
     actual_names = set(actual)
     extra = sorted(actual_names - allowed)
     if extra:
@@ -304,19 +355,26 @@ def ensure_complete_members(label: str, actual: Mapping[str, bytes], allowed: se
             f"{label} carries unexpected files outside the allowed payload/packaging "
             f"metadata: {extra[:5]}"
         )
-    missing = sorted(allowed - actual_names)
+    missing = sorted((allowed if required is None else required) - actual_names)
     if missing:
         raise ReleaseError(f"{label} is missing expected files: {missing[:5]}")
 
 
 def source_from_wheel(files: Mapping[str, bytes]) -> dict[str, bytes]:
-    """The package payload members of a wheel, keyed relative to `src/`."""
+    """The package payload members of a wheel, keyed relative to `src/`.
+
+    The optional compiled native walker is a build product, not source payload; it is
+    allowlisted separately (``native_wheel_members``) while its C source still matches.
+    """
+    native = native_wheel_members()
     out: dict[str, bytes] = {}
     for name, data in files.items():
         parts = PurePosixPath(name).parts
         if not parts or parts[0] != "conventiondrift":
             continue
         if "__pycache__" in parts or name.endswith((".pyc", ".pyo")):
+            continue
+        if name in native:
             continue
         out[name] = data
     return out
@@ -403,14 +461,22 @@ def verify_artifacts(
     ):
         check_packaging(label, files)
 
-    wheel_version = _version_from_name(wheel, prefix="conventiondrift-", suffix="-py3-none-any.whl")
+    wheel_version, wheel_tag = wheel_version_and_tag(wheel)
+    if not _allowed_wheel_tag(wheel_tag):
+        raise ReleaseError(f"unexpected wheel tag: {wheel_tag}")
     sdist_version = _version_from_name(sdist, prefix="conventiondrift-", suffix=".tar.gz")
     if wheel_version != sdist_version:
         raise ReleaseError(f"wheel version {wheel_version!r} != sdist version {sdist_version!r}")
+    native = native_wheel_members()
+    actual_native = set(w_files) & native
+    if wheel_tag == "py3-none-any" and actual_native:
+        raise ReleaseError(f"pure wheel {wheel.name} carries a compiled extension: {actual_native}")
+    wheel_required = set(expected_source) | expected_wheel_members(wheel_version)
     ensure_complete_members(
         f"wheel {wheel.name}",
         w_files,
-        set(expected_source) | expected_wheel_members(wheel_version),
+        wheel_required | native,
+        required=wheel_required,
     )
     ensure_complete_members(
         f"sdist {sdist.name}",
@@ -453,7 +519,7 @@ def _copy_project(root: Path, project: Path) -> None:
         return {
             name
             for name in names
-            if name in COPY_IGNORE or name.endswith((".egg-info", ".pyc", ".pyo"))
+            if name in COPY_IGNORE or name.endswith((".egg-info", ".pyc", ".pyo", ".so", ".pyd"))
         }
 
     shutil.copytree(root, project, ignore=ignore)
@@ -556,7 +622,8 @@ def build_release(
                 f"expected one wheel and one sdist from the build, got {wheels!r} and {sdists!r}"
             )
         wheel_built, sdist_built = wheels[0], sdists[0]
-        if wheel_built.name != f"conventiondrift-{version}-py3-none-any.whl":
+        wheel_version, wheel_tag = wheel_version_and_tag(wheel_built)
+        if wheel_version != version or not _allowed_wheel_tag(wheel_tag):
             raise ReleaseError(f"unexpected wheel name: {wheel_built.name}")
         if sdist_built.name != f"conventiondrift-{version}.tar.gz":
             raise ReleaseError(f"unexpected sdist name: {sdist_built.name}")
