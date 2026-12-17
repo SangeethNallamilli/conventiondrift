@@ -19,15 +19,19 @@ is a deliberate "grant nothing", not a missing value.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 import conventiondrift._vendor.yaml as vendored_yaml
 
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOWS = REPO / ".github" / "workflows"
 SPEC = REPO / "docs" / "SPEC.md"
+DOCS_USER = REPO / "docs" / "user"
 THREAT_MODEL = REPO / "THREAT-MODEL.md"
 
 # AC-N3.4's own words; the only place this triple is written twice is here and in the AC.
@@ -71,8 +75,8 @@ def _markdown_documents() -> dict[str, str]:
     }
     documents.update(
         {
-            f"docs/{path.name}": path.read_text(encoding="utf-8")
-            for path in sorted((REPO / "docs").glob("*.md"))
+            path.relative_to(REPO).as_posix(): path.read_text(encoding="utf-8")
+            for path in sorted((REPO / "docs").rglob("*.md"))
         }
     )
     return documents
@@ -249,3 +253,183 @@ def test_ac_n3_4_empty_job_permissions_do_not_inherit() -> None:
     inherit = {"steps": [{"uses": "./"}]}
     assert _effective_job_permissions(inherit, AC_N3_4) == AC_N3_4
     assert _granted_problems("ci.yml", "action-e2e", {**AC_N3_4, **ALLOWED_EXTRA_SCOPES}) == []
+
+
+# --- docs/user truth guards (CON-58 review accuracy fixes) -----------------------------------
+
+
+def _user_doc(relative: str) -> str:
+    return (DOCS_USER / relative).read_text(encoding="utf-8")
+
+
+def test_docs_user_platform_notes_git_hardening_matches_reader() -> None:
+    """Docs state the real Git hardening: every setting is passed on every call, never omitted."""
+    from conventiondrift import gitread
+
+    for setting in ("log.diffMerges=first-parent", "safe.bareRepository=explicit"):
+        assert setting in gitread.HARDENING_CONFIG
+    assert gitread.FIXED_ENV.get("GIT_NO_LAZY_FETCH") == "1"
+
+    notes = _user_doc("platform-notes.md")
+    git_line = next(line for line in notes.splitlines() if line.startswith("- **Git:**"))
+    assert "passes all hardening settings on every Git subcommand call" in git_line
+    for setting in (
+        "`log.diffMerges=first-parent`",
+        "`safe.bareRepository=explicit`",
+        "`GIT_NO_LAZY_FETCH=1`",
+    ):
+        assert setting in git_line
+    assert "omitted" not in git_line.lower()
+    assert "floor contract still runs" in git_line
+
+
+def test_docs_user_platform_notes_traceability_jobs_match_ci() -> None:
+    """Docs name the real CD_TEAM_DOCS jobs, not Git-minimum, which never sets the variable."""
+    workflow = vendored_yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+    assert isinstance(workflow, dict)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict)
+    docs_jobs = {str(name) for name, job in jobs.items() if "CD_TEAM_DOCS" in json.dumps(job)}
+    assert docs_jobs == {"test", "test-macos", "test-traced"}
+    assert "git-minimum" not in docs_jobs
+
+    notes = _user_doc("platform-notes.md")
+    line = next(
+        line
+        for line in notes.splitlines()
+        if "traceability check against real project documents" in line
+    )
+    for job in docs_jobs:
+        assert f"`{job}`" in line
+    assert "does not run in the Git-minimum job" in line
+    assert "only on the Git-minimum job" not in line
+
+
+def test_docs_user_discovery_limits_mdc_to_cursor_rules() -> None:
+    """Docs describe the real discovery table: .mdc is accepted only under .cursor/rules/."""
+    from conventiondrift.discover import instruction_scope
+
+    assert instruction_scope(".cursor/rules/x.mdc") == ""
+    assert instruction_scope(".claude/rules/x.mdc") is None
+    assert instruction_scope(".github/instructions/x.mdc") is None
+    for folder in (".claude/rules", ".cursor/rules", ".github/instructions"):
+        assert instruction_scope(f"{folder}/x.md") == ""
+
+    how = _user_doc("how-it-works.md")
+    assert (
+        "Markdown (`.md`) files under `.claude/rules/`, `.cursor/rules/` and "
+        "`.github/instructions/`" in how
+    )
+    assert "`.mdc` files are recognized only under `.cursor/rules/`" in how
+    assert "Markdown and `.mdc` files under" not in how
+
+
+def test_docs_user_help_precedence_matches_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    """Docs match argparse: --version wins anywhere, but an earlier invalid choice beats --help."""
+    from conventiondrift import cli
+
+    assert cli.main(["check", "--format", "bogus", "--help"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "invalid choice" in captured.err
+
+    assert cli.main(["check", "--format", "bogus", "--version"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.startswith("conventiondrift ")
+    assert captured.err == ""
+
+    i4 = _user_doc("reference/i-4-exit-status.md")
+    assert "`--version` and `--help` take precedence over every other argument" not in i4
+    assert "`--version` takes precedence over every other argument" in i4
+    assert "check --format bogus --help" in i4
+    assert "`--help` and `-h` are normal parser options" in _user_doc("reference/i-1-cli.md")
+
+
+def test_docs_user_read_only_sarif_claims_match_action_rules() -> None:
+    """Read-only runs keep the SARIF artifact/output but suppress the upload; docs say so."""
+    read = _user_doc("how-to/read-outputs.md")
+    assert (
+        "on a read-only run (fork pull request, Dependabot pull request or unreadable event) "
+        "it still writes `results.sarif` and sets `sarif-path`, but no upload is attempted" in read
+    )
+    assert (
+        "With `sarif: true` the Action writes a SARIF 2.1.0 report and uploads it to GitHub "
+        "code scanning." not in read
+    )
+
+    action_doc = _user_doc("reference/i-5-action.md")
+    sarif_row = next(line for line in action_doc.splitlines() if line.startswith("| `sarif` |"))
+    assert (
+        "On a read-only run with `sarif: true`, `results.sarif` is still written and "
+        "`sarif-path` set, but the upload is suppressed." in sarif_row
+    )
+    assert "no SARIF upload are attempted" in action_doc
+
+    for relative, needle in (
+        ("reference/i-3-comment.md", "Fork pull request"),
+        ("how-to/enable-action.md", "came from a fork or from Dependabot"),
+        ("troubleshooting.md", "| Fork or Dependabot pull request"),
+    ):
+        line = next(line for line in _user_doc(relative).splitlines() if needle in line)
+        assert "SARIF upload" in line and "results.sarif" in line
+
+
+def test_docs_user_action_invalid_input_claims_match_behaviour(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only invalid Action fail-on is exit 2; history-days/comment/sarif get notes and fallback."""
+    from conventiondrift import action
+    from conventiondrift.policy import Inputs, PolicySide, build_policy
+    from conventiondrift.policy.config import DEFAULT_HISTORY_DAYS
+
+    assert action.main(env={"INPUT_FAIL_ON": "bogus"}) == 2
+    captured = capsys.readouterr()
+    assert captured.err == action.FAIL_ON_ERROR + "\n"
+
+    policy = build_policy(
+        "head-only",
+        Inputs(history_days="bad", comment="bad", sarif="bad"),
+        head=PolicySide(config=None),
+    )
+    assert policy.history_days == DEFAULT_HISTORY_DAYS
+    assert policy.comment is True
+    assert policy.sarif is True
+    assert len(policy.notes) == 3
+    assert any("history-days input" in note for note in policy.notes)
+    assert any("comment input" in note for note in policy.notes)
+    assert any("sarif input" in note for note in policy.notes)
+
+    usage_row = next(
+        line
+        for line in _user_doc("reference/i-4-exit-status.md").splitlines()
+        if line.startswith("| `2` |")
+    )
+    assert "invalid Action `fail-on` input" in usage_row
+    assert "invalid Action input" not in usage_row
+    assert "non-integer `--history-days`" in usage_row
+    assert (
+        "An invalid `history-days`, `comment` or `sarif` value gets a note and is ignored"
+        in _user_doc("reference/i-5-action.md")
+    )
+
+
+def test_docs_user_file_size_limit_never_promises_raising_above_one_mib() -> None:
+    """The 1 MiB default is the maximum; only a lower cap can be raised back up."""
+    from conventiondrift.policy.config import DEFAULT_MAX_FILE_BYTES
+    from conventiondrift.policy.validate import MAX_FILE_BYTES_RANGE
+
+    assert DEFAULT_MAX_FILE_BYTES == 1048576
+    assert MAX_FILE_BYTES_RANGE == (1024, 1048576)
+
+    troubleshooting = _user_doc("troubleshooting.md")
+    size_row = next(
+        line for line in troubleshooting.splitlines() if line.startswith("| `size limit` |")
+    )
+    assert "Split the file." in size_row
+    assert (
+        "If you lowered `limits.max-file-bytes`, you can raise it back up to 1048576 (1 MiB)"
+        in size_row
+    )
+    assert "files over 1 MiB cannot be analyzed" in size_row
+    assert "Split the file or raise `max-file-bytes` up to 1048576" not in troubleshooting
+    assert "files over 1 MiB cannot be analyzed" in _user_doc("how-to/configure-policy.md")

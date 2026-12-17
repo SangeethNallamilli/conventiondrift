@@ -4,6 +4,8 @@ conventiondrift checks whether a Python codebase still follows the rules written
 
 It is a static checker: it parses repository files as data and never runs or imports your code.
 
+Longer user documentation, including one page per checker, how-to guides and the full stable reference, starts at [docs/user/index.md](docs/user/index.md).
+
 ## Quickstart
 
 Add this workflow as `.github/workflows/conventiondrift.yml`:

@@ -25,7 +25,7 @@ available and what is still missing, so a reader does not mistake a planned chec
 |---|---|---|---|
 | AC-R.5 | Final `README.md` | Yes | The README now carries the quickstart, known-limits, "How this compares" and Security sections (CON-57); PM and QA sign off at release. |
 | AC-R.5 | `DECISIONS.md` D-PM-02 | No | The team copy of `DECISIONS.md` with the recorded comparison claims; it is not in this repository at the time of writing. |
-| AC-R.6 | User documentation set | No | A docs tree or site with one page per checker, a quickstart, how-tos, a full reference, how-it-works and troubleshooting. `docs/` currently holds internal project documents (SPEC, PLAN, GATES, TRACEABILITY), not user pages. |
+| AC-R.6 | User documentation set | Partial | The source set now exists under `docs/user/` with a MkDocs config (`mkdocs.yml`): index, quickstart, how-to guides, eight checker pages, full reference (I-1, I-3, I-4, I-5, I-6, I-7, I-8, I-9), how-it-works, troubleshooting and platform notes (CON-58). Public hosting/deployment has not been done; PM and QA verify at release. |
 | AC-R.6 | Full team `INTERFACES.md` | No | The in-repo `INTERFACES.md` is an extract of I-8 and I-9 and already carries the I-8 money-name list. The remaining I-1, I-3 and I-7 forms live in the team document, which a reviewer must have to hand. |
 | AC-F10.2 | Final public `README.md` and QA sandbox Set Q | Partial | README quickstart is present (CON-57); the QA sandbox still needs to be available, blocked by CON-62 (T-043, Set Q). CON-56 is Set T (T-054), not this sandbox. |
 
@@ -123,9 +123,11 @@ but step 2 needs the team copy of D-PM-02 and the sign-off below remains a relea
 7. From the documentation index, follow every link in the set above.
    **Pass:** every page in steps 1 to 6 is reachable from the index and no link is dead.
 
-**Cannot run yet:** the user documentation set does not exist in this checkout, and the four exact
-forms in step 4 cannot be judged without the full team `INTERFACES.md`. The pages and that document
-must exist before this section is meaningful.
+**Still release-time:** the source user documentation set now exists under `docs/user/` (CON-58)
+and builds with MkDocs, so steps 1, 2, 3, 5, 6 and 7 can be checked against it once a public site
+is hosted or the release candidate is inspected. Step 4's exact forms still need the full team
+`INTERFACES.md` v1.0, which is held outside this repository. PM and QA carry the release-time
+sign-off.
 
 <a id="manual_ac_f10_2_readme_only_setup"></a>
 ## AC-F10.2: README-only setup
