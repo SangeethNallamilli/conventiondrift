@@ -19,6 +19,7 @@ on:
       - "tests/conftest.py"
       - "tools/**"
       - "pyproject.toml"
+      - "setup.py"
       - "requirements/**"
       # The job's own files, so a change to the bench job is benched too.
       - ".github/workflows/bench.yml"

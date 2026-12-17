@@ -138,6 +138,8 @@ def build_artifacts(root: Path, tmp_path: Path) -> tuple[Path, Path]:
             "*.egg-info",
             "__pycache__",
             "*.pyc",
+            "*.so",
+            "*.pyd",
             ".pytest_cache",
             ".mypy_cache",
             ".ruff_cache",
@@ -219,8 +221,16 @@ def action_tree(root: Path = REPO_ROOT) -> dict[str, bytes]:
             files[entry] = path.read_bytes()
             continue
         for file in sorted(path.rglob("*")):
-            if file.is_file() and "__pycache__" not in file.parts:
-                files[file.relative_to(root).as_posix()] = file.read_bytes()
+            if not file.is_file():
+                continue
+            parts = file.parts
+            if (
+                "__pycache__" in parts
+                or any(part.endswith(".egg-info") for part in parts)
+                or file.suffix in {".pyc", ".pyo", ".so", ".pyd"}
+            ):
+                continue
+            files[file.relative_to(root).as_posix()] = file.read_bytes()
     return files
 
 

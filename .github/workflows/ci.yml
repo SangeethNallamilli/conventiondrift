@@ -954,6 +954,83 @@ jobs:
       - name: python -m build --no-isolation
         run: python -m build --no-isolation
 
+  native-build:
+    name: native-build (${{ matrix.os }}, ${{ matrix.python-version }})
+    needs: [lockfile]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install hash-pinned pip, then the build lock
+        run: |
+          python scripts/ci/install_pinned_pip.py
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt
+      - name: Verify source-install fallback without a C compiler
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+        run: |
+          rm -rf "${RUNNER_TEMP}/fallback-dist"
+          mkdir -p "${RUNNER_TEMP}/fallback-dist"
+          CC=/nonexistent/cc CXX=/nonexistent/cxx python -m pip wheel --no-deps --no-build-isolation --no-index --wheel-dir "${RUNNER_TEMP}/fallback-dist" .
+          python - <<'PY'
+          import glob, os, subprocess, sys, tempfile, zipfile
+          wheels = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "fallback-dist", "conventiondrift-*.whl"))
+          assert len(wheels) == 1, wheels
+          names = zipfile.ZipFile(wheels[0]).namelist()
+          compiled = [n for n in names if "_native_walk." in n and n.endswith((".so", ".pyd"))]
+          assert not compiled, f"compiler-less wheel carried a binary: {compiled}"
+          with tempfile.TemporaryDirectory() as extracted:
+              with zipfile.ZipFile(wheels[0]) as archive:
+                  archive.extractall(extracted)
+              code = (
+                  "import sys; sys.path.insert(0, sys.argv[1]); "
+                  "from conventiondrift.checkers import walk; "
+                  "assert walk.NATIVE_WALK_AVAILABLE is False; "
+                  "from conventiondrift.checkers.walk import FileJob, Walker; "
+                  "outcome = Walker([]).walk(FileJob('a.py', b'x = 1\\n', False, False)); "
+                  "assert outcome.nodes == 5, outcome; print('fallback import ok')"
+              )
+              done = subprocess.run([sys.executable, "-I", "-c", code, extracted], capture_output=True, text=True)
+              assert done.returncode == 0, done.stderr
+          print("fallback wheel has no native binary and runs pure Python:", wheels[0])
+          PY
+      - name: Install the package from source with the optional native walker
+        run: |
+          rm -rf build
+          python -m pip install --no-deps --no-build-isolation -e .
+      - name: Verify the native AST walker compiled and matches the Python fallback
+        run: |
+          python - <<'PY'
+          import ast
+          from conventiondrift.checkers import walk
+          from conventiondrift.checkers.walk import FileJob, Walker
+          assert walk.NATIVE_WALK_AVAILABLE, "native extension did not build"
+          source = b"import os\nprint(1)\nif __name__ == '__main__':\n    print(2)\n"
+          job = FileJob("a.py", source, False, False)
+          native = Walker([]).walk(job)
+          assert native.nodes == sum(1 for _ in ast.walk(ast.parse(source)))
+          saved = walk._native_walk
+          walk._native_walk = None
+          pure = Walker([]).walk(job)
+          walk._native_walk = saved
+          assert native == pure, (native, pure)
+          print("native walker ok:", native.nodes, "nodes")
+          PY
+
   vendor-network:
     name: vendor-network
     needs: [lockfile]
@@ -1791,7 +1868,7 @@ jobs:
     # budgeted step intervals across the fast jobs. Slow lanes (test, test-macos,
     # git-minimum) are deliberately outside this budget.
     if: always() && !cancelled()
-    needs: [pin-lint, lockfile, lint, types, build, vendor-network, secret-scan, dependency-scan, dco, action-e2e, action-runner-matrix, action-runner-matrix-verify]
+    needs: [pin-lint, lockfile, lint, types, build, native-build, vendor-network, secret-scan, dependency-scan, dco, action-e2e, action-runner-matrix, action-runner-matrix-verify]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1847,6 +1924,7 @@ jobs:
       - types
       - test
       - build
+      - native-build
       - vendor-network
       - git-minimum
       # mutation is report-only (D-TL-29, TL decision) and runs only on

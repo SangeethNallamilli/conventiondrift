@@ -209,6 +209,22 @@ def test_check_packaging_rejects_shipped_tests_or_testkit(files: dict[str, bytes
     br.check_packaging("synthetic", {"conventiondrift/__init__.py": b"x = 1\n"})
 
 
+def test_wheel_tags_allow_pure_or_current_cpython_native_only() -> None:
+    version, tag = br.wheel_version_and_tag(
+        Path(f"conventiondrift-{br.read_version(REPO_ROOT)}-py3-none-any.whl")
+    )
+    assert version == br.read_version(REPO_ROOT)
+    assert tag == "py3-none-any"
+    assert br._allowed_wheel_tag("py3-none-any")
+    major, minor = sys.version_info[:2]
+    assert br._allowed_wheel_tag(f"cp{major}{minor}-cp{major}{minor}-linux_x86_64")
+    assert br._allowed_wheel_tag(f"cp{major}{minor}-abi3-macosx_11_0_arm64")
+    assert not br._allowed_wheel_tag("py2-none-any")
+    assert not br._allowed_wheel_tag("cp39-cp39-linux_x86_64")
+    with pytest.raises(ValueError, match="unexpected artifact name"):
+        br.wheel_version_and_tag(Path("conventiondrift.whl"))
+
+
 def test_compare_source_trees_reports_missing_extra_and_changed_files() -> None:
     expected = {"conventiondrift/a.py": b"a", "conventiondrift/b.py": b"b"}
     assert br.compare_source_trees("wheel", expected, dict(expected)) == br.tree_hash(expected)
@@ -247,8 +263,11 @@ def test_manifest_writes_checksums_and_manifest(tmp_path: Path) -> None:
     artifacts = manifest["artifacts"]
     assert isinstance(artifacts, list)
     names = [item["name"] for item in artifacts if isinstance(item, dict)]
+    built_wheel, built_tag = br.wheel_version_and_tag(out / str(names[0]))
+    assert built_wheel == version
+    assert built_tag == "py3-none-any" or br._allowed_wheel_tag(built_tag)
     assert names == [
-        f"conventiondrift-{version}-py3-none-any.whl",
+        str(names[0]),
         f"conventiondrift-{version}.tar.gz",
         f"conventiondrift-action-{version}.zip",
     ]
@@ -280,8 +299,10 @@ def built_dist(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
 
 
 def _artifact_paths(out: Path, version: str) -> tuple[Path, Path, Path]:
+    wheels = sorted(out.glob(f"conventiondrift-{version}-*.whl"))
+    assert len(wheels) == 1, f"expected one built wheel, found {wheels}"
     return (
-        out / f"conventiondrift-{version}-py3-none-any.whl",
+        wheels[0],
         out / f"conventiondrift-{version}.tar.gz",
         out / f"conventiondrift-action-{version}.zip",
     )
@@ -363,6 +384,25 @@ def test_build_release_rejects_extra_top_level_wheel_files(
     variant.mkdir()
     tampered = variant / wheel.name
     _rewrite_zip(wheel, tampered, extra={extra_name: b"raise SystemExit(1)\n"})
+    with pytest.raises(ValueError, match="unexpected files"):
+        br.verify_artifacts(
+            tampered, sdist, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+        )
+
+
+def test_build_release_rejects_unlisted_compiled_wheel_member(
+    built_dist: tuple[Path, str], tmp_path: Path
+) -> None:
+    out, version = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    variant = tmp_path / "extra-so"
+    variant.mkdir()
+    tampered = variant / wheel.name
+    _rewrite_zip(
+        wheel,
+        tampered,
+        extra={"conventiondrift/other.cpython-311-darwin.so": b"not allowed"},
+    )
     with pytest.raises(ValueError, match="unexpected files"):
         br.verify_artifacts(
             tampered, sdist, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)

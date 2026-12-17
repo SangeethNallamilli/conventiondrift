@@ -2,8 +2,8 @@
 """Enforce the CON-16 fast-stage wall-clock budget on budgeted command work (CON-95).
 
 The fast stage is the first signal a pull request gets: pin-lint, lockfile, lint, types,
-build, vendor-network, secret-scan, dependency-scan, dco, action-e2e, action-runner-matrix
-and action-runner-matrix-verify. Each fast job must spend at most
+build, native-build, vendor-network, secret-scan, dependency-scan, dco, action-e2e,
+action-runner-matrix and action-runner-matrix-verify. Each fast job must spend at most
 :data:`DEFAULT_BUDGET_SECONDS` executing its budgeted work commands,
 and the stage's budgeted work intervals together must not cover more than that budget.
 
@@ -49,6 +49,7 @@ FAST_STAGE_JOBS: Final = frozenset(
         "lint",
         "types",
         "build",
+        "native-build",
         "vendor-network",
         "secret-scan",
         "dependency-scan",
