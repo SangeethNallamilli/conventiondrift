@@ -168,7 +168,7 @@ expected check result.
 | ci-demo PR 'dependency pin control' | [`ci-demo/dependency-pin-control` (#236)](https://github.com/SangeethNallamilli/conventiondrift/pull/236) | `ci-demo-control`, `do-not-merge` | all required checks pass | Appends a comment-only line to `requirements/mutation.in`; the compiled lock stays identical, so `lockfile` passes. |
 | ci-demo PR 'DCO' | [`ci-demo/dco` (#237)](https://github.com/SangeethNallamilli/conventiondrift/pull/237) | `ci-demo`, `do-not-merge` | `dco` fails; required `ci` fails | Adds `ci-demo/dco.txt` in a commit with no `Signed-off-by:` trailer; `scripts/ci/check_dco.py` rejects the PR commit range. |
 | ci-demo PR 'DCO control' | [`ci-demo/dco-control` (#238)](https://github.com/SangeethNallamilli/conventiondrift/pull/238) | `ci-demo-control`, `do-not-merge` | all required checks pass | Adds the same `ci-demo/dco.txt` in a commit carrying `Signed-off-by:`. |
-| ci-demo PR 'benchmark slowdown' | existing T-N2.3 / CON-60 branch, supplied with `--benchmark-branch` | `ci-demo`, `do-not-merge` | `bench` regression gate fails (the bench workflow is non-blocking until RD promotes it after 5 green hosted runs; required `ci` is unaffected) | The deliberate production-code slowdown branch authored by T-N2.3/CON-60, measured by T-039 against the last 5 successful main-run medians. T-037 authors no code on that branch; it only opens and labels the standing PR. |
+| ci-demo PR 'benchmark slowdown' | [PR #244](https://github.com/SangeethNallamilli/conventiondrift/pull/244) from branch `t-n2.3/benchmark-slowdown` at exact head `3a38ea79c59495ac2157425caa0218aa7da99b63` (title: "ci-demo: benchmark slowdown (expected bench regression failure, DO NOT MERGE)") | `ci-demo`, `do-not-merge` | `bench` regression gate is expected to fail once a main baseline exists (the bench workflow is non-blocking until RD promotes it after 5 green hosted runs; required `ci` is unaffected) | The deliberate production-code slowdown branch authored by T-N2.3/CON-60, measured by T-039 against the last 5 successful main-run medians. T-037 authors no code on that branch; it only opens and labels the standing PR. PR #244 is OPEN and must never be merged; its first bench run failed closed on an insufficient baseline, so the slowdown regression is not yet demonstrated. |
 
 The controls differ from their failing peers in exactly one property (pin vs unpinned, comment
 vs dependency, signed vs unsigned), so a green control next to a red demo shows the gate is
@@ -188,7 +188,7 @@ python3 scripts/ci/demo_prs.py --apply \
   --author-email "355671903+SangeethNallamilli@users.noreply.github.com"
 ```
 
-Add `--benchmark-branch <branch>` once T-N2.3/CON-60 has pushed the slowdown branch. The script:
+The T-N2.3/CON-60 benchmark branch is `t-n2.3/benchmark-slowdown`; passing `--benchmark-branch t-n2.3/benchmark-slowdown` opened standing PR #244 from that existing branch and left it untouched. The script:
 
 - creates only missing labels (`ci-demo`, `ci-demo-control`, `do-not-merge`), branches and PRs,
   and reads every page of existing labels before deciding which are missing;
@@ -200,12 +200,19 @@ Add `--benchmark-branch <branch>` once T-N2.3/CON-60 has pushed the slowdown bra
   changes only `requirements/mutation.in`, which no PR job installs.
 
 **Current status (2026-12-17):** with approval, `scripts/ci/demo_prs.py --apply` created the
-labels `ci-demo`, `ci-demo-control`, `do-not-merge` and the six action-pin, dependency-pin and
-DCO demo/control branches and PRs #233-#238 listed above. The benchmark-slowdown demo is still
-pending the T-N2.3/CON-60 slowdown branch; `--apply --benchmark-branch <branch>` will open it
-when that branch exists. Expected check outcomes must be recorded from fresh runs on each PR's
-exact head (and run IDs added here) before the demo evidence is marked complete; the first runs
-below were later cancelled.
+labels `ci-demo`, `ci-demo-control`, `do-not-merge`, the six action-pin, dependency-pin and
+DCO demo/control branches and PRs #233-#238 listed above, and the benchmark-slowdown standing
+PR #244. PR #244 is OPEN and must never be merged; its title is "ci-demo: benchmark slowdown
+(expected bench regression failure, DO NOT MERGE)", it comes from branch
+`t-n2.3/benchmark-slowdown` at exact head `3a38ea79c59495ac2157425caa0218aa7da99b63`, and it
+carries labels `ci-demo` and `do-not-merge`. On that exact head, required CI run
+`50105060547` completed successfully. Bench run `50105060260` completed with failure but did
+not complete the regression comparison: the baseline resolver reported 0 usable successful
+main runs (needs 5) and the pytest timing run was canceled, so the deliberate slowdown is not
+yet demonstrated by a completed hosted regression run. A baseline of 5 successful main bench
+runs remains pending. Expected check outcomes must be recorded from fresh runs on each PR's
+exact head (and run IDs added here) before the demo evidence is marked complete; the earlier
+runs below were later cancelled.
 
 **Gate bug found by the action-pin demo:** PR #233's first `pin-lint` run passed because
 `scripts/ci/check_action_pins.py` matched `uses:` only at the start of a line and skipped the
@@ -228,7 +235,12 @@ PR on its exact head and replace these run IDs with the fresh runs.
 | ci-demo PR 'action pin control' (#234) | `pin-lint` | pass (expected); aggregate `ci` not green | [49978959989](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978959989) |
 | ci-demo PR 'action pin' (#233) | `pin-lint` | passed on the first run **before** this gate fix; cancelled; rerun expected to fail | [49978945761](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978945761) |
 
-The benchmark-slowdown demo has no run yet (pending T-N2.3/CON-60).
+**Benchmark-slowdown PR #244 run observations (2026-12-17, exact head `3a38ea79c59495ac2157425caa0218aa7da99b63`):**
+
+| Demo / PR | Workflow run | Result | What it showed |
+|---|---|---|---|
+| ci-demo PR 'benchmark slowdown' (#244) | required CI [50105060547](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/50105060547) | **success** | required `ci` and `dco` passed; expected because the `bench` workflow is non-blocking |
+| ci-demo PR 'benchmark slowdown' (#244) | bench [50105060260](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/50105060260) | **failure, not the regression comparison** | baseline resolver reported 0 usable successful main runs (needs 5) and the pytest timing run was canceled; the deliberate slowdown is not yet demonstrated by a completed hosted regression run, and the 5-run main baseline remains pending |
 
 ### What to check after creation
 
@@ -240,3 +252,6 @@ the release/demo log:
 - DCO: `dco` red on `ci-demo/dco`, green on the control;
 - benchmark slowdown: B10k/B500 run on the PR and the N2.3 regression gate reports the
   deliberate slowdown on `bench` (a required `ci` failure only after RD promotes bench).
+  PR #244's required CI passed, but its bench run failed closed because there were 0 usable
+  main baseline runs (needs 5) and the timing run was canceled, so the slowdown regression
+  still awaits 5 successful main bench runs.
