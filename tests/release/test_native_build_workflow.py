@@ -41,6 +41,8 @@ def test_native_build_compiles_on_all_supported_os_and_python_versions() -> None
     assert "NATIVE_REPORT_AVAILABLE" in run_text
     assert "walk._native_walk = None" in run_text
     assert "native report ok" in run_text
+    assert "render_support" not in run_text
+    assert "TrustedSiteResults" in run_text
     assert "native-build" in jobs["ci"]["needs"]
     assert "native-build" in jobs["fast-stage-budget"]["needs"]
 

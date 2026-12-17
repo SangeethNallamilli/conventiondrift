@@ -1038,14 +1038,113 @@ jobs:
           print("native walker ok:", native.nodes, "nodes")
           PY
           python - <<'PY'
-          import sys
-          sys.path.insert(0, "tests/unit")
-          from conventiondrift.model import TrustedSiteResults
+          from conventiondrift.model import (
+              CheckerPolicy,
+              Counts,
+              InstructionFile,
+              Policy,
+              ReportCounts,
+              Result,
+              Rule,
+              RuleMatch,
+              RuleResult,
+              SideResult,
+              Site,
+              SiteResult,
+              Suggestion,
+              Thresholds,
+              TrustedSiteResults,
+              Verdict,
+              Window,
+          )
           from conventiondrift.render import jsonreport
-          from render_support import item, result, side, site
+
           assert jsonreport.NATIVE_REPORT_AVAILABLE, "native report extension did not build"
-          rows = TrustedSiteResults([site("src/a.py", 1, 0, "requests", follows=True)])
-          res = result([item(head=side(1, 1, sites=rows))])
+          checkers = {
+              cid: CheckerPolicy(True, ())
+              for cid in (
+                  "logging",
+                  "http-client",
+                  "test-framework",
+                  "money",
+                  "string-format",
+                  "exceptions",
+                  "type-hints",
+                  "package-manager",
+              )
+          }
+          policy = Policy(
+              effective_fail_on="none",
+              gated=False,
+              source="base",
+              history_days=90,
+              thresholds=Thresholds(80, 20, 20, 50, 70, 5),
+              excludes=(),
+              max_file_bytes=1048576,
+              checkers=checkers,
+              ignores=(),
+              markers={},
+              paths=None,
+              comment=True,
+              sarif=True,
+              after_merge_notes=(),
+              notes=(),
+          )
+          rule = Rule(
+              id="AGENTS.md:9",
+              file="AGENTS.md",
+              line=9,
+              also_at=(),
+              text="Use requests for HTTP calls",
+              normalized_text="use requests for http calls",
+              checker="http-client",
+              match=RuleMatch(frozenset({"requests"}), frozenset(), 1),
+              scope_dir="",
+              ignored=False,
+              disabled=False,
+          )
+          rows = TrustedSiteResults(
+              [SiteResult(Site("src/a.py", 1, 0, "requests"), follows=True, recent=False)]
+          )
+          head = SideResult(
+              verdict=Verdict.STALE,
+              sites=rows,
+              overall=Counts(1, 0, 1),
+              recent=None,
+              recent_unavailable_reason="no history",
+          )
+          res = Result(
+              mode="compare",
+              base_sha="a" * 40,
+              head_sha="b" * 40,
+              head_only_reason=None,
+              window=Window(end=None, days=90, available=False, unavailable_reason="no history"),
+              policy=policy,
+              instruction_files=(InstructionFile("AGENTS.md", b"# r\n", "", False),),
+              skipped_files=(),
+              rule_results=(
+                  RuleResult(
+                      rule_id=rule.id,
+                      base_rule=None,
+                      head_rule=rule,
+                      base=None,
+                      head=head,
+                      conflict_with=(),
+                      conflict_with_total=0,
+                      conflict_incomplete=False,
+                      case="made-stale-by-code",
+                      causing_files=(),
+                      suggestion=Suggestion("none", None, (), None),
+                  ),
+              ),
+              conflicts=(),
+              unattached_markers=(),
+              internal_errors=(),
+              counts=ReportCounts(0, 0, 0, 0, 0, 0),
+              notes=(),
+              analyzer_python="3.12.7",
+              recognized_rule_files=("AGENTS.md",),
+          )
           chunks: list[bytes] = []
           jsonreport.write_report_json(res, chunks.append)
           expected = jsonreport.render_json(res).encode("utf-8")
