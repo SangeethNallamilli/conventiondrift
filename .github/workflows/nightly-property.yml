@@ -5,7 +5,7 @@
 # with a seed this run has never used.
 #
 # What it explores: tests/property plus every unit test file that imports
-# hypothesis, offline, without coverage, on two Python versions.
+# hypothesis, offline, without coverage, on Python 3.11, 3.14 and 3.15.
 #
 # Reproducing a red run locally: the seed is printed in the step log, the job
 # summary and a ::notice annotation, and the "Property suites" step prints the
@@ -70,13 +70,15 @@ jobs:
   property:
     name: property (py${{ matrix.python-version }}, random seed)
     # Cost choice: 3.11 is what every PR gates on (the supported floor), and
-    # 3.14 is the newest stable interpreter on GitHub runners. 3.12 and 3.13
-    # do not exercise any distinct hypothesis code path, so they are left out
-    # to keep this lane at two runners instead of five.
+    # 3.14 and 3.15 are the newest stable interpreters on GitHub runners.
+    # 3.12 and 3.13 do not exercise any distinct hypothesis code path, so they
+    # are left out to keep this lane at three runners instead of five.
     #
-    # 3.15 is excluded on purpose: hypothesis cannot import on 3.15.0a8
-    # (CON-94), so that leg would fail for a reason unrelated to the property
-    # suites. Add "3.15" to the matrix when CON-94 closes.
+    # 3.15 was excluded while GitHub's 3.15 toolcache was the pre-release
+    # 3.15.0a8, where hypothesis 6.170.15 failed to import with SystemError
+    # "module hypothesis._native uses unknown slot ID 85" (CON-94). GitHub's
+    # 3.15 now resolves to stable 3.15.2, where the pinned hypothesis 6.170.15
+    # imports cleanly and the property selection passes, so 3.15 stays in.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -84,7 +86,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.14"]
+        python-version: ["3.11", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
