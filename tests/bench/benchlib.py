@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -130,6 +131,61 @@ def regression_verdict(pr_runs: list[float], main_runs: list[float]) -> tuple[bo
     ratio = pr / base if base > 0 else float("inf")
     ok = ratio <= REGRESSION_LIMIT
     return ok, f"PR median {pr:.3f}s vs main median {base:.3f}s: {ratio:.3f}x (limit 1.20x)"
+
+
+BASELINE_SCHEMA = "conventiondrift-bench-baseline/1"
+
+
+class BaselineError(ValueError):
+    """The T-039 main-branch baseline is missing, not ready, or malformed."""
+
+
+def baseline_medians(doc: object, profile: str) -> list[float]:
+    """Return the >=5 positive main-run medians for `profile` from a baseline JSON doc.
+
+    Accepts the T-039 document written by scripts/ci/bench_baseline.py (schema
+    ``conventiondrift-bench-baseline/1``) and the original minimal hook shape
+    ``{"b10k": [5 main medians], "b500": [...]}``.
+    """
+    if not isinstance(doc, dict):
+        raise BaselineError("main-branch baseline is not a JSON object")
+    if doc.get("schema") == BASELINE_SCHEMA and doc.get("status") != "ready":
+        provenance = doc.get("provenance")
+        reason = provenance.get("reason") if isinstance(provenance, dict) else None
+        raise BaselineError(
+            f"main-branch baseline is not ready: {reason or doc.get('status') or 'no status'}"
+        )
+    raw = doc.get(profile)
+    if not isinstance(raw, list) or len(raw) < RUNS:
+        raise BaselineError(
+            f"baseline profile {profile!r} must hold at least {RUNS} main-run medians"
+        )
+    values: list[float] = []
+    for value in raw:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            or float(value) <= 0
+        ):
+            raise BaselineError(
+                f"baseline profile {profile!r} medians must be positive finite numbers"
+            )
+        values.append(float(value))
+    return values
+
+
+def load_baseline(path: Path, profile: str) -> list[float]:
+    """Read and validate a baseline file for `profile` (fail closed with BaselineError)."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BaselineError(f"cannot read main-branch baseline {path}: {exc}") from exc
+    try:
+        doc = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise BaselineError(f"main-branch baseline {path} is not valid JSON: {exc}") from exc
+    return baseline_medians(doc, profile)
 
 
 # ---------------------------------------------------------------------- repo provisioning
@@ -296,7 +352,13 @@ def probe_cli(workdir: Path) -> str | None:
 
 
 def write_results(profile: str, head_ref: str, manifest: dict, runs: list[Run]) -> None:
-    """Results for the T-039 regression job, with the seed and script hash (TEST-STRATEGY §4)."""
+    """Results for the T-039 regression job, with seed, script hash and benchmarked commit.
+
+    ``benchmarked_commit`` comes from ``CD_BENCH_COMMIT``, which the bench workflow sets to
+    ``git rev-parse HEAD`` after checkout. That is the commit actually measured: on the
+    schedule run the workflow's head_branch/head_sha are main while the checkout is
+    release/develop, so provenance must record the checkout separately from the run head.
+    """
     dest = os.environ.get("CD_BENCH_RESULTS")
     if not dest:
         return
@@ -306,6 +368,7 @@ def write_results(profile: str, head_ref: str, manifest: dict, runs: list[Run]) 
         "head_ref": head_ref,
         "seed": manifest["seed"],
         "script_sha256": manifest["script_sha256"],
+        "benchmarked_commit": os.environ.get("CD_BENCH_COMMIT", ""),
         "refs": manifest["composition"]["refs"],
         "wall_s": [round(r.wall_s, 3) for r in runs],
         "median_s": round(statistics.median(r.wall_s for r in runs), 3),

@@ -23,6 +23,7 @@ on:
       # The job's own files, so a change to the bench job is benched too.
       - ".github/workflows/bench.yml"
       - "scripts/ci/run_bench.py"
+      - "scripts/ci/bench_baseline.py"
   push:
     branches: [release/develop]
   schedule:
@@ -64,20 +65,32 @@ env:
 
 jobs:
   bench:
-    # scripts/ci/run_bench.py runs the A-3 #7 near-cap bench with CD_BENCH=1
-    # and CD_BENCH_REQUIRE=1. It fails the job if no test runs or any test
-    # skips (D-TL-78 #4). A set whose only problem is exactly one run over
-    # the ceiling (1.60x its same-run baseline, 10 s absolute guard) is re-run
-    # once by itself and every run must pass; any
-    # other failure, or a set over again, fails the job (D-TL-80 #2,
-    # D-TL-87 #2). test_benchmarks.py is added after T-031, T-033 and the
-    # T-039 baseline land (D-TL-87 #1).
+    # scripts/ci/run_bench.py runs the A-3 #7 near-cap bench, the AC-N2.x CLI
+    # benchmarks (tests/bench/test_benchmarks.py), and the AC-N2.3 regression
+    # gate with CD_BENCH=1 and CD_BENCH_REQUIRE=1 (T-039). It fails the job if
+    # no test runs or any test skips (D-TL-78 #4). A near-cap set whose only
+    # problem is exactly one run over the ceiling (1.60x its same-run baseline,
+    # 10 s absolute guard) is re-run once by itself and every run must pass;
+    # any other failure, a near-cap set over again, or any CLI benchmark or
+    # regression failure fails the job (D-TL-80 #2, D-TL-87 #2, T-039).
+    # On pull_request, scripts/ci/bench_baseline.py resolves CD_BENCH_BASELINE
+    # from the last 5 successful main-branch bench runs' artifacts (read-only).
+    # Non-PR runs record artifacts only, without the regression gate. Main
+    # schedule and main workflow_dispatch runs are the baseline history the
+    # resolver reads; push runs on release/develop also record artifacts but
+    # are never baseline candidates (head_branch is not main; the resolver
+    # filters to main schedule/dispatch). Schedule checks out release/develop,
+    # so each result records CD_BENCH_COMMIT (the actual checkout SHA) and
+    # the resolver keeps it separate from the workflow run's main head_sha.
     name: bench
     # Pinned to ubuntu-24.04 for timing stability across runs (TE N4).
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
+      # Read-only: list main-branch bench runs and download their artifacts
+      # for the baseline. No write scope is granted to this workflow.
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,6 +98,8 @@ jobs:
           # The nightly benches release/develop; every other event uses the
           # default ref for that event.
           ref: ${{ github.event_name == 'schedule' && 'release/develop' || '' }}
+      - name: Record the benchmarked checkout commit for T-039 provenance
+        run: echo "CD_BENCH_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       # No cache: the bench runs from a clean install on a fresh runner.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -102,7 +117,26 @@ jobs:
           nproc
           git --version
           git rev-parse HEAD
+      - name: Resolve main-branch baseline from the last 5 successful main runs (T-039)
+        if: github.event_name == 'pull_request'
+        env:
+          # Used only by scripts/ci/bench_baseline.py to read runs/artifacts.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/ci/bench_baseline.py resolve \
+            --repo "${GITHUB_REPOSITORY}" \
+            --workflow bench.yml \
+            --branch main \
+            --output "${RUNNER_TEMP}/bench/baseline.json" \
+            --allow-insufficient
       - name: Benchmarks (fail on any skip; one re-run per set, D-TL-80)
+        env:
+          # PRs compare against main-run artifacts. Main schedule/dispatch
+          # runs record artifacts that become main's baseline history; push
+          # runs on release/develop record artifacts only and are not baseline
+          # candidates (T-039).
+          CD_BENCH_BASELINE: ${{ github.event_name == 'pull_request' && format('{0}/bench/baseline.json', runner.temp) || '' }}
+          CD_BENCH_RECORD_ONLY: ${{ github.event_name != 'pull_request' && '1' || '0' }}
         run: python scripts/ci/run_bench.py "${RUNNER_TEMP}/bench"
       - name: Upload bench results and JUnit reports (TE N1)
         if: always()
@@ -110,6 +144,7 @@ jobs:
         with:
           name: bench-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
+            ${{ runner.temp }}/bench/baseline.json
             ${{ runner.temp }}/bench/junit-*.xml
             ${{ runner.temp }}/bench/results-*
           retention-days: 14
