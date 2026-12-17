@@ -248,8 +248,10 @@ does not change any budget, tolerance, hard limit or threshold.
   empty recent maps, duplicate/empty sides, 64-bit boundary and >64-bit integers,
   bool/None/float/NaN/string positions, option `null`, nested fallback rows, writer errors,
   16,384-row chunk boundaries and a fresh-process blocked-import fallback. A
-  `@pytest.mark.timing` focused benchmark checks native compact rows are faster than the
-  Python writer.
+  `@pytest.mark.timing` focused benchmark warms both writers and compares the best of three
+  interleaved process CPU-time runs over 500,000 compact rows, requiring the native writer
+  to be at least 5% faster than the Python fallback without counting time descheduled by a
+  loaded runner; byte-parity and chunk checks are deterministic and unmarked.
 - **Local measurements (same shared M1 Max host, Python 3.11.7; paired same-host runs on
   seeded `b10k` `bench-pr` CLI with JSON `--output`; directional, not hosted evidence):**
   - Full CLI report stage: **1.344 s** native vs **3.472 s** pure Python (2.58x, 2.128 s
