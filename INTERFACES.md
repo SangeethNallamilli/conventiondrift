@@ -3,6 +3,9 @@
 **Owner:** the team (Architect / Technical Lead). **Source:** team `INTERFACES.md` **v1.0, 2026-11-12**.
 **Status:** in-repo extract of I-8 and I-9; the source document is still the authority.
 
+**Authoritative I-4:** the locked exit-status contract (exit statuses 0 to 4) lives in the team's
+`INTERFACES.md` **v1.0, 2026-11-12**, owned by the Architect / Technical Lead. It is held outside this repository and is not vendored here; this extract does not restate I-4. `docs/TRACEABILITY.md` §2.1 is the in-repo evidence map for the I-4 contract rows (CON-99).
+
 This file carries the **I-8 money-name list** and the **I-9 JSON report** section of the team's
 `INTERFACES.md`, because both are contracts this repository's code is reviewed against. The rest of
 that document (I-1 to I-7, I-10 to I-14) is a team doc that is not yet in this repository, as

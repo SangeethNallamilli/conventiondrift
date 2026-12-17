@@ -14,11 +14,19 @@ I-4 says:
     usage error"; the synopsis also fixes the `--format` values and `--history-days N`.
   * On a usage error stdout stays empty, stderr gets the usage line then one line
     `conventiondrift: error: <message>`, and no file is written (`--stats-out` included).
+  * Exit 3 is an internal error: the CLI writes its internal-error line to stderr and
+    exits 3 by default. `--allow-internal-errors` restores exit 0 only under `fail-on:
+    none`, with the internal-error report still written; gating modes still exit 3.
+    An internal error beats exit 1 when findings would also fail the gate (CON-78, CON-99).
 
 Both invocations deliberately exercise the *installed* distribution: `_clean_env` strips
 inherited ``PYTHON*`` and does not re-pin ``PYTHONPATH``, because the console-script
 contract is about what the wheel installs. Behaviour tests that must run the checkout use
 ``tests/fixtures/clirun.py::clean_env``, which pins ``src``.
+
+The CON-99 components-seam precedence case is the one in-process exception: it drives
+``core.run(entry="cli", components=...)`` so the met finding gate survives the injected
+history fault, then checks that exit 3 wins over the gate's exit 1.
 """
 
 from __future__ import annotations
@@ -36,11 +44,16 @@ from pathlib import Path
 import pytest
 
 import conventiondrift
+from conventiondrift.components import Components
+from conventiondrift.core import run as run_core
+from conventiondrift.errors import ComponentError
+from conventiondrift.pipeline.args import ParsedArgs
 from conventiondrift.render.precedence import (
     ATTRIBUTION,
     INSTRUCTION_FILES,
     PRECEDENCE_SENTENCE,
 )
+from fixtures import builders as fx
 from fixtures.gitrepo import GitRepo, days_before
 
 T = dt.datetime(2026, 12, 4, 12, 0, tzinfo=dt.UTC)
@@ -1615,3 +1628,141 @@ def test_suggest_precedence_usage_error_names_its_own_synopsis(
     lines = proc.stderr.splitlines()
     assert lines[0].startswith("usage: conventiondrift suggest-precedence"), lines
     assert lines[-1].startswith("conventiondrift: error:"), lines
+
+
+# (i) I-4 exit 3 and precedence (CON-99) -------------------------------------------------------
+
+# The CLI's internal-error report is a stderr line per I-14; a real, deterministic internal
+# error comes from --stats-out pointing into a missing directory. The pipeline turns that
+# OSError into ComponentError("stats"), so the real core error path and fallback writer run.
+CLI_INTERNAL_ERROR = (
+    "conventiondrift: internal error in stats: ComponentError: "
+    "this part of the analysis could not finish; details are withheld\n"
+)
+
+
+def _unwritable_stats(tmp_path: Path) -> Path:
+    """A stats path whose parent does not exist, so writing it raises OSError."""
+    path = tmp_path / "missing-stats-parent" / "stats.json"
+    assert not path.parent.exists()
+    return path
+
+
+def test_cli_contract_internal_error_default_exits_3_and_reports(
+    cli: list[str], workdir: Path, tmp_path: Path
+) -> None:
+    """CON-99 / I-4: an internal error exits 3 and the CLI writes its error report on stderr."""
+    stats = _unwritable_stats(tmp_path)
+    proc = _run(
+        cli,
+        ["check", "--repo", str(workdir), "--stats-out", str(stats)],
+        tmp_path,
+        home=tmp_path / "home",
+    )
+    assert proc.returncode == 3, (proc.returncode, proc.stdout, proc.stderr)
+    assert proc.stderr == CLI_INTERNAL_ERROR, proc.stderr
+    assert "Traceback" not in proc.stderr, "an internal error is reported, never traced"
+    assert proc.stdout.startswith("conventiondrift text 1\n"), proc.stdout[:120]
+    assert not stats.exists(), "the unwritable stats file must not appear"
+
+
+def test_cli_contract_internal_error_allow_flag_exits_0_and_keeps_reporting(
+    cli: list[str], workdir: Path, tmp_path: Path
+) -> None:
+    """CON-99 / I-4: --allow-internal-errors changes only exit status, not error reporting."""
+    stats = _unwritable_stats(tmp_path)
+    args = ["check", "--repo", str(workdir), "--stats-out", str(stats)]
+    home = tmp_path / "home"
+    default = _run(cli, args, tmp_path, home=home)
+    allowed = _run(cli, [*args, "--allow-internal-errors"], tmp_path, home=home)
+    assert default.returncode == 3, (default.returncode, default.stdout, default.stderr)
+    assert allowed.returncode == 0, (allowed.returncode, allowed.stdout, allowed.stderr)
+    assert allowed.stderr == default.stderr == CLI_INTERNAL_ERROR
+    assert allowed.stdout == default.stdout, "the report is identical; only the status changes"
+
+
+def test_cli_contract_internal_error_beats_gating_finding_exit_1(
+    cli: list[str], tmp_path: Path
+) -> None:
+    """CON-99 / I-4: CLI subprocess control exits 1; an unwritable stats path exits 3.
+
+    This real-subprocess fault is a core fallback outcome (no met-gate flags), so the actual
+    met-gate precedence is pinned separately by the components-seam test below and by the
+    exit-code/pipeline unit tests cited in IC-I4.14.
+    """
+    fixture = fx.f5_1_requests_to_httpx(tmp_path)
+    assert fixture.pr is not None
+    pr = fixture.pr
+    home = tmp_path / "home"
+    check = [
+        "check",
+        "--repo",
+        str(fixture.repo.path),
+        "--base",
+        pr.base_tip,
+        "--head",
+        pr.head,
+        "--fail-on",
+        "any-stale",
+    ]
+    control = _run(cli, check, tmp_path, home=home)
+    assert control.returncode == 1, (control.returncode, control.stdout, control.stderr)
+    assert control.stderr == ""
+
+    stats = _unwritable_stats(tmp_path)
+    with_fault = _run(cli, [*check, "--stats-out", str(stats)], tmp_path, home=home)
+    with_flag = _run(
+        cli,
+        [*check, "--stats-out", str(stats), "--allow-internal-errors"],
+        tmp_path,
+        home=home,
+    )
+    assert with_fault.returncode == 3, (with_fault.returncode, with_fault.stdout, with_fault.stderr)
+    assert with_flag.returncode == 3, (with_flag.returncode, with_flag.stdout, with_flag.stderr)
+    assert with_fault.stderr == with_flag.stderr == CLI_INTERNAL_ERROR
+    assert with_fault.stdout == with_flag.stdout == control.stdout
+    assert not stats.exists()
+
+
+class _RaisingHistory:
+    """A history component that records a real internal error after the finding gate is met."""
+
+    def recent(self, *args: object, **kwargs: object) -> object:
+        raise ComponentError("history", "history failed")
+
+
+def test_cli_contract_internal_error_beats_met_gate_through_components_seam(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CON-99 / I-4: exit 3 beats exit 1 with the finding gate actually met (components seam).
+
+    The subprocess fallback above shows the CLI's exit-3 path in the wild, but that fallback
+    outcome carries no finding flags. This in-process case keeps the met ``any-stale`` gate
+    from the real AC-F5.1 fixture, injects a failing history component, and proves the
+    production ordering: a met gate alone exits 1, and the added internal error exits 3.
+    Moving the met-gate check ahead of the internal-error check fails this test.
+    """
+    fixture = fx.f5_1_requests_to_httpx(tmp_path)
+    assert fixture.pr is not None
+    parsed = ParsedArgs(
+        command="check",
+        repo=str(fixture.repo.path),
+        base=fixture.pr.base_tip,
+        head=fixture.pr.head,
+        fail_on="any-stale",
+    )
+    control = run_core([], {}, entry="cli", parsed_cli=parsed)
+    capsys.readouterr()
+    assert control == 1, "control: AC-F5.1 with --fail-on any-stale must meet the gate (exit 1)"
+
+    fault = run_core(
+        [],
+        {},
+        entry="cli",
+        parsed_cli=parsed,
+        components=Components(history=_RaisingHistory()),
+    )
+    captured = capsys.readouterr()
+    assert fault == 3, (fault, captured.out, captured.err)
+    assert "internal-error history ComponentError" in captured.out
+    assert "details are withheld" in captured.out

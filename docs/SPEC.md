@@ -506,7 +506,7 @@ The criteria are in §5 (N1–N5). The numbers below are copied from the brief a
 | Accuracy | Stale precision ≥95% on the evaluation set (≥30 real repos + synthetic fixtures); Stale recall ≥70% on synthetic fixtures; published with method | AC-N1.1–N1.5 |
 | Performance | <60 s on a 10,000-file repo; <15 s on a 500-file repo; benchmarks in CI; >20% slowdown fails the build | AC-N2.1–N2.3 |
 | Security | See §9 | AC-N3.1–N3.12 |
-| Reliability | Deterministic; internal errors reported and exit 3 under every `fail-on`, including `none` (CON-78); findings never fail the PR with `fail-on: none` | AC-N4.1–N4.2 |
+| Reliability | Deterministic; internal errors reported and exit 3 under every `fail-on`, including `none` (CON-78; the Action always does, the CLI does by default, and a CLI run with `fail-on: none` can restore exit 0 with `--allow-internal-errors`); findings never fail the PR with `fail-on: none` | AC-N4.1–N4.2 |
 | Compatibility | See §6.1 | AC-N5.1–N5.2 |
 
 ### 6.1 Supported platforms
@@ -612,7 +612,7 @@ The exact flags and exit codes go in INTERFACES.md.
 | REQ-7.6.7 | Job summary full report | AC-F6.9 |
 | REQ-7.6.8 | SARIF 2.1.0 valid and uploadable | AC-F6.10, AC-F6.11 |
 | REQ-7.6.9 | CLI readable report; `--format json`, `--format sarif` | AC-F6.12 |
-| REQ-7.7.1 | `fail-on: none` default, never fails on findings; an internal error exits 3 (CON-78) | AC-F7.1, AC-F7.4 |
+| REQ-7.7.1 | `fail-on: none` default, never fails on findings; an internal error exits 3 (CON-78; the Action always does, the CLI does by default, and a CLI run can restore exit 0 with `--allow-internal-errors`) | AC-F7.1, AC-F7.4 |
 | REQ-7.7.2 | `fail-on: new-stale` | AC-F7.2, AC-F9.15 |
 | REQ-7.7.3 | `fail-on: any-stale` | AC-F7.3 |
 | REQ-7.8.1 | `suggest-precedence` prints sentence, attribution, placement | AC-F8.1 |
@@ -649,7 +649,7 @@ The exact flags and exit codes go in INTERFACES.md.
 | REQ-8.3.11 | Dependencies pinned; third-party actions pinned to SHAs | AC-N3.11 |
 | REQ-8.3.12 | Signed releases with build provenance | AC-N3.12 |
 | REQ-8.4.1 | Same input → same output | AC-N4.1, AC-F2.2 |
-| REQ-8.4.2 | Internal error reported and exits 3 under every `fail-on`, including `none` (CON-78); findings never fail the PR with `fail-on: none` | AC-N4.2, AC-F7.4, AC-N3.15 |
+| REQ-8.4.2 | Internal error reported and exits 3 under every `fail-on`, including `none` (CON-78; the Action always does, the CLI does by default, and a CLI run with `fail-on: none` can restore exit 0 with `--allow-internal-errors`); findings never fail the PR with `fail-on: none` | AC-N4.2, AC-F7.4, AC-N3.15 |
 | REQ-8.5.1 | Action runs on GitHub-hosted Linux runners | AC-N5.1 |
 | REQ-8.5.2 | CLI on supported Python versions, Linux/macOS/Windows | AC-N5.2 |
 | REQ-9.1 | No instruction file | AC-E.1 |
