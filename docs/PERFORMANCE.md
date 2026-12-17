@@ -179,21 +179,33 @@ does not change any budget, tolerance, hard limit or threshold.
   visit order, node counts (`ast.walk` parity), sites, handler failure isolation and `Site`
   defect checks, including >64-bit positive/negative positions and a fresh-process import
   fallback.
-- **Build/packaging:** `setup.py` declares `Extension("conventiondrift._native_walk", ...,
-  optional=True)`; `pyproject.toml` ships `_native_walk.c` and `_native_walk.pyi` as package
-  data (so the C source remains in the byte-identical `src/` payload of wheel, sdist and
-  Action archive). With a C compiler, `pip install .` / `pip install -e .` and wheels build
-  the platform-tagged extension (`cpXY-cpXY-<platform>`). If no compiler is available or
-  compilation fails, setuptools treats the extension as optional and the install still
-  succeeds with the pure-Python fallback; a wheel built without a compiler carries no
-  compiled `_native_walk` member. `.github/workflows/ci.yml` adds a `native-build` matrix for
-  Linux, macOS and Windows on Python 3.11-3.15 that compiles the extension, verifies native
-  vs fallback parity, and checks the compiler-unavailable wheel on Ubuntu 3.11. `bench.yml`
-  installs the package from source (`pip install -e .`), so its CLI benchmark exercises the
-  extension when the runner compiler is present. `scripts/ci/build_release.py` and the
-  release tests allowlist only `conventiondrift/_native_walk<extension-suffix>` as an
-  optional wheel binary; all other compiled/vendored files remain forbidden and the
+- **Build/packaging:** `setup.py` declares both native extensions as optional and
+  stable-ABI (`Py_LIMITED_API=0x030B0000`, `py_limited_api=True`, `cp311-abi3-<platform>`
+  wheels); `pyproject.toml` ships their `.c`/`.pyi` sources as package data (so the C source
+  remains in the byte-identical `src/` payload of wheel, sdist and Action archive). If no
+  compiler is available or compilation fails, setuptools treats the extensions as optional
+  and still installs the pure-Python fallback; a wheel built without a compiler carries no
+  compiled native member. `.github/workflows/ci.yml` has a `native-build` matrix for Linux,
+  macOS and Windows on Python 3.11-3.15 that compiles the extensions, verifies native vs
+  fallback parity plus the `-abi3-` wheel tag/names, and checks the compiler-unavailable
+  wheel on Ubuntu 3.11. `bench.yml` installs the package from source (`pip install -e .`),
+  so its CLI benchmark exercises the extensions when the runner compiler is present.
+  `scripts/ci/build_release.py` and the release tests allowlist only the two native modules
+  as optional wheel binaries; all other compiled/vendored files remain forbidden and the
   vendored PyYAML stays pure-Python.
+- **Action native delivery (Slice 2C):** `entry/cd_action.py` resolves the current 64-bit
+  OS/architecture tag and appends `<action-root>/native/<platform-tag>/` to
+  `conventiondrift.__path__` only when that directory and both expected stable-ABI files
+  are real, non-symlink entries inside the resolved Action root (no unexpected members).
+  Missing, unsupported, incomplete or symlinked native layouts fall back to pure Python;
+  `action.yml` stays unchanged and never runs pip/build/setup. The release workflow has a
+  six-platform `native` matrix (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`,
+  `macos-arm64`, `windows-x86_64`, `windows-arm64`) running
+  `scripts/ci/build_release.py stage-native`; the build job downloads those artifacts and
+  injects them into the Action archive under `native/<platform-tag>/` outside `src/`, so
+  `src/` hash parity stays intact. Archive verification allowlists the exact native member
+  set and records their hashes in `release-manifest.json`. No hosted Action benchmark has
+  yet exercised the released archive; existing hosted bench runs measure the installed CLI.
 - **Local measurements (same shared M1 Max host, Python 3.11.7; load varies, so pairs are
   directional, not hosted evidence):**
   - 160 B10k Python files (692,462 AST nodes, 60,212 sites, all non-experimental AST
@@ -220,14 +232,14 @@ does not change any budget, tolerance, hard limit or threshold.
   and remaining Slice 2 work continues, with budgets/tolerances unchanged. The walker cannot
   reduce the Python parser cost: on the hosted slow host, E.12 `base-analyze` was already
   parse-bound and a C walker alone is not expected to bring 13.806-23.910 s under the 6.25 s
-  tolerance (a full native parser would be required). Also, the composite GitHub Action
-  downloads the action repository at
-  the pinned ref and `entry/cd_action.py` imports only `<action_path>/src`; T-030 forbids
-  `pip`/build/setup steps in `action.yml`, so a `uses:` Action run has no compiled extension
-  unless the Action/release packaging is redesigned, and uses the pure-Python fallback. The
-  hosted `bench.yml` and installed-CLI paths do compile and use the extension. This
-  limitation remains reported to Manager; no threshold, tolerance, budget or retry rule was
-  changed.
+  tolerance (a full native parser would be required). Slice 2C now adds prebuilt
+  stable-ABI binaries to the release Action archive under `native/<platform-tag>/` outside
+  `src/`, and `entry/cd_action.py` validates that real non-symlink directory and appends it
+  to `conventiondrift.__path__` before `action.main()`; `action.yml` remains the unchanged
+  no-build contract and unsupported/invalid layouts keep the pure-Python fallback. Hosted
+  Action-archive performance evidence is release-time and not yet measured; the hosted
+  `bench.yml` and installed-CLI paths already compile and use the native extensions. No
+  threshold, tolerance, budget or retry rule was changed.
 
 ## Hosted exact-head evidence after CON-59 (PR #231 head `689f479f`, merged as `a3961868`)
 
@@ -343,14 +355,16 @@ hosted-red, and no budget, tolerance, threshold or retry rule was changed.
     ~521 MB/s to stay within the 3.75 s tolerance; at the estimated hosted ~254 MB/s overall
     that write alone is ~7.7 s. Meeting the report budget hosted needs a decision on artifact
     size/format, runner storage, or benchmark scope; no threshold, tolerance, limit, or
-    benchmark command was changed here. Slice 2B native parser (E.12 base-analyze) and
-    Slice 2C Action binary delivery remain pending.
+    benchmark command was changed here. Slice 2B native parser (E.12 base-analyze) remains
+    pending; Slice 2C Action binary delivery is implemented on its branch (stable-ABI
+    release matrix, native archive members and validated Action loader), with hosted
+    Action-archive evidence still pending.
 - **Hosted status:** recorded run `50143975134` is the exact-head Slice 2A hosted bench run
   on PR #255 (`9d016bad`, merged as `4e362db4`) and exercised the Slice 2A native report
   extension; an earlier bench run `50140823922` on head `9caa1831` (source-identical `src/`;
   workflow/test-only differences) also exercised it. The Slice 2A native report baseline
   landed as merge `4e362db4`, but T-034/CON-59 remains **not hosted-green** and remaining
-  Slice 2 work (Slice 2B native parser and Slice 2C Action binary delivery) continues; newer
+  Slice 2 work (Slice 2B native parser plus Slice 2C hosted validation) continues; newer
   bench runs do not change that status, and no threshold, tolerance, budget or hard limit was
   changed.
   - **Required CI run `50143975157` completed successfully** on exact head `9d016bad`.
