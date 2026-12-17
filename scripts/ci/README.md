@@ -65,9 +65,12 @@ the ceiling (1.60x its same-run empty-ignore baseline, under a 10 s absolute
 guard) is re-run once by itself, and every run of that re-run must pass; any
 other failure, or a set that fails twice, fails the job. CLI benchmark failures
 (AC-N2.x, AC-E.12) are never re-run. When `CD_BENCH_RECORD_ONLY=1` (used by
-the workflow on push/schedule/dispatch), pytest adds
-`-k "not test_ac_n2_3_regression_gate"`, so those main-branch baseline runs
-record their artifacts without needing a baseline of their own. Limits and run
+the workflow on non-PR events), pytest adds
+`-k "not test_ac_n2_3_regression_gate"`, so those runs record their artifacts
+without needing a baseline of their own. Only `main` schedule and `main`
+workflow_dispatch runs are baseline history: the bench push trigger is
+`release/develop` only, and the resolver filters `head_branch == main`, so
+push runs record artifacts but never populate the baseline. Limits and run
 counts stay in `tests/bench`. Standard library only.
 
 ## Benchmark regression baseline (CON-53/T-039)
@@ -81,20 +84,27 @@ python scripts/ci/bench_baseline.py resolve \
   --output "${RUNNER_TEMP}/bench/baseline.json" --allow-insufficient
 ```
 
-The script lists successful completed `bench.yml` runs on `main` (schedule,
-dispatch or push), downloads each run's `bench-results-<run_id>-<run_attempt>`
-artifact through read-only `gh api` calls, and takes the 5 newest usable runs.
+The script lists successful completed `bench.yml` runs on `main` from
+`schedule` or `workflow_dispatch`, downloads each run's
+`bench-results-<run_id>-<run_attempt>` artifact through read-only `gh api`
+calls, and takes the 5 newest usable runs. (The bench workflow's `push` trigger
+is `release/develop` only, so push runs never populate the main baseline.)
 A run is usable only when its artifact contains both
 `results-1/b10k-bench-pr.json` and `results-1/b500-bench-pr.json` from
 `tests/bench/benchlib.py::write_results`, and both validate: profile and
 `head_ref == "bench-pr"`, `seed == 20261112`, `script_sha256` equal to the
-current `tools/gen_bench_repo.py` hash, exactly 5 positive finite `wall_s`
+current `tools/gen_bench_repo.py` hash, `benchmarked_commit` (from
+`CD_BENCH_COMMIT`, the actual checked-out commit) a 40-character lowercase
+hex SHA equal across both profiles, exactly 5 positive finite `wall_s`
 values, `median_s` matching their median (within 0.001 s rounding), 5 complete
 I-12 stage maps, and non-empty `refs`. Newer runs with missing, expired,
 malformed or mismatched artifacts are listed in `provenance.skipped_runs` with
 the reason, and older usable runs fill the five slots. Every accepted run
-records its run ID, attempt, head SHA, event, timestamp, artifact ID/name and
-the per-profile medians/wall times in `provenance.runs`.
+records its run ID, attempt, workflow `head_sha`/head branch event, timestamp,
+artifact ID/name, the `benchmarked_commit` actually checked out (on the
+nightly schedule that is `release/develop`, which can differ from the
+workflow run's `main` head), and the per-profile medians/wall times in
+`provenance.runs`.
 
 The output document (`schema: conventiondrift-bench-baseline/1`) has top-level
 `b10k` and `b500` lists of the 5 main-run medians, oldest to newest, plus the

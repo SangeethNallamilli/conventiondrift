@@ -91,6 +91,7 @@ class _BaselineModule(Protocol):
 bb: _BaselineModule = cast(_BaselineModule, _module)
 
 HASH = "a" * 64
+CHECKOUT_SHA = "c" * 40
 STAGE_NAMES = ("startup", "discover", "head-analyze", "base-analyze", "history", "report")
 CAPTURED = "2026-12-16T00:00:00Z"
 
@@ -106,6 +107,7 @@ def _result_doc(
     walls: list[float] | None = None,
     seed: object = bb.BENCH_SEED,
     sha: object = HASH,
+    benchmarked_commit: object = CHECKOUT_SHA,
     head_ref: object = "bench-pr",
     stages: object = None,
     refs: object = None,
@@ -117,6 +119,7 @@ def _result_doc(
         "head_ref": head_ref,
         "seed": seed,
         "script_sha256": sha,
+        "benchmarked_commit": benchmarked_commit,
         "refs": {"main": "0" * 40} if refs is None else refs,
         "wall_s": wall_values,
         "median_s": median_value,
@@ -230,6 +233,7 @@ def test_build_baseline_ready_records_medians_and_provenance() -> None:
     assert first["event"] == "schedule"
     assert first["artifact_id"] == 5100
     assert first["artifact_name"] == "bench-results-100-1"
+    assert first["benchmarked_commit"] == CHECKOUT_SHA
     profiles = first["profiles"]
     assert isinstance(profiles, dict)
     b10k_entry = profiles["b10k"]
@@ -239,6 +243,7 @@ def test_build_baseline_ready_records_medians_and_provenance() -> None:
     assert b10k_entry["wall_s"] == [2.0] * 5
     assert b10k_entry["seed"] == bb.BENCH_SEED
     assert b10k_entry["script_sha256"] == HASH
+    assert b10k_entry["benchmarked_commit"] == CHECKOUT_SHA
     assert b10k_entry["refs"] == {"main": "0" * 40}
     assert len(b10k_entry["stages"]) == 5
     b500_entry = profiles["b500"]
@@ -269,6 +274,36 @@ def test_build_baseline_insufficient_is_fail_closed_with_reason() -> None:
     assert _provenance(custom)["reason"] == "listing workflow runs failed: boom"
 
 
+def test_build_baseline_rejects_disagreeing_profile_commits() -> None:
+    run = _run_doc(
+        100,
+        b10k=_result_doc("b10k", benchmarked_commit="c" * 40),
+        b500=_result_doc("b500", benchmarked_commit="d" * 40),
+    )
+    with pytest.raises(ValueError, match="benchmarked_commit"):
+        _build([run])
+
+
+def test_write_results_records_benchmarked_commit_from_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CD_BENCH_RESULTS", str(tmp_path))
+    monkeypatch.setenv("CD_BENCH_COMMIT", CHECKOUT_SHA)
+    manifest = {
+        "seed": bb.BENCH_SEED,
+        "script_sha256": HASH,
+        "composition": {"refs": {"main": "0" * 40}},
+    }
+    runs = [benchlib.Run(1.0 + index * 0.1, 0, {}, None, "") for index in range(5)]
+    benchlib.write_results("b10k", "bench-pr", manifest, runs)
+    recorded = json.loads((tmp_path / "b10k-bench-pr.json").read_text(encoding="utf-8"))
+    assert recorded["benchmarked_commit"] == CHECKOUT_SHA
+    monkeypatch.delenv("CD_BENCH_COMMIT")
+    benchlib.write_results("b10k", "bench-pr", manifest, runs)
+    missing = json.loads((tmp_path / "b10k-bench-pr.json").read_text(encoding="utf-8"))
+    assert missing["benchmarked_commit"] == ""
+
+
 @pytest.mark.parametrize(
     ("field", "value", "match"),
     [
@@ -279,6 +314,11 @@ def test_build_baseline_insufficient_is_fail_closed_with_reason() -> None:
         ("profile", "b500", "profile"),
         ("refs", {}, "refs"),
         ("refs", [], "refs"),
+        ("benchmarked_commit", None, "benchmarked_commit"),
+        ("benchmarked_commit", "", "benchmarked_commit"),
+        ("benchmarked_commit", "C" * 40, "benchmarked_commit"),
+        ("benchmarked_commit", "c" * 39, "benchmarked_commit"),
+        ("benchmarked_commit", "g" * 40, "benchmarked_commit"),
     ],
 )
 def test_validate_result_doc_rejects_provenance_mismatches(
@@ -501,6 +541,9 @@ def test_resolve_fetches_last_five_successful_main_runs_and_writes_baseline(
     assert isinstance(recorded, list)
     assert [run["run_id"] for run in recorded] == run_ids
     assert [run["created_at"] for run in recorded] == sorted(run["created_at"] for run in recorded)
+    assert recorded[0]["benchmarked_commit"] == CHECKOUT_SHA
+    assert recorded[0]["head_sha"] != recorded[0]["benchmarked_commit"]
+    assert recorded[0]["profiles"]["b10k"]["benchmarked_commit"] == CHECKOUT_SHA
     assert _provenance(doc)["skipped_runs"] == []
     listing = calls[0][-1]
     assert "/repos/example/repo/actions/workflows/bench.yml/runs" in listing
@@ -554,6 +597,7 @@ def test_resolve_ignores_non_success_non_main_and_non_workflow_events(
         _api_run(201, conclusion="failure"),
         _api_run(202, status="in_progress"),
         _api_run(203, event="pull_request"),
+        _api_run(204, event="push"),
     ]
     calls = _install_fake_gh(
         monkeypatch, runs=list(reversed([*runs, *extra])), artifacts=artifacts, zips=zips
@@ -570,6 +614,7 @@ def test_resolve_ignores_non_success_non_main_and_non_workflow_events(
     assert not any("/actions/runs/201/" in call[-1] for call in calls)
     assert not any("/actions/runs/202/" in call[-1] for call in calls)
     assert not any("/actions/runs/203/" in call[-1] for call in calls)
+    assert not any("/actions/runs/204/" in call[-1] for call in calls)
 
 
 def test_resolve_skips_expired_artifacts_and_zip_download_errors(

@@ -49,7 +49,10 @@ STAGE_NAMES = ("startup", "discover", "head-analyze", "base-analyze", "history",
 RESULT_FILES = {profile: f"results-1/{profile}-bench-pr.json" for profile in PROFILES}
 MAX_RESULT_BYTES = 256 * 1024
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MAIN_EVENTS = frozenset({"schedule", "workflow_dispatch", "push"})
+# bench.yml pushes only to release/develop; the resolver reads main schedule/main
+# workflow_dispatch runs. Push runs (on release/develop) are never baseline history.
+MAIN_EVENTS = frozenset({"schedule", "workflow_dispatch"})
+COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -102,6 +105,12 @@ def validate_result_doc(doc: object, profile: str, expected_sha256: str) -> dict
         raise BaselineError(
             f"{profile}: generator script_sha256 {script_sha!r} != {expected_sha256}"
         )
+    benchmarked_commit = doc.get("benchmarked_commit")
+    if not isinstance(benchmarked_commit, str) or not COMMIT_RE.fullmatch(benchmarked_commit):
+        raise BaselineError(
+            f"{profile}: benchmarked_commit must be a 40-character lowercase hex SHA, "
+            f"got {benchmarked_commit!r}"
+        )
     walls = doc.get("wall_s")
     if not isinstance(walls, list) or len(walls) != REQUIRED_RUNS:
         raise BaselineError(f"{profile}: wall_s must hold exactly {REQUIRED_RUNS} runs")
@@ -135,6 +144,7 @@ def validate_result_doc(doc: object, profile: str, expected_sha256: str) -> dict
         "median_s": float(median),
         "seed": BENCH_SEED,
         "script_sha256": expected_sha256,
+        "benchmarked_commit": benchmarked_commit,
         "refs": refs,
         "stages": stages,
     }
@@ -219,12 +229,15 @@ def build_baseline(
         if not isinstance(results, Mapping):
             raise BaselineError(f"run {meta['run_id']}: results must be an object")
         profiles: dict[str, object] = {}
+        commits: set[str] = set()
         for profile in PROFILES:
             entry = validate_result_doc(results.get(profile), profile, expected_sha256)
+            commits.add(str(entry["benchmarked_commit"]))
             summary = {
                 key: entry[key]
                 for key in (
                     "file",
+                    "benchmarked_commit",
                     "wall_s",
                     "median_s",
                     "seed",
@@ -234,6 +247,11 @@ def build_baseline(
                 )
             }
             profiles[profile] = summary
+        if len(commits) != 1:
+            raise BaselineError(
+                f"run {meta['run_id']}: profiles disagree on benchmarked_commit: {sorted(commits)}"
+            )
+        meta["benchmarked_commit"] = commits.pop()
         meta["profiles"] = profiles
         validated.append(meta)
 

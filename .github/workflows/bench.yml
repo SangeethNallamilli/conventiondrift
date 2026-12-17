@@ -75,8 +75,13 @@ jobs:
     # regression failure fails the job (D-TL-80 #2, D-TL-87 #2, T-039).
     # On pull_request, scripts/ci/bench_baseline.py resolves CD_BENCH_BASELINE
     # from the last 5 successful main-branch bench runs' artifacts (read-only).
-    # Non-PR runs (main schedule/push/dispatch) record artifacts only, without
-    # the regression gate, so they become the main-branch baseline history.
+    # Non-PR runs record artifacts only, without the regression gate. Main
+    # schedule and main workflow_dispatch runs are the baseline history the
+    # resolver reads; push runs on release/develop also record artifacts but
+    # are never baseline candidates (head_branch is not main; the resolver
+    # filters to main schedule/dispatch). Schedule checks out release/develop,
+    # so each result records CD_BENCH_COMMIT (the actual checkout SHA) and
+    # the resolver keeps it separate from the workflow run's main head_sha.
     name: bench
     # Pinned to ubuntu-24.04 for timing stability across runs (TE N4).
     runs-on: ubuntu-24.04
@@ -93,6 +98,8 @@ jobs:
           # The nightly benches release/develop; every other event uses the
           # default ref for that event.
           ref: ${{ github.event_name == 'schedule' && 'release/develop' || '' }}
+      - name: Record the benchmarked checkout commit for T-039 provenance
+        run: echo "CD_BENCH_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       # No cache: the bench runs from a clean install on a fresh runner.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -124,8 +131,10 @@ jobs:
             --allow-insufficient
       - name: Benchmarks (fail on any skip; one re-run per set, D-TL-80)
         env:
-          # PRs compare against main-run artifacts; other events only record
-          # the artifacts that become main's baseline history (T-039).
+          # PRs compare against main-run artifacts. Main schedule/dispatch
+          # runs record artifacts that become main's baseline history; push
+          # runs on release/develop record artifacts only and are not baseline
+          # candidates (T-039).
           CD_BENCH_BASELINE: ${{ github.event_name == 'pull_request' && format('{0}/bench/baseline.json', runner.temp) || '' }}
           CD_BENCH_RECORD_ONLY: ${{ github.event_name != 'pull_request' && '1' || '0' }}
         run: python scripts/ci/run_bench.py "${RUNNER_TEMP}/bench"

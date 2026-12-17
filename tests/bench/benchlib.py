@@ -352,7 +352,13 @@ def probe_cli(workdir: Path) -> str | None:
 
 
 def write_results(profile: str, head_ref: str, manifest: dict, runs: list[Run]) -> None:
-    """Results for the T-039 regression job, with the seed and script hash (TEST-STRATEGY §4)."""
+    """Results for the T-039 regression job, with seed, script hash and benchmarked commit.
+
+    ``benchmarked_commit`` comes from ``CD_BENCH_COMMIT``, which the bench workflow sets to
+    ``git rev-parse HEAD`` after checkout. That is the commit actually measured: on the
+    schedule run the workflow's head_branch/head_sha are main while the checkout is
+    release/develop, so provenance must record the checkout separately from the run head.
+    """
     dest = os.environ.get("CD_BENCH_RESULTS")
     if not dest:
         return
@@ -362,6 +368,7 @@ def write_results(profile: str, head_ref: str, manifest: dict, runs: list[Run]) 
         "head_ref": head_ref,
         "seed": manifest["seed"],
         "script_sha256": manifest["script_sha256"],
+        "benchmarked_commit": os.environ.get("CD_BENCH_COMMIT", ""),
         "refs": manifest["composition"]["refs"],
         "wall_s": [round(r.wall_s, 3) for r in runs],
         "median_s": round(statistics.median(r.wall_s for r in runs), 3),
