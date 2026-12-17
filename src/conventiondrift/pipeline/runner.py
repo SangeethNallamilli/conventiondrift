@@ -576,24 +576,11 @@ class _Run:
                 max_file_bytes=max_bytes,
             )
         policy = build_policy("scan", inputs, head=_policy_side(config, found))
-        if (
-            policy.excludes != excludes
-            or policy.paths not in (None, paths)
-            or policy.max_file_bytes != max_bytes
-        ):
-            # The effective policy composes more than the provisional scope: re-walk once.
-            # Both walks are "discover" and add up, as ``read_head`` does for its two.
-            with stage_or_null(self.stats, "discover"):
-                found = discover_worktree(
-                    phase,
-                    self.repo_root,
-                    git,
-                    head_sha,
-                    excludes=policy.excludes,
-                    paths=policy.paths or paths,
-                    max_file_bytes=policy.max_file_bytes,
-                )
-            policy = build_policy("scan", inputs, head=_policy_side(config, found))
+        # CON-76: the provisional scope above and the policy here come from the same inputs,
+        # config and defaults through the same normalisation, so they cannot diverge in scan
+        # mode. Unlike compare mode under a gating ``--fail-on``, where the policy is read from
+        # the base side while the head walk used the head config, scan mode has one side, so
+        # there is no second walk and no second build_policy.
         enabled = enabled_checkers(checkers, policy)
         extraction = extractor.extract(found.discovery.instruction_files, policy, enabled)
         with stage_or_null(self.stats, "head-analyze"):
