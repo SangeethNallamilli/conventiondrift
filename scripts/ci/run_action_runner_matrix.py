@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib
+import importlib.util
 import io
 import json
 import platform
@@ -42,6 +43,24 @@ def _bootstrap_paths(repo_root: Path) -> None:
         text = str(entry)
         if text not in sys.path:
             sys.path.insert(0, text)
+
+
+def _load_test_module(name: str, filename: str) -> Any:
+    """Load a test helper file without executing the testkit package __init__.
+
+    ``conventiondrift_testkit/__init__.py`` eagerly imports ``net_monitor``, which imports
+    pytest. This CI job deliberately installs nothing (no setup-python, no pip/uv), so the
+    runner's shim-selected interpreter has no pytest. ``fake_gh`` and ``github_env`` import
+    only the project and stdlib; load those two files directly by path.
+    """
+    path = REPO_ROOT / "tests" / "conventiondrift_testkit" / filename
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise HarnessError(f"cannot load test helper: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def _sha256(data: bytes) -> str:
@@ -78,8 +97,8 @@ def run(runner: str, out_dir: Path) -> dict[str, Any]:
     # Action's path; load them after _bootstrap_paths so mypy never sees tests/fixtures
     # under a second module name beside tests.fixtures.
     fx = cast(Any, importlib.import_module("fixtures.builders"))
-    fake_gh = cast(Any, importlib.import_module("conventiondrift_testkit.fake_gh"))
-    github_env = cast(Any, importlib.import_module("conventiondrift_testkit.github_env"))
+    fake_gh = _load_test_module("_runner_matrix_fake_gh", "fake_gh.py")
+    github_env = _load_test_module("_runner_matrix_github_env", "github_env.py")
     PR_NUMBER = fake_gh.PR_NUMBER
     REPO = fake_gh.REPO
     FakeGitHub = fake_gh.FakeGitHub

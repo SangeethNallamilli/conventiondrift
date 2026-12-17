@@ -14,6 +14,7 @@ import hashlib
 import importlib.util
 import json
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -123,6 +124,29 @@ def test_harness_runs_f5_1_and_writes_report_comment_and_meta(
     assert meta["python_version"].startswith("3.")
     assert meta["report_sha256"] == hashlib.sha256(report).hexdigest()
     assert meta["comment_sha256"] == hashlib.sha256(comment).hexdigest()
+
+
+def test_harness_runs_without_site_packages_or_pytest(tmp_path: Path) -> None:
+    """The no-setup runner job has no pytest; the harness must not import the testkit package."""
+    out = tmp_path / "isolated"
+    completed = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter, no shell
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            str(SCRIPTS / "run_action_runner_matrix.py"),
+            "--runner",
+            "ubuntu-22.04",
+            "--out-dir",
+            str(out),
+        ],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "ok: AC-F5.1 passed on ubuntu-22.04" in completed.stdout
 
 
 def test_harness_output_is_byte_identical_across_two_isolated_runs(tmp_path: Path) -> None:
