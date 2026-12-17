@@ -18,16 +18,16 @@ not a result: nobody ticks anything here, and a release record or QA-REPORT.md c
 
 ## Readiness at the time of writing
 
-None of these sections can be executed against this checkout yet. This table says what is missing,
-so a reader does not mistake a planned check for a completed one.
+Not all of these sections can be executed against this checkout yet. This table says what is
+available and what is still missing, so a reader does not mistake a planned check for a completed one.
 
 | Section | Artefact it needs | Ready now | What would have to exist |
 |---|---|---|---|
-| AC-R.5 | Final `README.md` | No | The Technical Writer replaces the three-line pre-release skeleton with the known-limits, "How this compares" and Security sections. |
+| AC-R.5 | Final `README.md` | Yes | The README now carries the quickstart, known-limits, "How this compares" and Security sections (CON-57); PM and QA sign off at release. |
 | AC-R.5 | `DECISIONS.md` D-PM-02 | No | The team copy of `DECISIONS.md` with the recorded comparison claims; it is not in this repository at the time of writing. |
 | AC-R.6 | User documentation set | No | A docs tree or site with one page per checker, a quickstart, how-tos, a full reference, how-it-works and troubleshooting. `docs/` currently holds internal project documents (SPEC, PLAN, GATES, TRACEABILITY), not user pages. |
 | AC-R.6 | Full team `INTERFACES.md` | No | The in-repo `INTERFACES.md` is an extract of I-8 and I-9 and already carries the I-8 money-name list. The remaining I-1, I-3 and I-7 forms live in the team document, which a reviewer must have to hand. |
-| AC-F10.2 | Final public `README.md` and QA sandbox Set Q | No | The README quickstart must exist, and the QA sandbox must be available; it is blocked by CON-62 (T-043, Set Q). CON-56 is Set T (T-054), not this sandbox. |
+| AC-F10.2 | Final public `README.md` and QA sandbox Set Q | Partial | README quickstart is present (CON-57); the QA sandbox still needs to be available, blocked by CON-62 (T-043, Set Q). CON-56 is Set T (T-054), not this sandbox. |
 
 <a id="manual_ac_r_5_readme_sections"></a>
 ## AC-R.5: README sections
@@ -75,8 +75,8 @@ so a reader does not mistake a planned check for a completed one.
    URL that resolves to that file in this repository). Follow the link.
    **Pass:** the heading exists, the link exists, and it opens `SECURITY.md`.
 
-**Cannot run yet:** steps 1 and 3 need the final README; step 2 additionally needs the team copy of
-D-PM-02. Running them against the current three-line skeleton would be a false pass.
+**Still release-time:** the README now exists (CON-57), so steps 1 and 3 can be checked against it,
+but step 2 needs the team copy of D-PM-02 and the sign-off below remains a release-time manual check.
 
 <a id="manual_ac_r_6_docs_set_and_reference_items"></a>
 ## AC-R.6: docs set and reference items
@@ -157,10 +157,11 @@ must exist before this section is meaningful.
    **Pass:** the QA-REPORT.md entry exists and states the outcome against the conditions in
    step 5.
 
-**TE pre-check (planned, not present at the time of writing):**
-`tests/e2e/test_sandbox_setup.py::test_ac_f10_2_readme_workflow_matches` is the automated check
-that the README workflow matches Appendix A. It does not replace QA's manual run.
+**TE pre-check (present):**
+`tests/release/test_readme.py::test_t057_readme_quickstart_matches_appendix_a` is the automated
+check that the README workflow matches Appendix A. It does not replace QA's manual run.
 
-**Cannot run yet:** the README is a three-line pre-release skeleton with no setup instructions,
-and the QA sandbox is blocked by CON-62 (T-043, Set Q; CON-56 is Set T, T-054). A final README and
-the Set Q sandbox must exist before QA can run this section.
+**Cannot run yet:** the README quickstart now exists (CON-57), but it targets the `v1` release tag
+and carries a caveat that `v1` is not published yet; the QA sandbox is also blocked by CON-62
+(T-043, Set Q; CON-56 is Set T, T-054). Before QA runs this section at release, `v1` must be
+published and the Set Q sandbox must exist.
