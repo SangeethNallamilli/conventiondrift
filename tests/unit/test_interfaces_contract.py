@@ -28,6 +28,11 @@ def test_the_extract_is_scoped_to_i8_and_i9_and_says_so() -> None:
     assert "I-9 JSON report" in text
     # It must not pretend to be the whole contract: the other interfaces stay team docs.
     assert "not yet in this repository" in text
+    # CON-99: the header records where the authoritative I-4 exit-status contract lives.
+    assert "Authoritative I-4" in text
+    assert "v1.0, 2026-11-12" in text
+    assert "held outside this repository" in text
+    assert "does not restate I-4" in text
 
 
 def test_both_review_notes_are_present() -> None:
