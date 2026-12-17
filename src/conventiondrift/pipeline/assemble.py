@@ -48,6 +48,7 @@ def assemble(
     policy: Policy,
     rule_results: Sequence[RuleResult],
     instruction_files: Sequence[InstructionFile],
+    recognized_rule_files: Sequence[str] = (),
     analyzer_python: str = sys.version.split()[0],
     head_kind: Literal["pr_head", "checkout"] | None = None,
     read_only_reason: Literal["fork", "dependabot", "unreadable"] | None = None,
@@ -92,5 +93,6 @@ def assemble(
         counts=counts,
         notes=tuple(notes),
         analyzer_python=analyzer_python,
+        recognized_rule_files=tuple(sorted(set(recognized_rule_files))),
     )
     return Assembled(result=result, context=context)

@@ -168,6 +168,7 @@ RESULT = Result(
     counts=ReportCounts(stale=1, new_stale=1, rules_changed=1, rules_unchanged=0),
     notes=(),
     analyzer_python="3.13.5",
+    recognized_rule_files=("AGENTS.md",),
 )
 
 # One sample per model type, with the field names I-13 gives it, in order.
@@ -344,6 +345,7 @@ SAMPLES: dict[str, tuple[Any, tuple[str, ...]]] = {
             "counts",
             "notes",
             "analyzer_python",
+            "recognized_rule_files",
         ),
     ),
 }

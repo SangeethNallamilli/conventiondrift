@@ -595,15 +595,15 @@ def test_real_manifest_declares_the_legs_each_event_runs() -> None:
             assert leg in legs
             assert "os" in legs[leg] and "python" in legs[leg]
     for os_name, skips in {
-        "ubuntu": (43, 42, 39, 39, 39),
-        "windows": (222, 221, 218, 218, 218),
-        "macos": (50, 49, 46, 46, 46),
+        "ubuntu": (42, 41, 38, 38, 38),
+        "windows": (221, 220, 217, 217, 217),
+        "macos": (49, 48, 45, 45, 45),
     }.items():
         assert legs[os_name]["total"] == skips[0]
         for python, expected in zip(("3.11", "3.12", "3.13", "3.14", "3.15"), skips, strict=True):
             assert legs[f"serial-{os_name}-{python}"]["total"] == expected
-    assert legs["git-minimum"]["total"] == 59
-    assert legs["git-minimum-all"]["total"] == 59
+    assert legs["git-minimum"]["total"] == 58
+    assert legs["git-minimum-all"]["total"] == 58
     # CON-90: test totals are no longer pinned. Each leg declares the manifest groups
     # whose collected IDs the skip ledger sums; only skip totals stay pinned.
     assert all("tests" not in leg for leg in legs.values())

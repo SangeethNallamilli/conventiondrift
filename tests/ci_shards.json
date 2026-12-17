@@ -24,8 +24,8 @@
   "skip_ledger": {
     "ubuntu": {
       "timing": 14,
-      "traced": 29,
-      "total": 43,
+      "traced": 28,
+      "total": 42,
       "junit": [
         "junit-ubuntu-timing.xml",
         "junit-ubuntu-traced-all.xml",
@@ -41,8 +41,8 @@
     },
     "windows": {
       "timing": 16,
-      "traced": 206,
-      "total": 222,
+      "traced": 205,
+      "total": 221,
       "junit": [
         "junit-windows-timing.xml",
         "junit-windows-traced-a.xml",
@@ -60,8 +60,8 @@
     },
     "macos": {
       "timing": 14,
-      "traced": 36,
-      "total": 50,
+      "traced": 35,
+      "total": 49,
       "junit": [
         "junit-macos-timing.xml",
         "junit-macos-traced-all.xml",
@@ -76,7 +76,7 @@
       ]
     },
     "git-minimum": {
-      "total": 59,
+      "total": 58,
       "junit": [
         "junit-git-minimum-a.xml",
         "junit-git-minimum-b.xml"
@@ -90,7 +90,7 @@
       ]
     },
     "serial-ubuntu-3.11": {
-      "total": 43,
+      "total": 42,
       "junit": [
         "junit-serial-ubuntu-3.11-timing.xml",
         "junit-serial-ubuntu-3.11-traced.xml"
@@ -104,7 +104,7 @@
       ]
     },
     "serial-ubuntu-3.12": {
-      "total": 42,
+      "total": 41,
       "junit": [
         "junit-serial-ubuntu-3.12-timing.xml",
         "junit-serial-ubuntu-3.12-traced.xml"
@@ -118,7 +118,7 @@
       ]
     },
     "serial-ubuntu-3.13": {
-      "total": 39,
+      "total": 38,
       "junit": [
         "junit-serial-ubuntu-3.13-timing.xml",
         "junit-serial-ubuntu-3.13-traced.xml"
@@ -132,7 +132,7 @@
       ]
     },
     "serial-ubuntu-3.14": {
-      "total": 39,
+      "total": 38,
       "junit": [
         "junit-serial-ubuntu-3.14-timing.xml",
         "junit-serial-ubuntu-3.14-traced.xml"
@@ -146,7 +146,7 @@
       ]
     },
     "serial-ubuntu-3.15": {
-      "total": 39,
+      "total": 38,
       "junit": [
         "junit-serial-ubuntu-3.15-timing.xml",
         "junit-serial-ubuntu-3.15-traced.xml"
@@ -160,7 +160,7 @@
       ]
     },
     "serial-windows-3.11": {
-      "total": 222,
+      "total": 221,
       "junit": [
         "junit-serial-windows-3.11-timing.xml",
         "junit-serial-windows-3.11-traced.xml"
@@ -174,7 +174,7 @@
       ]
     },
     "serial-windows-3.12": {
-      "total": 221,
+      "total": 220,
       "junit": [
         "junit-serial-windows-3.12-timing.xml",
         "junit-serial-windows-3.12-traced.xml"
@@ -188,7 +188,7 @@
       ]
     },
     "serial-windows-3.13": {
-      "total": 218,
+      "total": 217,
       "junit": [
         "junit-serial-windows-3.13-timing.xml",
         "junit-serial-windows-3.13-traced.xml"
@@ -202,7 +202,7 @@
       ]
     },
     "serial-windows-3.14": {
-      "total": 218,
+      "total": 217,
       "junit": [
         "junit-serial-windows-3.14-timing.xml",
         "junit-serial-windows-3.14-traced.xml"
@@ -216,7 +216,7 @@
       ]
     },
     "serial-windows-3.15": {
-      "total": 218,
+      "total": 217,
       "junit": [
         "junit-serial-windows-3.15-timing.xml",
         "junit-serial-windows-3.15-traced.xml"
@@ -230,7 +230,7 @@
       ]
     },
     "serial-macos-3.11": {
-      "total": 50,
+      "total": 49,
       "junit": [
         "junit-serial-macos-3.11-timing.xml",
         "junit-serial-macos-3.11-traced.xml"
@@ -244,7 +244,7 @@
       ]
     },
     "serial-macos-3.12": {
-      "total": 49,
+      "total": 48,
       "junit": [
         "junit-serial-macos-3.12-timing.xml",
         "junit-serial-macos-3.12-traced.xml"
@@ -258,7 +258,7 @@
       ]
     },
     "serial-macos-3.13": {
-      "total": 46,
+      "total": 45,
       "junit": [
         "junit-serial-macos-3.13-timing.xml",
         "junit-serial-macos-3.13-traced.xml"
@@ -272,7 +272,7 @@
       ]
     },
     "serial-macos-3.14": {
-      "total": 46,
+      "total": 45,
       "junit": [
         "junit-serial-macos-3.14-timing.xml",
         "junit-serial-macos-3.14-traced.xml"
@@ -286,7 +286,7 @@
       ]
     },
     "serial-macos-3.15": {
-      "total": 46,
+      "total": 45,
       "junit": [
         "junit-serial-macos-3.15-timing.xml",
         "junit-serial-macos-3.15-traced.xml"
@@ -300,7 +300,7 @@
       ]
     },
     "git-minimum-all": {
-      "total": 59,
+      "total": 58,
       "junit": [
         "junit-git-minimum-all.xml"
       ],

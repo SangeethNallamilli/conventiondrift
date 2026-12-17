@@ -194,7 +194,22 @@ def result(
     notes: tuple[str, ...] = (),
     markers: tuple[tuple[str, int], ...] = (),
     analyzer_python: str = "3.12.7",
+    recognized_rule_files: Sequence[str] | None = None,
 ) -> Result:
+    recognized: tuple[str, ...]
+    if recognized_rule_files is None:
+        recognized = tuple(
+            sorted(
+                {
+                    rule.file
+                    for entry in rule_results
+                    for rule in (entry.head_rule, entry.base_rule)
+                    if rule is not None
+                }
+            )
+        )
+    else:
+        recognized = tuple(recognized_rule_files)
     return Result(
         mode=mode,  # type: ignore[arg-type]
         base_sha=base_sha,
@@ -212,6 +227,7 @@ def result(
         counts=counts or ReportCounts(0, 0, 0, 0, 0, 0),
         notes=notes,
         analyzer_python=analyzer_python,
+        recognized_rule_files=recognized,
     )
 
 
