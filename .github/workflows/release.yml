@@ -1,0 +1,225 @@
+# Protected release workflow (T-041 / CON-54; AC-N3.12 part, AC-N3.15 part,
+# AC-R.9 part). One release path for the wheel, sdist and Action archive:
+#
+#   1. verify: only a protected final vX.Y.Z tag that points into main and
+#      matches src/conventiondrift/__init__.py may proceed. Tag rulesets and
+#      the `release` environment's required reviewers are configured in GitHub
+#      (docs/RELEASING.md); this job fails closed if github.ref_protected is
+#      not true, if the tag is not vX.Y.Z, or if the commit is not on main.
+#   2. build: builds the wheel, sdist and Action zip offline from one temp
+#      copy of the tagged checkout, proves all three carry byte-identical
+#      src/ payloads, refuses test code or testkit/fault-seam identifiers, and
+#      writes SHA256SUMS + release-manifest.json. actions/attest-build-
+#      provenance signs one SLSA build provenance attestation (Sigstore) over
+#      all three artifacts; the bundle is kept beside them.
+#   3. draft-release: creates/refreshes a DRAFT GitHub release with the
+#      verified artifacts, SHA256SUMS, manifest and attestation bundle from
+#      this run. It never publishes the release and never publishes to PyPI.
+#   4. publish-pypi: only a manual workflow_dispatch on the protected tag with
+#      publish=true, after the release gate, inside the `release` environment.
+#      It uses PyPI trusted publishing (OIDC) only: no password, no API token,
+#      and only the wheel + sdist are copied to the upload directory. The
+#      draft release is refreshed first from the same build artifact, so the
+#      published wheel/sdist bytes, hashes and attestation are the ones kept in
+#      the draft release.
+#
+# No job runs on pull_request. Every third-party uses: is pinned to a full
+# 40-character SHA with a version comment (AC-N3.11). Top-level permissions
+# are empty; each job grants only the scopes it needs.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish this protected tag's verified artifacts to PyPI after the release gate (boolean)"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONHASHSEED: "0"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  verify:
+    name: verify protected release tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a protected vX.Y.Z tag on main matching the package version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+        run: |
+          set -euo pipefail
+          if [ "${REF_TYPE}" != "tag" ]; then
+            echo "::error::release must run on a protected tag, not ${REF_TYPE:-unknown} ${REF_NAME:-}"
+            exit 1
+          fi
+          if [[ ! "${REF_NAME}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release tag ${REF_NAME} is not a final vX.Y.Z tag (moving tags such as v1 are refused)"
+            exit 1
+          fi
+          if [ "${REF_PROTECTED}" != "true" ]; then
+            echo "::error::release tag ${REF_NAME} is not protected by a tag ruleset; refusing to build or publish"
+            exit 1
+          fi
+          # The tag must point at a commit already on main: releases are built
+          # from reviewed, promoted content, never from a side branch.
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if ! git merge-base --is-ancestor "${HEAD_SHA}" origin/main; then
+            echo "::error::release tag ${REF_NAME} (${HEAD_SHA}) is not on main"
+            exit 1
+          fi
+          python3 scripts/ci/build_release.py check-tag --root . --tag "${REF_NAME}"
+
+  build:
+    name: build, verify and attest release artifacts
+    needs: [verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write          # Sigstore signing certificate for the provenance attestation
+      attestations: write      # persist the attestation on the repository
+      artifact-metadata: write # storage record for the attested artifacts
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install hash-pinned pip, then the build lock
+        run: |
+          python3 scripts/ci/install_pinned_pip.py
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt
+      - name: Build, source-match, package-check and checksum the release artifacts
+        env:
+          TAG: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python scripts/ci/build_release.py build \
+            --root . --out dist --tag "${TAG}" --commit "${COMMIT}" --repository "${REPO}"
+          (cd dist && sha256sum -c SHA256SUMS)
+          cat dist/release-manifest.json
+      - name: Attest build provenance for the wheel, sdist and Action archive
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/*.zip
+          show-summary: true
+      - name: Keep the signed attestation bundle beside the release files
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BUNDLE_PATH}" ] || [ ! -s "${BUNDLE_PATH}" ]; then
+            echo "::error::attest-build-provenance produced no bundle"
+            exit 1
+          fi
+          cp "${BUNDLE_PATH}" dist/attestation.json
+          ls -l dist
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifacts
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  draft-release:
+    name: draft GitHub release (no publish)
+    needs: [verify, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-artifacts
+          path: dist
+      - name: Verify checksums and create or refresh the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          if gh release view "${TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            if [ "$(gh release view "${TAG}" --repo "${REPO}" --json isDraft --jq .isDraft)" != "true" ]; then
+              echo "::error::release ${TAG} already exists and is not a draft; refusing to touch it"
+              exit 1
+            fi
+            gh release upload "${TAG}" --repo "${REPO}" --clobber dist/*
+          else
+            # --draft keeps the release unpublished; --verify-tag refuses a missing tag.
+            gh release create "${TAG}" --repo "${REPO}" --verify-tag --draft \
+              --title "conventiondrift ${TAG}" \
+              --notes "Draft release built and attested by release.yml on ${TAG}. Publishing to PyPI requires a manual workflow_dispatch on this tag with publish=true after the release gate; that dispatch refreshes this draft from the same build artifact it publishes." \
+              dist/*
+          fi
+
+  publish-pypi:
+    name: publish to PyPI (trusted publishing, post-release-gate)
+    needs: [verify, build, draft-release]
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: release
+      url: https://pypi.org/project/conventiondrift/
+    permissions:
+      contents: read
+      id-token: write  # PyPI trusted publishing OIDC token; no password or API token exists
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-artifacts
+          path: dist
+      - name: Verify checksums and stage only the wheel and sdist for PyPI
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c SHA256SUMS)
+          mkdir -p pypi-dist
+          cp dist/*.whl dist/*.tar.gz pypi-dist/
+          python3 - <<'PY'
+          from pathlib import Path
+          names = sorted(p.name for p in Path("pypi-dist").iterdir())
+          if len(names) != 2 or not any(n.endswith(".whl") for n in names) or not any(n.endswith(".tar.gz") for n in names):
+              raise SystemExit(f"expected exactly one wheel and one sdist for PyPI, got {names}")
+          if any("action" in n for n in names):
+              raise SystemExit(f"refusing to stage the Action archive for PyPI: {names}")
+          print("staged for PyPI:", names)
+          PY
+      - name: Publish with PyPI trusted publishing (OIDC only)
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi-dist
+          attestations: true

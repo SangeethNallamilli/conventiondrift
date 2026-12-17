@@ -30,3 +30,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Removed
 
 ### Security
+
+- Protected release workflow (T-041 / CON-54): a protected final `vX.Y.Z` tag on `main` builds the wheel, sdist and Action archive from one `src/` with a byte-identical hash match, rejects shipped `tests/` code or testkit/fault-seam identifiers, writes `SHA256SUMS` and a release manifest, signs a Sigstore build provenance attestation, and creates only a draft GitHub release. PyPI trusted publishing (OIDC only, no password or token) is a separate manual `publish=true` dispatch inside the `release` environment after the release gate. See `RELEASING.md`.
