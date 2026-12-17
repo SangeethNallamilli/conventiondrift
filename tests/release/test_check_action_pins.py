@@ -95,3 +95,35 @@ def test_local_action_docker_digest_and_forbidden_trigger(tmp_path: Path) -> Non
     triggers.write_text("name: x\non:\n  pull_request_target:\n", encoding="utf-8")
     errors = cp.check_file(triggers)
     assert any("pull_request_target" in err for err in errors)
+
+
+def test_quoted_block_uses_keys_are_linted(tmp_path: Path) -> None:
+    body = (
+        "      - 'uses': actions/checkout@v4\n"
+        f'      - "uses": actions/setup-python@{SHA} # v7.0.1\n'
+    )
+    workflow = _workflow(tmp_path, body)
+    cp.REPO = tmp_path
+    errors = cp.check_file(workflow)
+    assert len(errors) == 1 and "actions/checkout" in errors[0]
+    assert "not pinned" in errors[0]
+
+
+def test_flow_mapping_unpinned_uses_fails(tmp_path: Path) -> None:
+    workflow = _workflow(tmp_path, "      - {uses: actions/checkout@v4, with: {fetch-depth: 0}}\n")
+    cp.REPO = tmp_path
+    errors = cp.check_file(workflow)
+    assert len(errors) == 1
+    assert "not pinned to a 40-character commit SHA" in errors[0]
+    quoted = _workflow(tmp_path, "      - {'uses': actions/checkout@v4}\n")
+    errors = cp.check_file(quoted)
+    assert len(errors) == 1 and "actions/checkout" in errors[0]
+
+
+def test_flow_mapping_pinned_requires_same_line_comment(tmp_path: Path) -> None:
+    pinned = _workflow(tmp_path, f'      - {{"uses": "actions/checkout@{SHA}"}} # v7.0.1\n')
+    cp.REPO = tmp_path
+    assert cp.check_file(pinned) == []
+    missing_comment = _workflow(tmp_path, f"      - {{uses: actions/checkout@{SHA}}}\n")
+    errors = cp.check_file(missing_comment)
+    assert len(errors) == 1 and "missing a version comment" in errors[0]

@@ -37,6 +37,8 @@ class _DemoModule(Protocol):
 
     def _gh(self, args: Sequence[str], stdin: bytes | None = ...) -> bytes: ...
 
+    def _ensure_labels(self, repo: str) -> list[str]: ...
+
     def apply_demos(
         self,
         repo: str,
@@ -114,7 +116,12 @@ class FakeGitHub:
         data: object
         if method == "GET":
             if path == "/labels":
-                data = list(self.labels.values())
+                params = urllib.parse.parse_qs(query)
+                page = max(1, int(params.get("page", ["1"])[0]))
+                per_page = max(1, int(params.get("per_page", ["100"])[0]))
+                labels = list(self.labels.values())
+                start = (page - 1) * per_page
+                data = labels[start : start + per_page]
             elif path.startswith("/git/ref/heads/"):
                 branch = path[len("/git/ref/heads/") :]
                 if branch not in self.refs:
@@ -322,6 +329,26 @@ def test_validate_specs_rejects_unsafe_mutations() -> None:
         specs[index] = mutant
         with pytest.raises(ValueError):
             dp.validate_specs(tuple(specs))
+
+
+def test_ensure_labels_reads_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    gh = FakeGitHub()
+    for index in range(100):
+        name = f"filler-{index:03d}"
+        gh.labels[name] = {"name": name}
+    gh.labels["do-not-merge"] = {"name": "do-not-merge"}
+    monkeypatch.setattr(dp, "_gh", gh)
+    created = dp._ensure_labels("example/repo")
+    assert created == ["ci-demo", "ci-demo-control"]
+    label_gets = [
+        endpoint
+        for method, endpoint, _payload in gh.calls
+        if method == "GET" and "/labels?" in endpoint
+    ]
+    assert any("page=1" in endpoint for endpoint in label_gets)
+    assert any("page=2" in endpoint for endpoint in label_gets)
+    assert "do-not-merge" in gh.labels
+    assert len(gh.labels) == 103
 
 
 def test_apply_creates_missing_labels_branches_prs_and_is_idempotent(

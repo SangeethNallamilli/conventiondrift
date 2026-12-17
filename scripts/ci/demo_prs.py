@@ -397,8 +397,23 @@ def _api_optional_dict(method: str, endpoint: str) -> dict[str, object] | None:
         raise
 
 
+LABEL_PAGE_SIZE = 100
+MAX_LIST_PAGES = 1000
+
+
+def _api_paginated_list(endpoint: str) -> list[object]:
+    items: list[object] = []
+    separator = "&" if "?" in endpoint else "?"
+    for page in range(1, MAX_LIST_PAGES + 1):
+        batch = _api_list("GET", f"{endpoint}{separator}page={page}")
+        items.extend(batch)
+        if len(batch) < LABEL_PAGE_SIZE:
+            return items
+    raise DemoError(f"GitHub API list exceeded {MAX_LIST_PAGES} pages: {endpoint}")
+
+
 def _ensure_labels(repo: str) -> list[str]:
-    existing = _api_list("GET", f"/repos/{repo}/labels?per_page=100")
+    existing = _api_paginated_list(f"/repos/{repo}/labels?per_page={LABEL_PAGE_SIZE}")
     names = {str(item.get("name")) for item in existing if isinstance(item, dict)}
     created: list[str] = []
     for name, (color, description) in LABEL_SPECS.items():

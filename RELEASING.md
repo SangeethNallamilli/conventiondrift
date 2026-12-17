@@ -42,7 +42,8 @@ python3 scripts/ci/demo_prs.py --apply \
 
 Add `--benchmark-branch <branch>` once T-N2.3/CON-60 has pushed the slowdown branch. The script:
 
-- creates only missing labels (`ci-demo`, `ci-demo-control`, `do-not-merge`), branches and PRs;
+- creates only missing labels (`ci-demo`, `ci-demo-control`, `do-not-merge`), branches and PRs,
+  and reads every page of existing labels before deciding which are missing;
 - leaves an existing branch completely untouched (no force-push, update, reset or deletion);
 - adds only missing labels to an existing open PR and never edits or closes it;
 - never merges, never touches `main` or `release/develop`, and never prints a token;
@@ -54,26 +55,30 @@ Add `--benchmark-branch <branch>` once T-N2.3/CON-60 has pushed the slowdown bra
 labels `ci-demo`, `ci-demo-control`, `do-not-merge` and the six action-pin, dependency-pin and
 DCO demo/control branches and PRs #233-#238 listed above. The benchmark-slowdown demo is still
 pending the T-N2.3/CON-60 slowdown branch; `--apply --benchmark-branch <branch>` will open it
-when that branch exists. Expected check outcomes are to be recorded on each PR's exact head
-(and run IDs added here) before the demo evidence is marked complete.
+when that branch exists. Expected check outcomes must be recorded from fresh runs on each PR's
+exact head (and run IDs added here) before the demo evidence is marked complete; the first runs
+below were later cancelled.
 
 **Gate bug found by the action-pin demo:** PR #233's first `pin-lint` run passed because
 `scripts/ci/check_action_pins.py` matched `uses:` only at the start of a line and skipped the
-standard `- uses:` step form. This branch fixes the regex and adds 5 regression tests in
-`tests/release/test_check_action_pins.py`; once the fix lands on `release/develop`, PR #233
-must be re-run on its exact head and is expected to fail `pin-lint` while control PR #234
-stays green.
+standard `- uses:` step form. This branch fixes the lint to also catch quoted `uses` keys and
+YAML flow mappings, with regression tests in `tests/release/test_check_action_pins.py`; once
+the fix lands on `release/develop`, PR #233 must be re-run on its exact head and is expected
+to fail `pin-lint` while control PR #234 stays green.
 
-**Observed job results (2026-12-17, exact PR heads):**
+**First-run job observations (2026-12-17, exact PR heads):** all six workflow runs below were
+later cancelled, so none is a current gate result; the controls' overall `ci` aggregate is red
+even though their named jobs reported before cancellation. After this branch lands, rerun each
+PR on its exact head and replace these run IDs with the fresh runs.
 
-| Demo / control | Job | Result | CI run |
+| Demo / control | Job | Named job result before cancellation | Cancelled CI run |
 |---|---|---|---|
 | ci-demo PR 'dependency pin' (#235) | `lockfile` | **fail** (expected) | [49978972971](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978972971) |
-| ci-demo PR 'dependency pin control' (#236) | `lockfile` | pass (expected) | [49978983374](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978983374) |
+| ci-demo PR 'dependency pin control' (#236) | `lockfile` | pass (expected); aggregate `ci` not green | [49978983374](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978983374) |
 | ci-demo PR 'DCO' (#237) | `dco` | **fail** (expected) | [49978994869](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978994869) |
-| ci-demo PR 'DCO control' (#238) | `dco` | pass (expected) | [49979006012](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49979006012) |
-| ci-demo PR 'action pin control' (#234) | `pin-lint` | pass (expected) | [49978959989](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978959989) |
-| ci-demo PR 'action pin' (#233) | `pin-lint` | pass on first run **before** this gate fix; rerun pending after the fix lands | [49978945761](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978945761) |
+| ci-demo PR 'DCO control' (#238) | `dco` | pass (expected); aggregate `ci` not green | [49979006012](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49979006012) |
+| ci-demo PR 'action pin control' (#234) | `pin-lint` | pass (expected); aggregate `ci` not green | [49978959989](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978959989) |
+| ci-demo PR 'action pin' (#233) | `pin-lint` | passed on the first run **before** this gate fix; cancelled; rerun expected to fail | [49978945761](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978945761) |
 
 The benchmark-slowdown demo has no run yet (pending T-N2.3/CON-60).
 

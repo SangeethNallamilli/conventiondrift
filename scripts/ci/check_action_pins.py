@@ -15,8 +15,11 @@ SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 IMAGE_RE = re.compile(
     r"^(?P<indent>\s*)image:\s*[\'\"]?(?P<value>[^\'\"\s#]+)[\'\"]?\s*(?P<comment>#.*)?\s*$"
 )
-USES_RE = re.compile(
-    r"^(?P<indent>\s*)(?:-\s*)?uses:\s*['\"]?(?P<value>[^'\"\s#]+)['\"]?\s*(?P<comment>#.*)?\s*$"
+BLOCK_USES_RE = re.compile(
+    r"^\s*(?:-\s*)?(?:(?P<key_quote>['\"])uses(?P=key_quote)|uses)\s*:\s*(?P<rest>.*)$"
+)
+FLOW_USES_RE = re.compile(
+    r"[{,]\s*(?:(?P<key_quote>['\"])uses(?P=key_quote)|uses)\s*:\s*(?P<rest>[^}\],]*)"
 )
 BANNED_TRIGGERS = ("pull_request_target", "workflow_run")
 
@@ -64,6 +67,55 @@ def check_uses(path: Path, line_no: int, value: str, comment: str | None) -> lis
     return errors
 
 
+def split_yaml_comment(raw: str) -> tuple[str, str | None]:
+    """Split a YAML line into code and trailing comment, ignoring quoted ``#``."""
+    quote: str | None = None
+    escaped = False
+    for index, ch in enumerate(raw):
+        if quote == '"':
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if quote == "'":
+            if ch == "'":
+                quote = None
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+        elif ch == "#" and (index == 0 or raw[index - 1].isspace()):
+            return raw[:index], raw[index:]
+    return raw, None
+
+
+def parse_uses_value(rest: str) -> str:
+    """Extract the action reference from the text after a ``uses:`` key."""
+    value = rest.strip()
+    if not value:
+        return ""
+    if value[0] in {"'", '"'}:
+        quote = value[0]
+        end = value.find(quote, 1)
+        return value[1:end] if end != -1 else value[1:]
+    match = re.match(r"[^\s,}\]]+", value)
+    return match.group(0) if match else ""
+
+
+def iter_uses(raw: str) -> list[tuple[str, str | None]]:
+    """Yield ``(value, comment)`` for block, sequence and flow-mapping uses keys."""
+    code, comment = split_yaml_comment(raw)
+    entries: list[tuple[str, str | None]] = []
+    block = BLOCK_USES_RE.match(code)
+    if block:
+        entries.append((parse_uses_value(block.group("rest")), comment))
+    for match in FLOW_USES_RE.finditer(code):
+        entries.append((parse_uses_value(match.group("rest")), comment))
+    return entries
+
+
 def check_image(path: Path, line_no: int, value: str) -> list[str]:
     """Require container images to be pinned by sha256 digest."""
     loc = f"{path.relative_to(REPO)}:{line_no}"
@@ -88,9 +140,8 @@ def check_file(path: Path) -> list[str]:
                 errors.append(
                     f"{path.relative_to(REPO)}:{i}: forbidden {banned!r} (R5.2 / AC-N3.5)"
                 )
-        match = USES_RE.match(raw)
-        if match:
-            errors.extend(check_uses(path, i, match.group("value"), match.group("comment")))
+        for value, comment in iter_uses(raw):
+            errors.extend(check_uses(path, i, value, comment))
         img = IMAGE_RE.match(raw)
         if img:
             errors.extend(check_image(path, i, img.group("value")))
