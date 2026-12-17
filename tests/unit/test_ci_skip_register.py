@@ -611,13 +611,14 @@ def test_real_manifest_declares_the_legs_each_event_runs() -> None:
     # test_e2e_drivers.py, 35 in test_e2e_slice3.py, 11 in test_e2e_slice4.py, 1 in
     # test_testkit_net_monitor.py and the manifest exclusion guard in
     # test_ci_gate_checkers.py, plus 1 product regression test for CON-104/CON-105/CON-106
-    # in test_render_report.py.
+    # in test_render_report.py, plus the 3 offline SARIF schema tests added by CON-69
+    # (2 in tests/spec/test_sarif_schema.py and 1 in tests/unit/test_render_sarif.py).
     tests_by_python = {
-        "3.11": 11495,
-        "3.12": 11495,
-        "3.13": 11504,
-        "3.14": 11511,
-        "3.15": 11568,
+        "3.11": 11498,
+        "3.12": 11498,
+        "3.13": 11507,
+        "3.14": 11514,
+        "3.15": 11571,
     }
     for leg in events["pull_request"]:
         assert legs[leg]["tests"] == tests_by_python["3.11"], leg

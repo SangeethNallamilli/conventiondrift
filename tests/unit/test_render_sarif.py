@@ -6,11 +6,14 @@ from the code's own constants (D-TL-25).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unicodedata
+from pathlib import Path
 from typing import Any, cast, get_args
 
+import jsonschema  # type: ignore[import-untyped]
 import pytest
 from render_support import (
     HOSTILE_CHARS,
@@ -424,14 +427,14 @@ def test_hostile_artifact_uri_is_one_ascii_reference_per_result() -> None:
     assert uri.startswith("docs/") and uri.endswith(".md")
 
 
-# --- AC-F6.10 official schema (CON-40 S2) ----------------------------------------------------
-
-import hashlib  # noqa: E402
-from pathlib import Path  # noqa: E402
-
-import jsonschema  # type: ignore[import-untyped]  # noqa: E402
+# --- AC-F6.10 official schema (CON-40 S2; provenance pin CON-69) ------------------------------
 
 _SCHEMA_DIR = Path(__file__).resolve().parents[1] / "schema"
+_SCHEMA_SHA256 = "c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e"
+_SCHEMA_UPSTREAM_COMMIT = "a560296ca8c921f3bdb8d4a8db57ab83dae968a7"
+_SCHEMA_SOURCE_URL = (
+    "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
+)
 
 
 def _official_schema() -> dict[str, Any]:
@@ -469,3 +472,25 @@ def test_vendored_sarif_schema_sha256_matches_record() -> None:
     recorded = (_SCHEMA_DIR / "sarif-2.1.0.sha256").read_text(encoding="utf-8").split()[0]
     actual = hashlib.sha256((_SCHEMA_DIR / "sarif-2.1.0.json").read_bytes()).hexdigest()
     assert actual == recorded
+    assert recorded == _SCHEMA_SHA256
+
+
+def test_vendored_sarif_schema_provenance_header_names_upstream_pin() -> None:
+    """The fixture README records upstream commit, source URL, digest and license offline."""
+    header = (_SCHEMA_DIR / "README.md").read_text(encoding="utf-8")
+    for required in (
+        _SCHEMA_UPSTREAM_COMMIT,
+        _SCHEMA_SOURCE_URL,
+        "https://github.com/oasis-tcs/sarif-spec",
+        "sarif-2.1/schema/sarif-schema-2.1.0.json",
+        _SCHEMA_SHA256,
+        "License",
+        "OASIS IPR Policy, RF on RAND Terms Mode",
+        "test-only",
+        "never fetch",
+    ):
+        assert required in header
+    # The header names the same bytes the digest file pins, not a stale upstream snapshot.
+    schema = _SCHEMA_DIR / "sarif-2.1.0.json"
+    assert hashlib.sha256(schema.read_bytes()).hexdigest() == _SCHEMA_SHA256
+    assert _SCHEMA_SHA256 in header
