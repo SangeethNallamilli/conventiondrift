@@ -84,7 +84,7 @@ Configuration covers thresholds, excludes, enabled checkers and per-rule ignores
 - **Dependabot and fork pull requests.** Dependabot pull requests get no comment, whatever permissions the workflow grants; the job summary and SARIF report still contain the findings. Pull requests from forks are also read-only and get no comment; annotations and the job summary are still produced.
 - **Runner Python.** The Action runs on the runner's preinstalled Python 3.11 or newer and does not download another Python. A file whose syntax is newer than that runner interpreter is listed under skipped files as a syntax error and is not analyzed.
 - **Money checker is experimental.** The money checker is off by default. If you enable it in the config file, its results are labelled "experimental".
-- **Static name matching.** The checkers match calls by name and do not follow aliases, rebound names or whole-program type information. In v0.1, aliased or rebound calls such as `from logging import info; info()`, `p = print`, or `from builtins import print as p`, and third-party logger calls such as `structlog`'s, are not counted as sites.
+- **Static name matching.** The checkers match calls by name and do not follow aliases, rebound names or whole-program type information. In v0.1, aliased or rebound calls such as `from logging import info; info()`, `p = print`, or `from builtins import print as p` are not counted as sites. Logging calls are matched by receiver name, so `logger.info(...)` or `log.warning(...)` counts even when the logger comes from a third-party library such as `structlog`; chained calls such as `structlog.get_logger().info()` are not counted because only the `getLogger` factory name is recognized.
 
 ## How this compares
 

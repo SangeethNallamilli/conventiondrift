@@ -70,7 +70,10 @@ def test_t057_readme_known_limits_and_sections() -> None:
         "syntax is newer than that runner interpreter",
         "money checker is off by default",
         'labelled "experimental"',
-        "structlog",
+        "Logging calls are matched by receiver name",
+        "counts even when the logger comes from a third-party library such as `structlog`",
+        "chained calls such as `structlog.get_logger().info()` are not counted",
+        "only the `getLogger` factory name is recognized",
     ):
         assert required in limits, f"known limits no longer state: {required}"
 
