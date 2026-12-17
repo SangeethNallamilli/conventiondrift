@@ -19,6 +19,8 @@ from typing import Any, Protocol, cast
 
 import pytest
 
+import conventiondrift._vendor.yaml as vendored_yaml
+
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts" / "ci"
 
@@ -184,6 +186,34 @@ def test_real_manifest_leg_groups_are_known_and_non_empty() -> None:
         assert len(set(groups)) == len(groups), leg
         assert set(groups) <= set(tm.LEDGER_GROUPS), leg
         assert "tests" not in entry, leg
+
+
+def test_git_minimum_container_uploads_junit_and_collect_reports_separately() -> None:
+    """CON-90: upload-artifact v7 mis-roots a multiline path list in the container job."""
+    workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    job = vendored_yaml.safe_load(workflow)["jobs"]["git-minimum"]
+    assert "container" in job
+    uploads = [
+        step
+        for step in job["steps"]
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    ]
+    by_name = {step["with"]["name"]: step["with"] for step in uploads}
+    expected = {
+        "junit-git-minimum-${{ matrix.half }}": (
+            "${{ runner.temp }}/junit-git-minimum-${{ matrix.half }}.xml"
+        ),
+        "junit-git-minimum-${{ matrix.half }}-collect": (
+            "${{ runner.temp }}/collect-git-minimum-${{ matrix.half }}.json"
+        ),
+    }
+    assert set(by_name) == set(expected)
+    for name, path in expected.items():
+        inputs = by_name[name]
+        assert name.startswith("junit-")
+        assert inputs["path"] == path
+        assert isinstance(inputs["path"], str) and "\n" not in inputs["path"]
+        assert inputs["if-no-files-found"] == "error"
 
 
 def test_manifest_catch_all_is_complete_and_disjoint() -> None:

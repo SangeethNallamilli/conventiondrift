@@ -1042,10 +1042,18 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          # Keep the container job's upload paths as two separate single-path artifacts:
+          # upload-artifact v7 mis-roots a multiline path list here (least common ancestor
+          # "/"), nesting the JUnit XML and dropping the collect JSON.
           name: junit-git-minimum-${{ matrix.half }}
-          path: |
-            ${{ runner.temp }}/junit-git-minimum-${{ matrix.half }}.xml
-            ${{ runner.temp }}/collect-git-minimum-${{ matrix.half }}.json
+          path: ${{ runner.temp }}/junit-git-minimum-${{ matrix.half }}.xml
+          if-no-files-found: error
+      - name: Upload manifest collection counts for the skip ledger
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-git-minimum-${{ matrix.half }}-collect
+          path: ${{ runner.temp }}/collect-git-minimum-${{ matrix.half }}.json
           if-no-files-found: error
 
 
