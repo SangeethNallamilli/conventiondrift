@@ -150,7 +150,7 @@ def test_ac_f1_2_subfolder_scope_counts_6(tmp_path: Path) -> None:
     assert len(rules) == 1, f"AC-F1.2: exactly one http-client rule, got {len(rules)}"
     side = rules[0]["head"]
     assert side["overall"]["relevant"] == 6, "AC-F1.2: relevant-site count is 6"
-    assert side["sites"], "AC-F1.2: the counted sites are listed"
+    assert len(side["sites"]) == 6, "AC-F1.2: all 6 counted sites are listed"
     for site in side["sites"]:
         assert site["file"].startswith("services/billing/"), (
             f"AC-F1.2: counted site outside the scope: {site['file']}"
