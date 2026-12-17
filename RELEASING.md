@@ -62,8 +62,20 @@ when that branch exists. Expected check outcomes are to be recorded on each PR's
 standard `- uses:` step form. This branch fixes the regex and adds 5 regression tests in
 `tests/release/test_check_action_pins.py`; once the fix lands on `release/develop`, PR #233
 must be re-run on its exact head and is expected to fail `pin-lint` while control PR #234
-stays green. The other demo results are still pending their first CI runs; no expected result
-is claimed as observed until its run ID is recorded here.
+stays green.
+
+**Observed job results (2026-12-17, exact PR heads):**
+
+| Demo / control | Job | Result | CI run |
+|---|---|---|---|
+| ci-demo PR 'dependency pin' (#235) | `lockfile` | **fail** (expected) | [49978972971](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978972971) |
+| ci-demo PR 'dependency pin control' (#236) | `lockfile` | pass (expected) | [49978983374](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978983374) |
+| ci-demo PR 'DCO' (#237) | `dco` | **fail** (expected) | [49978994869](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978994869) |
+| ci-demo PR 'DCO control' (#238) | `dco` | pass (expected) | [49979006012](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49979006012) |
+| ci-demo PR 'action pin control' (#234) | `pin-lint` | pass (expected) | [49978959989](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978959989) |
+| ci-demo PR 'action pin' (#233) | `pin-lint` | pass on first run **before** this gate fix; rerun pending after the fix lands | [49978945761](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/49978945761) |
+
+The benchmark-slowdown demo has no run yet (pending T-N2.3/CON-60).
 
 ### What to check after creation
 
