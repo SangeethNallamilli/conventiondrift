@@ -27,7 +27,7 @@ available and what is still missing, so a reader does not mistake a planned chec
 | AC-R.5 | `DECISIONS.md` D-PM-02 | No | The team copy of `DECISIONS.md` with the recorded comparison claims; it is not in this repository at the time of writing. |
 | AC-R.6 | User documentation set | Partial | The source set now exists under `docs/user/` with a MkDocs config (`mkdocs.yml`): index, quickstart, how-to guides, eight checker pages, full reference (I-1, I-3, I-4, I-5, I-6, I-7, I-8, I-9), how-it-works, troubleshooting and platform notes (CON-58). Public hosting/deployment has not been done; PM and QA verify at release. |
 | AC-R.6 | Full team `INTERFACES.md` | No | The in-repo `INTERFACES.md` is an extract of I-8 and I-9 and already carries the I-8 money-name list. The remaining I-1, I-3 and I-7 forms live in the team document, which a reviewer must have to hand. |
-| AC-F10.2 | Final public `README.md` and QA sandbox Set Q | Partial | README quickstart is present (CON-57); the QA sandbox still needs to be available, blocked by CON-62 (T-043, Set Q). CON-56 is Set T (T-054), not this sandbox. |
+| AC-F10.2 | Final public `README.md` and QA sandbox Set Q | Partial | README quickstart is present (CON-57); Set Q repos and fork are provisioned (CON-62, T-043; `qa-history` soak handoff 2026-12-17T17:10:52Z, earliest release-gate date 2026-12-27), `qa-fresh` and its fork remain unconfigured, and QA's README-only run plus a published `v1` remain release-time. CON-56 is Set T (T-054), not this sandbox. |
 
 <a id="manual_ac_r_5_readme_sections"></a>
 ## AC-R.5: README sections
@@ -164,6 +164,6 @@ sign-off.
 check that the README workflow matches Appendix A. It does not replace QA's manual run.
 
 **Cannot run yet:** the README quickstart now exists (CON-57), but it targets the `v1` release tag
-and carries a caveat that `v1` is not published yet; the QA sandbox is also blocked by CON-62
-(T-043, Set Q; CON-56 is Set T, T-054). Before QA runs this section at release, `v1` must be
-published and the Set Q sandbox must exist.
+and carries a caveat that `v1` is not published yet. Set Q `qa-fresh` and its fork are now
+provisioned unconfigured (CON-62, T-043; CON-56 is Set T, T-054), so QA's README-only run remains
+release-time. Before QA runs this section at release, `v1` must be published.
