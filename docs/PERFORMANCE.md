@@ -20,9 +20,12 @@
   retune run is labelled with its load average (~14).
 - Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-26.04), seed
   `20261112`, evidence supplied by the DevOps Engineer. Hosted confirmation is **not green**:
-  B10k and E.12 failures on the recorded heads are listed below; the latest measured head
-  `bd1f071` failed B10k wall/head-analyze on 4/5 hosted jobs and E.12 wall/base-analyze on
-  5/5 hosted jobs. The pure-Python analysis floor and the resulting blocker are documented below.
+  B10k and E.12 failures on the recorded heads are listed below; the latest fresh run is on
+  PR #231's exact head `689f479f` (merged as `a3961868`), where B10k and E.12 walls passed
+  but B10k `report` and E.12 `base-analyze`/`report` failed, B500 passed, and both AC-N2.3
+  baseline gates failed only because there were 0 usable successful main runs (needs 5).
+  T-034/CON-59 remains **not hosted-green**. The pure-Python analysis floor, earlier
+  `bd1f071` evidence and the native walker path are documented below.
 
 ## Hosted baseline before tuning (base `c82938f`)
 
@@ -205,18 +208,48 @@ does not change any budget, tolerance, hard limit or threshold.
     **5.061 s** native vs **5.984 s** pure; `base-analyze` **4.061 s** vs **4.559 s**
     (-10.9%); wall **20.278 s** vs **21.726 s**. All local stages are inside budget on this
     loaded host, as before.
-- **What remains unchanged / hosted-only:** no hosted benchmark has run on this extension
-  yet; the latest hosted evidence is still the failed `bd1f071` B10k/E.12 data above, and
-  T-034 is still not performance-green. The walker cannot reduce the Python parser cost:
-  on the hosted slow host, E.12 `base-analyze` was already parse-bound and a C walker alone
-  is not expected to bring 13.806-23.910 s under the 6.25 s tolerance (a full native parser
+- **What remains unchanged / hosted-only:** the fresh exact-head hosted bench run on PR #231
+  (`689f479f`, merged as `a3961868`) is recorded below: B500 passed, B10k/E.12 walls passed
+  but B10k `report` and E.12 `base-analyze`/`report` still failed, and both AC-N2.3 baseline
+  gates failed because the main baseline had 0 usable successful runs (needs 5), not on a
+  timing result. T-034/CON-59 is **still not hosted-green**; the Slice 2 native path remains,
+  and budgets/tolerances are unchanged. The walker cannot reduce the Python parser cost: on
+  the hosted slow host, E.12 `base-analyze` was already parse-bound and a C walker alone is
+  not expected to bring 13.806-23.910 s under the 6.25 s tolerance (a full native parser
   would be required). Also, the composite GitHub Action downloads the action repository at
   the pinned ref and `entry/cd_action.py` imports only `<action_path>/src`; T-030 forbids
   `pip`/build/setup steps in `action.yml`, so a `uses:` Action run has no compiled extension
   unless the Action/release packaging is redesigned, and uses the pure-Python fallback. The
   hosted `bench.yml` and installed-CLI paths do compile and use the extension. This
-  limitation and the need for fresh hosted reruns are reported to Manager; no threshold,
-  tolerance, budget or retry rule was changed.
+  limitation remains reported to Manager; no threshold, tolerance, budget or retry rule was
+  changed.
+
+## Hosted exact-head evidence after CON-59 (PR #231 head `689f479f`, merged as `a3961868`)
+
+Fresh hosted runs were recorded on PR #231's exact head
+`689f479f0c6c8cfb2b6ad6e1157a47e9ef828cb8` (merged into `release/develop` as squash
+`a39618686872cbeb0c3349166ec013f79934c353`). This is the current hosted result for the
+Slice 2 native/retune path. It is **not performance-green**: T-034/CON-59 remains
+hosted-red, and no budget, tolerance, threshold or retry rule was changed.
+
+- **Required CI run `50130666884` completed successfully** on exact head `689f479f`.
+- **Bench run `50130666708` completed with failure: 4 failed, 10 passed, 0 skipped**
+  (14 collected, 0 re-run).
+- **B500:** all timing and wall checks passed; walls **2.178-2.282 s** (under the 15 s hard
+  limit).
+- **B10k (AC-N2.1):** walls passed 5/5 at **38.438-40.662 s** (under 60 s), but `report`
+  failed 5/5 at **10.757-11.014 s** (over the 3.75 s tolerance on the unchanged 3 s budget).
+- **AC-E.12 large PR:** walls passed 5/5 at **49.200-52.163 s** (under 60 s), but
+  `base-analyze` failed 5/5 at **9.422-10.094 s** (over the 6.25 s tolerance) and `report`
+  failed 5/5 at **10.782-13.735 s** (over the 3.75 s tolerance on the unchanged 3 s budget).
+- **Both AC-N2.3 regression gates** (`b10k` and `b500`) failed only because the main baseline
+  had **0 usable successful main runs (needs 5)**: `main-branch baseline is not ready: found
+  0 usable successful main runs, need 5`. This is a missing-baseline failure, not a timing
+  result; the 5-run successful main baseline remains pending.
+- **Earlier code-identical head `3d402cc8`:** bench run `50125091990` failed similarly
+  (4 failed, 10 passed, 0 skipped; B10k `report` 8.880-9.339 s; E.12 `base-analyze`
+  9.933-10.309 s and `report` 8.949-9.582 s). The exact-head run `50130666708` above is the
+  primary hosted evidence.
 
 ## Native report writer and streaming pass-through (CON-59 Slice 2A)
 
@@ -379,13 +412,16 @@ local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.
 Local retune status: B10k, B500 and E.12 walls and all recorded stages are within
 budgets/tolerance in these local runs under a shared load average of ~14 (E.12 `base-analyze`
 5.154 s is within the 6.25 s tolerance; earlier local 8.040 s was on a different load). This
-does **not** establish hosted acceptance: hosted `bd1f071` B10k failed wall/head-analyze on
-3/5 and 4/5 jobs respectively, and hosted E.12 on `bd1f071` failed wall/base on 5/5 jobs
-(base-analyze 13.806-23.910 s). The pure-Python analysis floor section above records why
-further in-language tuning cannot close the slow-host gap. The user selected the optional
-C-API walker (implemented above and measured locally); hosted confirmation on the new head
-has not been run, the Action `uses:` path still falls back to pure Python without a compiler
-step, and E.12 base-analyze remains parse-bound on slow hosted hosts.
+does **not** establish hosted acceptance. The fresh exact-head hosted run on PR #231
+(`689f479f`, merged as `a3961868`) is recorded above: required CI run `50130666884` passed;
+bench run `50130666708` failed 4/10 with 0 skipped; B500 passed; B10k and E.12 walls passed
+but B10k `report` and E.12 `base-analyze`/`report` missed their budgets; both AC-N2.3 gates
+failed only because the main baseline had 0 usable successful main runs (needs 5), not on a
+timing result. T-034/CON-59 is **not hosted-green** and the Slice 2 native path remains; the
+Action `uses:` path still falls back to pure Python without a compiler step, and E.12
+base-analyze remains parse-bound on slow hosted hosts. Earlier hosted `bd1f071` B10k failed
+wall/head-analyze on 3/5 and 4/5 jobs respectively, and E.12 on `bd1f071` failed wall/base
+on 5/5 jobs (base-analyze 13.806-23.910 s).
 
 ## Correctness checks for the streaming/scope fixes
 
