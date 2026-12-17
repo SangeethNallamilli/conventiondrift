@@ -36,10 +36,13 @@
 # standing DevOps step closes and reopens this PR (or pushes a real
 # commit to nightly/promote), which fires the full 3.11-3.15 matrix on
 # the exact head, associated with the PR and counted by protection.
-# Re-arming after a close/reopen is one command: gh pr merge --auto
-# --merge. If DevOps fires the run by pushing instead, the armed
-# auto-merge survives and lands the merge commit by itself once `ci` is
-# green.
+# Re-arming after a close/reopen must pass the same explicit merge-commit
+# subject/body with the Signed-off-by trailer (GraphQL
+# enablePullRequestAutoMerge commitHeadline/commitBody, as the promotion
+# step does); a bare `gh pr merge --auto --merge` lands a merge commit
+# without the trailer (PR #243). If DevOps fires the run by pushing
+# instead, the armed auto-merge survives and lands the merge commit by
+# itself once `ci` is green.
 #
 # Schedule: 09:00 UTC = 04:00 Eastern Standard Time (owner request
 # 2026-11-26). GitHub cron is UTC-only, so during US daylight time
@@ -302,9 +305,10 @@ jobs:
             retire_pr "$BR" main
             exit 0
           fi
+          promo_subject="Nightly: promote release/develop to main"
+          promo_body="$(printf '%s\n\n%s' "Automated nightly promotion (owner decision 2026-11-19; gates re-set 2026-12-03; merge methods reversed 2026-12-06: the promotion lands as a MERGE COMMIT, which preserves ancestry so the nightly merge stops conflicting). Promotion gates: this PR mergeable with no conflicts and up to date, and the required ci context green on this exact head. Macroscope and the Software Tester's PASS are NOT gates for main. The protection-counted CI run is fired by the standing DevOps step (close and reopen this PR, or push a real commit to nightly/promote); merge-commit auto-merge is armed below and lands the promotion by itself once ci is green." "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>")"
           pr="$(gh pr list --repo "$REPO" --head "$BR" --base main --state open --json number --jq '.[0].number // empty')"
           if [ -z "$pr" ]; then
-            promo_body="$(printf '%s\n\n%s' "Automated nightly promotion (owner decision 2026-11-19; gates re-set 2026-12-03; merge methods reversed 2026-12-06: the promotion lands as a MERGE COMMIT, which preserves ancestry so the nightly merge stops conflicting). Promotion gates: this PR mergeable with no conflicts and up to date, and the required ci context green on this exact head. Macroscope and the Software Tester's PASS are NOT gates for main. The protection-counted CI run is fired by the standing DevOps step (close and reopen this PR, or push a real commit to nightly/promote); merge-commit auto-merge is armed below and lands the promotion by itself once ci is green." "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>")"
             url="$(gh pr create --repo "$REPO" --base main --head "$BR" \
               --title "Nightly: promote release/develop to main" \
               --body "$promo_body")"
@@ -316,11 +320,14 @@ jobs:
           # new commit, main would share no ancestry with
           # release/develop, and the next night's merges API would fail
           # with a 409 again; a merge commit keeps release/develop's tip
-          # as a parent, so ancestry survives. The merge commit's message
-          # is the PR title plus body, and the body carries the
-          # Signed-off-by so the landing commit stays DCO-signed; ci.yml's
-          # dco job skips push to main, so nothing enforces it there - it
-          # is convention, not a gate.
+          # as a parent, so ancestry survives. GitHub's default auto-merge
+          # message is "Merge pull request #N from ..." plus the PR title;
+          # it drops the PR body's Signed-off-by trailer (PR #243 landed
+          # without one). Pass an explicit commit subject/body through
+          # GraphQL enablePullRequestAutoMerge (commitHeadline/commitBody)
+          # so the landing merge commit stays DCO-signed; ci.yml's dco job
+          # skips push to main, so nothing enforces it there - it is
+          # convention, not a gate.
           #
           # F2/F4: a dispatched run is never protection-counted, so the
           # job does not dispatch CI at all. It arms merge-commit
@@ -328,7 +335,25 @@ jobs:
           # on this head, the promotion lands without a further merge
           # command. Arming tolerates failure: if auto-merge cannot be
           # armed, the standing DevOps step arms it after firing CI.
-          gh pr merge "$pr" --repo "$REPO" --auto --merge \
-            || echo "WARN: could not arm auto-merge on #$pr; DevOps arms it after firing CI"
-          echo "promotion PR #$pr is open at $built; merge-commit auto-merge armed"
+          pr_id="$(gh api "repos/$REPO/pulls/$pr" --jq .node_id)" || pr_id=""
+          if [ -n "$pr_id" ] && gh api graphql \
+            -f query="mutation(\$pullRequestId: ID!, \$commitHeadline: String!, \$commitBody: String!) {
+              enablePullRequestAutoMerge(input: {
+                pullRequestId: \$pullRequestId,
+                mergeMethod: MERGE,
+                commitHeadline: \$commitHeadline,
+                commitBody: \$commitBody
+              }) {
+                pullRequest {
+                  autoMergeRequest { mergeMethod commitHeadline commitBody }
+                }
+              }
+            }" \
+            -f pullRequestId="$pr_id" \
+            -f commitHeadline="$promo_subject" \
+            -f commitBody="$promo_body" >/dev/null; then
+            echo "promotion PR #$pr is open at $built; merge-commit auto-merge armed with Signed-off-by trailer"
+          else
+            echo "WARN: could not arm auto-merge on #$pr; DevOps arms it after firing CI with the explicit Signed-off-by subject/body"
+          fi
           echo "standing DevOps step: close/reopen (or push to) $BR to fire the protection-counted ci run; the merge commit lands when ci is green"
