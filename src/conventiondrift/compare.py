@@ -58,6 +58,7 @@ from conventiondrift.model import (
     Alternative,
     Case,
     CausingFile,
+    CompactSiteResults,
     ConflictIndex,
     Rule,
     RuleMatch,
@@ -147,13 +148,26 @@ def _causing_files(
     """Head-minus-base site deltas per changed file; base paths follow renames."""
     following: Counter[str] = Counter()
     contradicting: Counter[str] = Counter()
-    for r in head.sites:
-        if r.site.file in changed:
-            (following if r.follows else contradicting)[r.site.file] += 1
-    for r in base.sites:
-        path = renames.get(r.site.file, r.site.file)
-        if path in changed:
-            (following if r.follows else contradicting)[path] -= 1
+    if type(head.sites) is CompactSiteResults:
+        for path, (follow, contra) in head.sites.file_counts(changed).items():
+            following[path] += follow
+            contradicting[path] += contra
+    else:
+        for r in head.sites:
+            if r.site.file in changed:
+                (following if r.follows else contradicting)[r.site.file] += 1
+    if type(base.sites) is CompactSiteResults:
+        inverse = {new: old for old, new in renames.items()}
+        base_paths = {inverse.get(path, path) for path in changed}
+        for base_path, (follow, contra) in base.sites.file_counts(base_paths).items():
+            path = renames.get(base_path, base_path)
+            following[path] -= follow
+            contradicting[path] -= contra
+    else:
+        for r in base.sites:
+            path = renames.get(r.site.file, r.site.file)
+            if path in changed:
+                (following if r.follows else contradicting)[path] -= 1
     files = [
         CausingFile(
             file=path, following_delta=following[path], contradicting_delta=contradicting[path]
@@ -209,9 +223,18 @@ def suggest(rule: Rule, head: SideResult | None) -> Suggestion:
     if match is None:
         return Suggestion(kind="none", named_option=None, alternatives=(), new_text=None)
     named = min(match.preferred) if match.preferred else None
-    counts = Counter(
-        r.site.option for r in (head.sites if head else ()) if r.site.option not in match.preferred
-    )
+    if head is not None and type(head.sites) is CompactSiteResults:
+        counts: Mapping[str, int] = {
+            option: count
+            for option, count in head.sites.option_counts.items()
+            if option not in match.preferred
+        }
+    else:
+        counts = Counter(
+            r.site.option
+            for r in (head.sites if head else ())
+            if r.site.option not in match.preferred
+        )
     alternatives = tuple(
         Alternative(option=option, sites=n)
         for option, n in sorted(counts.items(), key=lambda item: (-item[1], item[0]))

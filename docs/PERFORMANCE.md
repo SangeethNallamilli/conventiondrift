@@ -15,12 +15,11 @@
   parsing that file when only stats/wall are checked (`test_ac_e_12_large_pr_expected_findings`
   keeps the default parsed report).
 - Local runner: Apple M1 Max, 10 CPUs, macOS 15.6, Python 3.11.7, Git 2.46.0. **Caveat:** the
-  local host was shared with other agents during these measurements (load average was often
-  25-36), so absolute local numbers are noisy; before/after pairs were taken on the same host
-  under the same load pattern.
-- Hosted runner: GitHub `ubuntu-latest` / `ubuntu-24.04`, seed `20261112`, Action ref base
-  `c82938f`; evidence supplied by the DevOps Engineer (runs named below). Hosted post-tuning
-  confirmation is pending the CON-59 branch head.
+  local host is shared with other agents (load varied from ~5 to ~36 across runs), so absolute
+  local numbers are noisy; before/after pairs were taken on the same host.
+- Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-26.04), seed
+  `20261112`, evidence supplied by the DevOps Engineer. Hosted post-tuning confirmation against
+  the latest CON-59 head is pending.
 
 ## Hosted baseline before tuning (base `c82938f`)
 
@@ -33,6 +32,18 @@
 
 The hosted Action wall also included 43-64 s outside the six stages (verdict/compare object
 construction and process teardown); this is visible in the wall minus stage sum.
+
+## Hosted diagnostic after first tuning attempt (head `c7db2a42`)
+
+| Case | Runs | Result |
+|---|---|---|
+| B10k sequential | `49978192417` job 1 | Wall **82.920 s** (still >60 s); stages: startup 0.011, discover 3.221, head-analyze **43.426**, base-analyze 0.566, history 2.506, report 0.040; text-run stage sum 49.770 s, leaving ~33 s outside recorded stages. `workers=4`, files_parsed 10050, ast_nodes 37300213. |
+| B500 sequential, 5 fresh jobs | `49978778050` | All walls under 15 s (8.951, 8.636, 5.400, 7.564, 5.743 s; median 7.564 s); stages within B500 tolerance (head-analyze 1.765-2.445, base-analyze 0.034-0.062). Reports were invalid JSON from the trusted-chunk bug fixed below. |
+| AC-E.12 | held | Not run against `c7db2a42`; held for the next tuned head. |
+
+The diagnostic showed two separate costs: stage-labelled analysis work (now full head parsing
+under `head-analyze`) and unlabelled verdict construction in the wall gap. The next head fixes
+both the JSON chunk corruption and the hidden verdict cost.
 
 ## Local baseline before tuning (base branch `c82938f`)
 
@@ -52,37 +63,58 @@ local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.
   (25 s budget) and only changed base files under `base-analyze` (5 s budget), deriving the
   base analysis with the existing `incremental_base` merge. Previously the full base tree was
   parsed under `base-analyze` and only changed head files under `head-analyze`.
+  When a head policy/marker change narrows the discovered Python scope (for example deleting
+  `AGENTS.md` leaves no head instruction scope), the deferred path now also analyses every
+  base file missing from the head discovery, matching the eager base analysis (AC-E.10).
 - **Blob cache:** a per-run cache of small blobs by object id avoids reading every unchanged
   file through `git cat-file --batch` twice during base and head discovery; size limits are
   enforced for every caller.
-- **AST walker:** inline handler dispatch, leaf-node child skipping, and direct child-field
-  iteration keep the same one-parse/one-walk contract and node counts while cutting walk CPU
-  (microbench on 80 B500 files: 0.545 s -> 0.383 s CPU, 280,620 nodes unchanged).
+- **AST walker:** inline handler dispatch, cached reversed field tuples, direct child pushing,
+  and leaf-node child counting skip keep the same one-parse/one-walk contract and node counts
+  while cutting walk CPU.
 - **Verdicts / side results:** `Analysis.sites` flattens already-sorted per-file tuples without
-  re-hashing/sorting; `side_result` counts in one pass with a precomputed follows map, cached
-  recent-line lookup, and no second sort for sorted input; identical checker/match/scope rules
-  share one immutable `SideResult`; the `SideResult.sites` sorted check is inline.
-- **JSON report streaming:** 1 MiB chunks, binary stdout buffer writes, an exact fast path for
-  `TrustedSiteResults` built by `side_result`, cached serialized chunks for duplicated sides,
-  and unchanged defensive formatting for hand-built `SideResult` rows (all byte-identity tests
-  compare against `render_json`).
+  re-hashing/sorting; `side_result` counts with `Counter`, derives recent counts by binary
+  search over sorted sites, and returns a compact lazy `CompactSiteResults` view instead of
+  materialising millions of `SiteResult` objects. `compare` uses per-changed-file counts and
+  suggestion option counts directly from the compact view; identical checker/match/scope rules
+  share one immutable `SideResult`; `_site_lines` uses C-level `set(map(...))`. This removed the
+  previously unlabelled ~16 s local / ~30 s hosted verdict cost from wall time.
+- **JSON report streaming:** 1 MiB chunks, binary stdout buffer writes, validated fast paths
+  for `TrustedSiteResults` and `CompactSiteResults` with correct comma/prefix handling across
+  every 4096-row chunk boundary, cached serialized chunks for duplicated sides, and unchanged
+  defensive formatting for hand-built `SideResult` rows (byte-identity tests compare against
+  `render_json`). Regression tests cover 4096/4097/8193 trusted rows and 4097 compact rows.
 - **Benchmark harness:** `run_check` discards the huge JSON stdout instead of capturing it as a
   Python string, and accepts `load_report=False` so timing assertions do not parse the ~2 GB
-  report. `tests/spec/test_edge_cases.py` (E.12 findings) keeps the parsed report. Budgets and limits unchanged.
+  report. `tests/spec/test_edge_cases.py` (E.12 findings) keeps the parsed report. Budgets and
+  limits unchanged.
 
-## Local before/after (same host, loaded)
+## Local before/after (same host, shared load)
 
 | Case | Version | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | B10k `bench-pr` | before | 84.479 s median | 0.060 | 3.978 | 0.372 | 21.072 | 2.582 | 21.629 |
-| B10k `bench-pr` | after (1 run) | **40.091 s** | 0.053 | 2.441 | 15.679 | 0.326 | 2.348 | **3.154** |
-| B10k `bench-pr-5000` | after (1 run) | 62.951 s | 0.050 | 3.011 | 20.419 | **12.000** | 3.035 | 4.075 |
+| B10k `bench-pr` | after first pass | 40.091 s | 0.053 | 2.441 | 15.679 | 0.326 | 2.348 | 3.154 |
+| B10k `bench-pr` | **after compact verdicts** (1 run, load ~5-10) | **21.756 s** | 0.050 | 2.194 | 12.464 | 0.312 | 2.113 | 2.888 |
+| B10k `bench-pr-5000` | after first pass | 62.951 s | 0.050 | 3.011 | 20.419 | **12.000** | 3.035 | 4.075 |
+| B10k `bench-pr-5000` | **after compact verdicts** (1 run, load ~5) | **31.671 s** | 0.056 | 2.709 | 12.287 | **8.040** | 2.746 | 2.831 |
 | B500 `bench-pr` | before | 4.601 s median | 0.077 | 0.266 | 0.038 | 1.652 | 0.272 | 0.776 |
-| B500 `bench-pr` | after (3 runs, median) | **2.949 s** | 0.061 | 0.252 | 1.250 | 0.033 | 0.321 | 0.191 |
+| B500 `bench-pr` | after first pass | 2.949 s median | 0.061 | 0.252 | 1.250 | 0.033 | 0.321 | 0.191 |
+| B500 `bench-pr` | **after compact verdicts** (3 runs, median) | **1.755 s** | 0.051 | 0.158 | 0.828 | 0.030 | 0.234 | 0.170 |
 
-Local after status: B10k and B500 stages are within budget/tolerance in these runs, and B10k
-wall is under the 60 s hard limit. **Known residual on the loaded local host:** E.12
-`base-analyze` was 12.0 s vs the 6.25 s tolerance, `report` 4.075 s vs 3.75 s, and wall
-62.951 s vs 60 s; the host load was ~36 during that single run. These E.12 numbers are not yet
-confirmed on a dedicated GitHub runner; the hosted rerun against the CON-59 head is the
-remaining gate, and E.12 base-analyze is not claimed passing until that evidence exists.
+Local after status: B10k and B500 walls and all recorded stages are within budgets/tolerance in
+these runs; E.12 wall, head-analyze, discover, history and report are within budget/tolerance.
+**Known residual:** E.12 `base-analyze` is still **8.040 s vs the 6.25 s tolerance** locally
+(5000 changed base files parsed on the 10-core host); the hosted rerun against the latest head
+is the remaining gate, and E.12 base-analyze (and hosted B10k stage/wall confirmation) is not
+claimed passing until that evidence exists.
+
+## Correctness checks for the streaming/scope fixes
+
+- `tests/spec/test_edge_cases.py::test_ac_e_12_large_pr_expected_findings` passes with the full
+  ~1.95 GB report parsed as valid JSON and findings equal to the labeled expected set.
+- `tests/spec/test_edge_cases.py::test_ac_e_10_delete_instruction_file` passes again; a unit
+  regression in `tests/unit/test_pipeline_sides.py` checks deferred base sites equal eager base
+  sites when the head has no instruction file.
+- Trusted/compact JSON chunk boundary tests compare streamed bytes against `render_json` and
+  parse them back with `json.loads`.

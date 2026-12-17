@@ -554,3 +554,52 @@ def test_deferred_compare_matches_eager_analysis_and_splits_the_stages(
     assert head.analysis.files_parsed + head.base.analysis.files_parsed == (
         eager_head.analysis.files_parsed + eager_base.analysis.files_parsed
     )
+
+
+def test_deferred_compare_keeps_base_sites_when_head_deletes_instruction_file() -> None:
+    """AC-E.10: no head instruction scope must not drop base Python sites."""
+    base_files = {
+        "AGENTS.md": b"# Rules\n\nUse requests for HTTP calls.\n",
+        "src/app.py": b'import requests\nrequests.get("http://x")\n',
+    }
+    head_files = {"src/app.py": b'import requests\nrequests.get("http://x")\n'}
+
+    class DeleteInstructionGit(FakeGit):
+        def changed_files(self, base_sha: str, head_sha: str) -> list[tuple[str, str | None, str]]:
+            return [("D", None, "AGENTS.md")]
+
+    eager_base = read_base(git=FakeGit(base_files), sha=SHA, checkers=registry(), repo_root="/repo")
+    eager_head = read_head(
+        git=DeleteInstructionGit(head_files),
+        sha="b" * 40,
+        mode="compare",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=eager_base,
+        repo_root="/repo",
+    )
+    deferred_base = read_base(
+        git=FakeGit(base_files),
+        sha=SHA,
+        checkers=registry(),
+        repo_root="/repo",
+        defer_analysis=True,
+    )
+    head = read_head(
+        git=DeleteInstructionGit(head_files),
+        sha="b" * 40,
+        mode="compare",
+        inputs=Inputs(),
+        checkers=registry(),
+        extractor=RuleExtractor(),
+        base=deferred_base,
+        repo_root="/repo",
+    )
+    assert head.base is not None
+    assert head.base.discovery.py_files == eager_base.discovery.py_files
+    assert set(head.base.analysis.py_sites) == set(head.analysis.py_sites)
+    for checker_id, files in head.base.analysis.py_sites.items():
+        assert files == eager_base.analysis.py_sites[checker_id]
+    assert head.analysis.py_sites == eager_head.analysis.py_sites
+    assert head.base.analysis.sites("http-client") == eager_base.analysis.sites("http-client")

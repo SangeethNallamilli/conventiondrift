@@ -333,13 +333,16 @@ class Walker:
             # Local bindings keep the per-node cost low: B10k has ~37 million AST nodes.
             stack: list[ast.AST] = [tree]
             pop = stack.pop
-            extend = stack.extend
+            append_node = stack.append
             dispatch = self._dispatch
             dispatch_get = dispatch.get
             handlers_for = self._handlers_for
             failed = self.failed
             options = self._options
             leaf_types = _LEAF_AST_TYPES
+            reversed_fields: dict[type[ast.AST], tuple[str, ...]] = {}
+            fields_get = reversed_fields.get
+            ast_type = ast.AST
             while stack:
                 node = pop()
                 nodes += 1
@@ -360,22 +363,34 @@ class Walker:
                         except BaseException as exc:  # noqa: BLE001 -- I-11: failing checker isolated
                             failed[cid] = type(exc).__name__
                 if kind not in leaf_types:
-                    children: list[ast.AST] = []
-                    append_child = children.append
-                    for field_name in node._fields:
-                        try:
-                            value = getattr(node, field_name)
-                        except AttributeError:
-                            continue
-                        if isinstance(value, ast.AST):
-                            append_child(value)
-                        elif isinstance(value, list):
-                            for item in value:
-                                if isinstance(item, ast.AST):
-                                    append_child(item)
-                    if children:
-                        children.reverse()
-                        extend(children)
+                    node_fields = fields_get(kind)
+                    if node_fields is None:
+                        node_fields = tuple(reversed(node._fields))
+                        reversed_fields[kind] = node_fields
+                    for field_name in node_fields:
+                        value = getattr(node, field_name, None)
+                        if isinstance(value, list):
+                            for item in reversed(value):
+                                if isinstance(item, ast_type):
+                                    child_kind = type(item)
+                                    if child_kind in leaf_types:
+                                        child_handlers = dispatch_get(child_kind)
+                                        if child_handlers is None:
+                                            child_handlers = handlers_for(child_kind)
+                                        if not child_handlers:
+                                            nodes += 1
+                                            continue
+                                    append_node(item)
+                        elif isinstance(value, ast_type):
+                            child_kind = type(value)
+                            if child_kind in leaf_types:
+                                child_handlers = dispatch_get(child_kind)
+                                if child_handlers is None:
+                                    child_handlers = handlers_for(child_kind)
+                                if not child_handlers:
+                                    nodes += 1
+                                    continue
+                            append_node(value)
         except RecursionError:
             # From the walk itself, not from a checker (those are isolated above).
             return FileOutcome(job.path, "cap exceeded", (), 0)

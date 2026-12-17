@@ -448,6 +448,11 @@ def _base_from_full_head(
         else:
             base_reanalyze.add(new)
     base_reanalyze.update(base_paths & flips)
+    # A head-side policy/marker change can narrow or empty the discovered scope (for
+    # example deleting AGENTS.md leaves no head instruction scope). Base files absent
+    # from the head discovery still need their own base-analysis below; ordinary
+    # deleted/renamed Python files are already in base_reanalyze via the diff.
+    base_reanalyze.update(base_paths - head_paths)
     base_files = [f for f in base.discovery.py_files if f.path in base_reanalyze]
     with stage_or_null(stats, "base-analyze"):
         base_changed = analyze(

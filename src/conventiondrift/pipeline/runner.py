@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from operator import attrgetter
 from pathlib import Path
 from typing import Literal, cast
 
@@ -918,13 +919,23 @@ def _pr_number(env: Mapping[str, str]) -> int:
 def _site_lines(analysis: Analysis) -> dict[str, frozenset[int]]:
     """Every site line on one side, per file, in the shape C8 dates (I-14)."""
     lines: dict[str, set[int]] = {}
+    line_of = attrgetter("line")
     for per_file in analysis.py_sites.values():
-        for sites in per_file.values():
-            for site in sites:
-                lines.setdefault(site.file, set()).add(site.line)
+        for path, sites in per_file.items():
+            if not sites:
+                continue
+            found = lines.get(path)
+            if found is None:
+                lines[path] = set(map(line_of, sites))
+            else:
+                found.update(map(line_of, sites))
     for sites in analysis.manifest_sites.values():
         for site in sites:
-            lines.setdefault(site.file, set()).add(site.line)
+            found = lines.get(site.file)
+            if found is None:
+                lines[site.file] = {site.line}
+            else:
+                found.add(site.line)
     return {path: frozenset(found) for path, found in lines.items()}
 
 

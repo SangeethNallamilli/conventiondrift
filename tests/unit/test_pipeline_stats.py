@@ -8,6 +8,7 @@ the end-to-end cases run the real pipeline so a wrong hook shows up as a wrong n
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
@@ -73,7 +74,7 @@ def test_blob_cache_serves_repeated_oids_and_keeps_the_size_limit() -> None:
     assert inner.calls == [("oid", 10)]
     with pytest.raises(FileSkipped):
         cache.blob("oid", 5)
-    tree = getattr(cache, "tree")
+    tree = cast("Callable[[str], list[tuple[str, str, int | None, str]]]", cache.tree)
     assert tree("sha") == [("100644", "oid", 6, "a.py")]
     assert inner.calls == [("oid", 10)]
 

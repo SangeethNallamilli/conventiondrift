@@ -9,7 +9,7 @@ from conventiondrift.compare import RuleSide, compare
 from conventiondrift.components import Checker
 from conventiondrift.errors import ComponentError
 from conventiondrift.model import ConflictIndex, Policy, Rule, RuleResult, SideResult, Site
-from conventiondrift.verdicts import side_result
+from conventiondrift.verdicts import _group_recent, side_result
 
 __all__ = ["compare_sides", "rule_sites", "side_results"]
 
@@ -42,6 +42,7 @@ def side_results(
 ) -> tuple[RuleSide, ...]:
     """One ``(Rule, SideResult)`` per rule, with the checker's options applied per side."""
     cached_recent = frozenset(recent_lines) if recent_lines is not None else None
+    recent_index = _group_recent(cached_recent) if cached_recent is not None else None
     sites_by_checker: dict[str, tuple[Site, ...]] = {}
     result_cache: dict[tuple[object, ...], SideResult] = {}
     out: list[RuleSide] = []
@@ -74,6 +75,7 @@ def side_results(
                     recent_lines=cached_recent,
                     thresholds=policy.thresholds,
                     _sites_sorted=True,
+                    _recent_by_file=recent_index,
                 )
             except ValueError as exc:
                 # decide() raises for impossible thresholds or inconsistent counts. That is a

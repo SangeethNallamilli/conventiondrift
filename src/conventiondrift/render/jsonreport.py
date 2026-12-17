@@ -29,6 +29,7 @@ from conventiondrift.fallback import safe_error
 from conventiondrift.model import (
     Alternative,
     CausingFile,
+    CompactSiteResults,
     Conflict,
     Counts,
     InternalError,
@@ -367,8 +368,6 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
     separating = b",\n" + inner
     closing = b"\n" + _indent(level) + b"]"
     output: list[bytes] | None = [] if rows.cache_key is not None else None
-    # Build large byte chunks in one bytearray instead of yielding tiny pieces per site;
-    # B10k's report has millions of sites, so this loop is the hot path.
     template6 = _SITE_TEMPLATES.get(item_level)
     if template6 is None:
         template6 = _SITE_TEMPLATES[item_level] = _site_template(item_level)
@@ -378,16 +377,71 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
     bool_type = bool
     b_true = b"true"
     b_false = b"false"
-    trusted = type_(sites) is TrustedSiteResults
     total = len(sites)
-    if trusted:
-        # Rows from verdicts.side_result have validated int/str/bool fields: format 4096
+    chunk_size = 4096
+    if isinstance(sites, CompactSiteResults):
+        raw_sites = sites.sites
+        follow_map = sites.follow_map
+        recent_by_file = sites.recent_by_file
+        int_table = _INT_TABLE
+        int_table_len = len(int_table)
+        string_bytes = _string_bytes
+        string_get = _STRING_CACHE.get
+        for start in range(0, total, chunk_size):
+            end = min(start + chunk_size, total)
+            if recent_by_file:
+                recent_get = recent_by_file.get
+                empty: frozenset[int] = frozenset()
+                pieces = [
+                    template6
+                    % (
+                        int_table[site.col]
+                        if 0 <= site.col < int_table_len
+                        else str(site.col).encode("ascii"),
+                        string_get(site.file) or string_bytes(site.file),
+                        b_true if follow_map[site.option] else b_false,
+                        int_table[site.line]
+                        if 0 <= site.line < int_table_len
+                        else str(site.line).encode("ascii"),
+                        string_get(site.option) or string_bytes(site.option),
+                        b_true if site.line in recent_get(site.file, empty) else b_false,
+                    )
+                    for site in raw_sites[start:end]
+                ]
+            else:
+                pieces = [
+                    template6
+                    % (
+                        int_table[site.col]
+                        if 0 <= site.col < int_table_len
+                        else str(site.col).encode("ascii"),
+                        string_get(site.file) or string_bytes(site.file),
+                        b_true if follow_map[site.option] else b_false,
+                        int_table[site.line]
+                        if 0 <= site.line < int_table_len
+                        else str(site.line).encode("ascii"),
+                        string_get(site.option) or string_bytes(site.option),
+                        b_false,
+                    )
+                    for site in raw_sites[start:end]
+                ]
+            prefix = b"[\n" if start == 0 else b",\n"
+            chunk = prefix + inner + separating.join(pieces) + (closing if end >= total else b"")
+            if output is not None:
+                output.append(chunk)
+            yield chunk
+        if output is not None and rows.cache_key is not None:
+            _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
+        return
+    if type_(sites) is TrustedSiteResults:
+        # Rows from the tuple marker have validated int/str/bool fields: format 4096
         # rows per list comprehension and join in C, avoiding per-row checks/caches.
         int_table = _INT_TABLE
         int_table_len = len(int_table)
         string_bytes = _string_bytes
         string_get = _STRING_CACHE.get
-        for start in range(0, total, 4096):
+        for start in range(0, total, chunk_size):
+            end = min(start + chunk_size, total)
             pieces = [
                 template6
                 % (
@@ -404,14 +458,10 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
                     else string_get(item.site.option) or string_bytes(item.site.option),
                     b_true if item.recent else b_false,
                 )
-                for item in sites[start : start + 4096]
+                for item in sites[start:end]
             ]
-            chunk = (
-                b"[\n"
-                + inner
-                + separating.join(pieces)
-                + (closing if start + 4096 >= total else b"")
-            )
+            prefix = b"[\n" if start == 0 else b",\n"
+            chunk = prefix + inner + separating.join(pieces) + (closing if end >= total else b"")
             if output is not None:
                 output.append(chunk)
             yield chunk
@@ -427,8 +477,8 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
     current_option: object = None
     current_option_bytes = b""
     first = True
-    for start in range(0, total, 4096):
-        for item in sites[start : start + 4096]:
+    for start in range(0, total, chunk_size):
+        for item in sites[start : start + chunk_size]:
             site = item.site
             col = site.col
             line = site.line
@@ -478,7 +528,7 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
             else:
                 extend(separating)
             extend(piece)
-        if start + 4096 >= total:
+        if start + chunk_size >= total:
             extend(closing)
         chunk = bytes(buffer)
         if output is not None:

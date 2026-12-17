@@ -609,6 +609,43 @@ def test_trusted_site_rows_and_duplicate_sides_stream_the_exact_eager_bytes() ->
     assert b"".join(chunks) == render_json(value).encode("utf-8")
 
 
+@pytest.mark.parametrize("count", [4096, 4097, 8193])
+def test_trusted_site_rows_cross_chunk_boundaries_byte_identically(count: int) -> None:
+    """Trusted rows past 4096 still serialize as one valid JSON array with commas."""
+    from conventiondrift.model import TrustedSiteResults
+
+    rows = TrustedSiteResults(
+        [site("src/a.py", index + 1, 0, "requests", follows=True) for index in range(count)]
+    )
+    value = result([item(head=side(count, count, sites=rows))])
+    chunks: list[bytes] = []
+    write_report_json(value, chunks.append)
+    assert b"".join(chunks) == render_json(value).encode("utf-8")
+    json.loads(b"".join(chunks))
+
+
+def test_compact_site_rows_cross_chunk_boundaries_byte_identically() -> None:
+    """side_result compact rows above 4096 keep the same bytes as the eager report."""
+    from conventiondrift.model import Site, Verdict
+    from conventiondrift.verdicts import side_result
+
+    sites = tuple(Site("src/a.py", index + 1, 0, "requests") for index in range(4097))
+    built = side_result(
+        rule(),
+        sites,
+        options=frozenset({"requests", "httpx"}),
+        recent_lines=(),
+        thresholds=policy().thresholds,
+        _sites_sorted=True,
+    )
+    assert built.verdict is Verdict.HOLDS
+    value = result([item(head=built)])
+    chunks: list[bytes] = []
+    write_report_json(value, chunks.append)
+    assert b"".join(chunks) == render_json(value).encode("utf-8")
+    json.loads(b"".join(chunks))
+
+
 def test_streamed_report_chunks_large_site_lists_without_changing_bytes() -> None:
     """A site list larger than one chunk still streams the exact eager bytes."""
     sites = tuple(site("src/a.py", index + 1, 0, "requests", follows=True) for index in range(8000))
