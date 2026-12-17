@@ -14,8 +14,10 @@ from conventiondrift.components import Components, PublishOutcome, Rendered, Sin
 from conventiondrift.model import Outputs, Result
 from conventiondrift.pipeline.assemble import Assembled
 from conventiondrift.pipeline.builders import render_context, window_for
-from conventiondrift.pipeline.publish import publish
+from conventiondrift.pipeline.publish import Published, publish
 from conventiondrift.render.jsonreport import REPORT_SCHEMA, render_json
+from conventiondrift.sinks import ANNOTATIONS_INCOMPLETE, OUTPUTS_INCOMPLETE, SUMMARY_INCOMPLETE
+from conventiondrift_testkit import MemorySinks
 
 
 @dataclass
@@ -418,3 +420,63 @@ def test_a_custom_renderer_keeps_the_eager_json_path_even_for_a_streaming_sink()
     )
     assert "artifact-stream:report.json" not in order.calls
     assert sink.report_bytes == b"{}"  # the custom renderer's rendered.json
+
+
+# --- CON-102: a refused sink write must not be silent -----------------------------------------
+
+
+def _publish_into(sinks: MemorySinks) -> Published:
+    order = Order()
+    return publish(
+        _assembled(),
+        env={},
+        repo="o/r",
+        pr_number=1,
+        run_head_sha="b" * 40,
+        sarif_commit_sha="c" * 40,
+        sarif_ref="refs/pull/1/merge",
+        client=Client(order),
+        sinks=sinks,
+        components=Components(renderer=Renderer(order)),
+    )
+
+
+def test_a_refused_summary_write_warns_on_stderr_and_keeps_the_other_outputs(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """CON-102: a truncated or refused summary is reported, not silent; nothing else is lost."""
+    sinks = MemorySinks(summary_status="refused")
+    published = _publish_into(sinks)
+    captured = capsys.readouterr()
+    assert captured.err == SUMMARY_INCOMPLETE + "\n"
+    assert captured.out == ""
+    assert published.outcome == "skipped"
+    assert len(sinks.summaries) == 1
+    assert len(sinks.outputs_written) == 1
+    assert set(sinks.artifacts) == {"report.json", "results.sarif"}
+
+
+def test_written_or_unavailable_sinks_emit_no_stderr_warning(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Only "refused" warns: "written" is normal, and "unavailable" means nothing configured."""
+    for status in ("written", "unavailable"):
+        sinks = MemorySinks(
+            summary_status=status,
+            outputs_status=status,
+            annotations_status=status,
+        )
+        _publish_into(sinks)
+        assert capsys.readouterr() == ("", "")
+
+
+def test_a_refused_outputs_write_warns_on_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    sinks = MemorySinks(outputs_status="refused")
+    _publish_into(sinks)
+    assert capsys.readouterr().err == OUTPUTS_INCOMPLETE + "\n"
+
+
+def test_a_refused_annotations_write_warns_on_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    sinks = MemorySinks(annotations_status="refused")
+    _publish_into(sinks)
+    assert capsys.readouterr().err == ANNOTATIONS_INCOMPLETE + "\n"

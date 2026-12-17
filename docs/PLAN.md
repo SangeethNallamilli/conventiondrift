@@ -16,8 +16,10 @@ Gates: see GATES.md. The Tech Lead is interim Gatekeeper (D-TL-03), and the Secu
 
 ## Schedule constraints
 - **Q-7 / AC-F4.2:** at least 10 calendar days are reserved between the first release-candidate QA run and the release-gate decision. The QA sandbox has to stay usable for that whole time (E2E-SANDBOX-PLAN.md).
-- F10.1 needs a published `@v1`, so it can only run at release-candidate time.
-- Sandbox-dependent rows (27 in TRACEABILITY.md) are blocked until the user creates the sandbox orgs and Apps.
+- F10.1's published `@v1` release-candidate tag check needs a published tag, so it stays release-time; the live sandbox driver passed against pinned Action ref `ec34d79` in run `49951271027`.
+- Set T is provisioned (T-038/CON-28 done) and the 29 live sandbox drivers passed in official run `49951271027` on `main` at `6bc2a24` (T-054/CON-56 done; see `docs/RELEASE-LOG.md`). Remaining benchmark and QA sandbox work is tracked by T-040 and T-043.
+- **Protected release workflow (T-041 / CON-54):** `.github/workflows/release.yml` runs only on protected final `vX.Y.Z` tags on `main` and manual post-release-gate `publish=true` dispatches. A tag push builds the wheel, sdist and Action archive from one `src/` with a byte-identical hash check, refuses shipped `tests/` code or testkit/fault-seam identifiers, writes `SHA256SUMS` and `release-manifest.json`, signs one Sigstore build provenance attestation naming this repository and `release.yml`, and creates only a draft GitHub release. PyPI trusted publishing (OIDC, no password or API token) is a separate manual dispatch inside the `release` environment after the release gate. `v0.1.0`, PyPI/Marketplace and the signed-artifact checks stay release-time.
+- **Benchmark regression baseline (T-039 / CON-53):** the bench job now runs `tests/bench/test_benchmarks.py` alongside the near-cap bench and stays non-blocking, outside the required `ci` aggregate. Pull requests resolve the last 5 successful `main` bench runs' artifacts into `CD_BENCH_BASELINE` (read-only) and fail on a missing/insufficient baseline or a >20% median slowdown for B10k or B500; non-PR runs record the artifacts only. The live gate needs 5 successful `main` runs after promotion, so earlier PR runs fail closed as insufficient instead of inventing numbers. Thresholds and run counts are unchanged.
 
 ## Pre-assigned tasks
 | ID | Task | Owner | Depends on | Checkers |
@@ -43,7 +45,7 @@ Gates: see GATES.md. The Tech Lead is interim Gatekeeper (D-TL-03), and the Secu
 |---|---|---|---|---|---|---|---|
 | T-001 | Package skeleton: `pyproject.toml` (src layout, `conventiondrift` console script, Python ≥3.11, no runtime deps), `src/conventiondrift/` and the `tests/` layout from TRACEABILITY §1.3, LICENSE (Apache-2.0), dev/test lockfile with exact versions and hashes | ADR-0001, ADR-0002 (layout) | AC-R.1 | RD | — | CR, SR, TE | — (local repo on the box) |
 | T-002 | Create the GitHub project repo under the chosen owner, push T-001, protect `main`, set the required checks; enable GitHub private vulnerability reporting; CODEOWNERS putting `.github/workflows/` and `action.yml` under maintainer review (Security Reviewer, 2026-11-12) | — | (enables CI for every task) | RD | T-001 | CR, SR | **U1** |
-| T-003 | CI fast stage and gate jobs: pytest (unit/spec/snapshot/property, fixed seed), coverage gate 90/85 plus 95 branch on critical modules, mutation job 80 / 90 critical, no retries, <5 min budget check, `secret-scan`, dependency vulnerability scan (covering `_vendor/`), SHA-pinned `uses:` check, lockfile-hash check, top-level `permissions: contents: read`, no `pull_request_target`, DCO check, traceability check hook (T-044); the pin check is a static lint in its own job, and the lockfile check runs before any install step, with `--require-hashes` (Security Reviewer, 2026-11-12) | GATES.md, SECURITY-RULES R5.3, R7.3–R7.4 | AC-N3.11 (part), AC-R.2 (CI part), AC-N3.5 (repo hygiene part) | RD | T-001 | CR, SR, TE | Runs only after T-002 (**U1**). Critical-module paths need A-1 and A-2 |
+| T-003 | CI fast stage and gate jobs: pytest (unit/spec/snapshot/property, fixed seed), coverage gate 90/85 plus 95 branch on critical modules, mutation job 80 / 90 critical, no retries, <5 min budget check, `secret-scan`, dependency vulnerability scan (covering `_vendor/`), SHA-pinned `uses:` check, lockfile-hash check, top-level `permissions: contents: read`, no `pull_request_target`, DCO check, traceability check hook (T-044); the pin check is a static lint in its own job, and the lockfile check runs before any install step, with `--require-hashes` (Security Reviewer, 2026-11-12); CON-95: the 300 s fast-stage budget measures only budgeted work steps (runner setup, tool/binary downloads and dependency installs excluded), fast jobs keep a 15-minute job cap for setup headroom, and the lockfile compile never auto-downloads CPython | GATES.md, SECURITY-RULES R5.3, R7.3–R7.4 | AC-N3.11 (part), AC-R.2 (CI part), AC-N3.5 (repo hygiene part) | RD | T-001 | CR, SR, TE | Runs only after T-002 (**U1**). Critical-module paths need A-1 and A-2 |
 | T-004 | Vendor PyYAML 6.0.3 (pure-Python `lib/yaml/` only) into `src/conventiondrift/_vendor/`, add `_vendor/MANIFEST` SHA-256s, a CI check that re-extracts the pinned sdist and compares the files, and an import-resolution check (stdlib, `conventiondrift` and `_vendor` only) | ADR-0002 Amd 2–3, SR-005 | AC-N3.11 (vendor manifest), SEC-T16 | RD | T-001 | CR, SR, TE | — |
 | T-005 | Error types and boundary dataclasses: `FileSkipped`, `ComponentError`, `GitUnavailable`; the immutable I-11 types (`InstructionFile`, `PyFile`, `SkippedFile`, `Policy`, `Rule`, `Conflict`, `Verdict`, `RuleResult`, `Result`); the I-10 `RuleMatch`, `Site`, `FileContext` and `Checker` Protocol | I-10, I-11 | — (foundation for all) | SE1 | T-001 | CR, TE | — |
 | T-006 | Entrypoint `run(argv, env, *, components=None)` and the `Components` seam (`git_reader` with in-memory stand-in support, `checkers`, `extractor`, `history`, `renderer`, `github_client`, `github_base_url`); I-4 exit-code policy (0/1/2/3/4, 3 beats 1, head-only always 0); internal-error section rules (component + exception class + fixed message, never the exception message, a traceback, file content or env values); minimal fallback writer (DESIGN §4) | I-2, I-4 (exit codes), I-11, DESIGN §4 | AC-F7.4 (part), AC-N4.2 (part), AC-N3.15 (part: no shipped hook) | SE1 | T-005 | CR, TE, SR (T-22 fault seam, R4.2 error output) | — |
@@ -111,13 +113,13 @@ Gates: see GATES.md. The Tech Lead is interim Gatekeeper (D-TL-03), and the Secu
 ### Release / DevOps: CI, sandboxes and release
 | ID | Title | Covers | ACs | Owner | Depends on | Checkers | User-blocked |
 |---|---|---|---|---|---|---|---|
-| T-035 | Action runner-matrix job: the shim on `ubuntu-latest`, `ubuntu-24.04`, `ubuntu-26.04`, `ubuntu-22.04`; proves each finds Python ≥3.11 with no download (ADR-0002 Amd 3) and that the F5.1 JSON and comment are byte-identical | ADR-0002 Amd 3, SPEC §6.1 | AC-N5.1 (part) | RD | T-003, T-030 | CR, SR, TE | **U1** |
-| T-036 | `cli-matrix` CI job on every event: PR sharded lanes (3 OS × Python 3.11) and serial full matrix (3 OS × Python 3.11–3.15) on push, schedule and workflow_dispatch, gated by `check_skip_ledger.py` and `check_skip_register.py` against `scripts/ci/skip_register.json` | SPEC §6.1, D-PM-21 | AC-N5.2 | RD | T-003, T-031 | CR, SR, TE | **DONE (CON-51)** |
-| T-037 | Standing failing-PR demos in the project repo: action pin and dependency pin (N3.11), DCO (R.2), each with a passing control; open, label and maintain the N2.3 demo PR from T-N2.3; list them in RELEASING.md; the standing N3.11 demo PRs never run what they introduce: the action-pin demo uses a GitHub-owned action or an untriggered workflow, and the dependency-pin demo is never installed (Security Reviewer, 2026-11-12) | E2E-SANDBOX-PLAN §8 | AC-N3.11, AC-R.2, AC-N2.3 (demo) | RD | T-003 (and T-N2.3 for the N2.3 demo) | CR, SR, TE | **U1** |
-| T-038 | Set T sandbox setup (E2E-SANDBOX-PLAN §4 steps 1–5): org defaults, `e2e-main` with code scanning and Dependabot, the fork, `bench-10k`/`bench-500`, the App installed on selected repos only, the smoke test, RELEASE-LOG.md | D-TL-01, D-TL-06, E2E-SANDBOX-PLAN §2–§4 | enables the 27 sandbox rows (TRACEABILITY §5.5) | RD | — | SR (reviews the setup), TE (smoke test as a user) | **U1, U2** |
-| T-039 | Project-CI benchmark regression job (N2.3): 5 fresh `ubuntu-latest` runs, PR median vs median of the last 5 `main` runs, fail at >20%, plus the per-stage 125% check from `--stats-out` | TEST-STRATEGY §4, DESIGN §5 | AC-N2.3 (part) | RD | T-003, T-033, T-052 | CR, SR, TE | **U1** |
+| T-035 | Action runner-matrix job: the shim on `ubuntu-latest`, `ubuntu-24.04`, `ubuntu-26.04`, `ubuntu-22.04`; proves each finds Python ≥3.11 with no download (ADR-0002 Amd 3) and that the F5.1 JSON and comment are byte-identical; CON-52: project CI `action-runner-matrix` runs the shim with no setup-python/download and the canonical F5.1 fixture through the Action entry on all four images, and `action-runner-matrix-verify` requires the four `report.json` files and comment bodies to be byte-identical | ADR-0002 Amd 3, SPEC §6.1 | AC-N5.1 (part) | RD | T-003, T-030 | CR, SR, TE | **U1** |
+| T-036 | `cli-matrix` CI job on every event: PR sharded lanes (3 OS × Python 3.11) and serial full matrix (3 OS × Python 3.11–3.15) on push, schedule and workflow_dispatch, gated by `check_skip_ledger.py` and `check_skip_register.py` against `scripts/ci/skip_register.json`; CON-90 keeps skip totals pinned and derives each leg's test total by summing the manifest groups collected by its test jobs | SPEC §6.1, D-PM-21 | AC-N5.2 | RD | T-003, T-031 | CR, SR, TE | **DONE (CON-51)** |
+| T-037 | Standing failing-PR demos in the project repo: action pin and dependency pin (N3.11), DCO (R.2), each with a passing control; open, label and maintain the N2.3 demo PR from T-N2.3; list them in RELEASING.md; the standing N3.11 demo PRs never run what they introduce: the action-pin demo uses a GitHub-owned action or an untriggered workflow, and the dependency-pin demo is never installed (Security Reviewer, 2026-11-12) | E2E-SANDBOX-PLAN §8 | AC-N3.11, AC-R.2, AC-N2.3 (demo) | RD | T-003 (and T-N2.3 for the N2.3 demo) | CR, SR, TE | **U1 resolved; CON-63 adds RELEASING.md, `scripts/ci/demo_prs.py` (dry-run default, `--apply` idempotent creator with offline safety tests), creates standing PRs #233-#238 with approval, and fixes `check_action_pins.py` missing `- uses:` steps, quoted keys and flow mappings; N2.3 demo waits for T-N2.3/CON-60** |
+| T-038 | Set T sandbox setup (E2E-SANDBOX-PLAN §4 steps 1–5): org defaults, `e2e-main` with code scanning and Dependabot, the fork, `bench-10k`/`bench-500`, the App installed on selected repos only, the smoke test, RELEASE-LOG.md | D-TL-01, D-TL-06, E2E-SANDBOX-PLAN §2–§4 | enables the 27 sandbox rows (TRACEABILITY §5.5) | RD | — | SR (reviews the setup), TE (smoke test as a user) | **DONE (CON-28)** |
+| T-039 | Project-CI benchmark regression job (N2.3): 5 fresh `ubuntu-latest` runs, PR median vs median of the last 5 `main` runs, fail at >20%, plus the per-stage 125% check from `--stats-out` | TEST-STRATEGY §4, DESIGN §5 | AC-N2.3 (part) | RD | T-003, T-033, T-052 | CR, SR, TE | **U1 resolved; CON-53 implements artifact baseline + PR gate, live baseline pending 5 successful `main` runs after promotion** |
 | T-040 | Sandbox absolute benchmarks on `bench-10k`/`bench-500`: 5 fresh jobs, every one under the limit; the E.12 5,000-file timing | TEST-STRATEGY §4 | AC-N2.1 (part), AC-N2.2 (part), AC-E.12 (timing) | RD | T-030, T-038, T-052 | CR, SR, TE | **U1, U2** |
-| T-041 | Protected release workflow: protected tag; wheel, sdist and Action tree built from the same `src/` with a hash-match check; signing and build provenance; PyPI trusted publishing only (no publish before the release gate); packaging check that no `tests/` code or `conventiondrift_testkit` ships | ADR-0002, SECURITY-RULES R7.5, R8.1, I-2 (T-22) | AC-N3.12 (part), AC-N3.15 (part), AC-R.9 (part) | RD | T-003, T-004, T-030, T-031 | CR, SR, TE | **U1** (plus the user's PyPI account for publishing) |
+| T-041 | Protected release workflow: protected tag; wheel, sdist and Action tree built from the same `src/` with a hash-match check; signing and build provenance; PyPI trusted publishing only (no publish before the release gate); packaging check that no `tests/` code or `conventiondrift_testkit` ships | ADR-0002, SECURITY-RULES R7.5, R8.1, I-2 (T-22) | AC-N3.12 (part), AC-N3.15 (part), AC-R.9 (part) | RD | T-003, T-004, T-030, T-031 | CR, SR, TE | **U1 resolved; CON-54 implements workflow, build script, docs and offline checks; v0.1.0 tag, PyPI trusted publisher and publication remain release-time (user PyPI account)** |
 | T-042 | PyPI name protection: pending trusted publisher for `conventiondrift`; a code-free `0.0.0` placeholder through T-041 **only if the user explicitly says yes** (D-TL-06; T-17 High). Re-check the PyPI and Marketplace names just before creating anything | D-TL-06, E2E-SANDBOX-PLAN §5.4 | — | RD | T-041 (placeholder path only) | SR | **U3** (and U1) |
 | T-043 | Set Q sandbox (E2E-SANDBOX-PLAN §4 step 6, §7): `qa-matrix` at the first release candidate; `qa-history` created ≥10 days before the release gate, with the first F4.2 run handed to QA; `qa-fresh` and its fork at release-candidate time, unconfigured; `egress-audit.yml` Modes A/B when QA asks | D-TL-01 addendum, D-TL-05 items 3–4 | enables AC-F10.1, AC-F10.2, AC-F4.2 (QA S-07), AC-F2.1, AC-N3.2, AC-R.7 (QA side) | RD | T-041 (first RC) | SR, QA / Verifier (as a user) | **U1, U2** |
 
@@ -131,17 +133,17 @@ Gates: see GATES.md. The Tech Lead is interim Gatekeeper (D-TL-03), and the Secu
 | T-048 | Suites for F5–F7 and the comment edge cases, with the approved snapshots in `tests/snapshot/approved/` (**PM sign-off** on each), including the I-3 converge tests (concurrent runs, 404 delete, a slower run never overwriting a newer body) | AC-F5.1–F5.7, AC-F6.1–F6.13, AC-F7.1–F7.3, AC-E.3, AC-E.4, AC-E.8–E.13, AC-E.20–E.24 (local parts) | TE | T-045 | CR | — |
 | T-049 | Suites for F8, F9 and the silence rule | AC-F8.1, AC-F8.2, AC-F9.1–F9.15, AC-N1.5 (spec part) | TE | T-045 | CR (SR for AC-F9.12, F9.13, F9.15) | — |
 | T-050 | Joint security suites: SEC-T01, T02, T09, T10, T12, T13, T16, SR004, plus the local parts of AC-N3.1, N3.5–N3.10, N3.13, N3.15, AC-E.6, AC-E.17 | AC-N3.1, AC-N3.3 (unit), AC-N3.5–N3.10, AC-N3.13, AC-N3.15 (spec part), AC-E.6, AC-E.17 | TE (joint TE+SR) | T-044, T-045 | CR, SR | — |
-| T-051 | Harness and determinism suites: F7.4 and N4.2 through `run(components=…)`; N4.1 five runs byte-identical; F4.2 shifted clock and re-created merge commit; the remaining property suites (fixed seed in CI, nightly random seeds) | AC-F7.4, AC-N4.1, AC-N4.2, AC-F4.2 (TE part) | TE | T-044 | CR, SR (AC-N4.2 token/content check) | — |
+| T-051 | Harness and determinism suites: F7.4 and N4.2 through `run(components=…)`; N4.1 five runs byte-identical; F4.2 shifted clock and re-created merge commit; the remaining property suites (fixed seed in CI, nightly random seeds); CON-94: the nightly random-seed lane runs on Python 3.11, 3.14 and 3.15 (pre-release 3.15.0a8 could not import hypothesis 6.170.15; GitHub's stable 3.15.2 runs it cleanly) | AC-F7.4, AC-N4.1, AC-N4.2, AC-F4.2 (TE part) | TE | T-044 | CR, SR (AC-N4.2 token/content check) | — |
 | T-052 | Benchmark tooling: `tools/gen_bench_repo.py` (seeded; D-PM-13 composition for B10k and B500) and `tests/bench` | AC-N2.1, AC-N2.2, AC-N2.3, AC-E.12 (test code) | TE | — (lands on T-001) | CR | — |
 | T-053 | Evaluation: an eval set of ≥30 real repos at pinned SHAs, labeled blind to the tool's output; the synthetic checker × verdict grid; the ≥20 Stale floors; the harness; `eval/output.json`; the published-numbers check | AC-N1.1, AC-N1.2, AC-N1.3, AC-N1.4 (check), AC-N1.5 (eval part) | TE | — to start (curation); the harness run needs T-031 | CR | — |
-| T-054 | e2e sandbox drivers (`tests/e2e/`): the live parts of every Set T row | AC-F2.1, AC-F4.11, AC-F5.1, AC-F6.2, AC-F6.8, AC-F6.11, AC-F10.1, AC-N3.1–N3.6, AC-N3.10, AC-N3.13–N3.15, AC-N5.1, AC-E.6, AC-E.22–E.24, AC-R.7, SEC-T12 live, SEC-SR004 live (live parts) | TE | T-030, T-038 | CR, SR (joint rows) | **U1, U2** |
+| T-054 | e2e sandbox drivers (`tests/e2e/`): the live parts of every Set T row | AC-F2.1, AC-F4.11, AC-F5.1, AC-F6.2, AC-F6.8, AC-F6.11, AC-F10.1, AC-N3.1–N3.6, AC-N3.10, AC-N3.13–N3.15, AC-N5.1, AC-E.6, AC-E.22–E.24, AC-R.7, SEC-T12 live, SEC-SR004 live (live parts) | TE | T-038 | CR, SR (joint rows) | **DONE (CON-56)** |
 | T-055 | Release and hygiene tests, plus `tests/manual/CHECKLIST.md` | AC-R.1, AC-R.3, AC-R.4, AC-R.5, AC-R.6, AC-R.8, AC-R.9, AC-N3.12, AC-N3.15 (artifact part), AC-N3.4 (docs lint), AC-R.7 (docs part), AC-F10.2 (README pre-check) | TE | T-044 | CR, SR (AC-N3.12, N3.15) | — |
 
 ### Technical Writer: docs
 | ID | Title | ACs | Owner | Depends on | Checkers | User-blocked |
 |---|---|---|---|---|---|---|
 | T-056 | Community files: CONTRIBUTING.md (DCO sign-off, no CLA), CODE_OF_CONDUCT.md, CHANGELOG.md skeleton, issue templates (bug, false positive, new-checker request). The Security Reviewer places SECURITY.md and THREAT-MODEL.md, which it owns | AC-R.2 (docs), AC-R.3, AC-R.8 | TW | — (lands on T-001) | CR; PM confirms the R ACs at release (SPEC §5 R) | — |
-| T-057 | README: quickstart equal to Appendix A verbatim (`concurrency` only as an optional extra, D-PM-23), the known-limits section (F3.9 package-manager limit, `fetch-depth: 1` gives no PR warnings per D-PM-11, Dependabot PRs get no comment, the runner-Python syntax limit per D-PM-21), "How this compares" (D-PM-02 claims only), a Security section linking SECURITY.md, the exact permissions, "no telemetry"; T-23 hardening guidance: make the conventiondrift check a required status check, protect `.github/workflows/` with CODEOWNERS, use `fail-on` only together with branch protection (Security Reviewer, 2026-11-12) | AC-R.5, AC-F10.2 (docs), AC-N3.4 (docs), AC-R.7 (docs) | TW | T-029, T-030, T-031 | CR; PM; SR (T-23 section); QA verifies at release | — |
+| T-057 | README: quickstart equal to Appendix A verbatim (`concurrency` only as an optional extra, D-PM-23), the known-limits section (F3.9 package-manager limit, `fetch-depth: 1` gives no PR warnings per D-PM-11, Dependabot PRs get no comment, the runner-Python syntax limit per D-PM-21), "How this compares" (D-PM-02 claims only), a Security section linking SECURITY.md, the exact permissions, "no telemetry"; T-23 hardening guidance: make the conventiondrift check a required status check, protect `.github/workflows/` with CODEOWNERS, use `fail-on` only together with branch protection (Security Reviewer, 2026-11-12) | AC-R.5, AC-F10.2 (docs), AC-N3.4 (docs), AC-R.7 (docs) | TW | T-029, T-030, T-031 | CR; PM; SR (T-23 section); QA verifies at release | **DONE (CON-57)** |
 | T-058 | Docs site: one page per checker (what it detects, limits, how to silence it), how-tos, a full reference of every [stable] item (I-1, I-3, I-4, I-5, I-6, I-7, I-8, I-9; **not** I-12 `--stats-out`, which is internal with no user docs per D-PM-22 Add. 2 / D-PM-23), how-it-works, troubleshooting, platform notes from the §5.7 skip register | AC-R.6 | TW | T-016, T-017, T-018, T-019, T-029, T-031 | CR; PM; QA verifies at release | — |
 | T-059 | Accuracy page: precision/recall, counts, eval-set commit, method, published set and rerun command, matching `eval/output.json` | AC-N1.4 (docs) | TW | T-053 | CR, TE (published-numbers check) | — |
 | T-060 | At least 5 open "good first issue" issues at launch | AC-R.4 | Technical Writer (drafts issue text; Release / DevOps opens them once the repo exists) | T-002 | PM | **U1** |
@@ -164,7 +166,7 @@ Streams: **SE1** has foundations, rules, policy, integration and the CLI (critic
 T-001 → T-005 → T-006 → T-014 → T-016…T-019 (the 8 checkers) → T-028 → T-029 → T-030 → T-041 (first RC) → T-043 (`qa-history` and the **≥10-day QA soak**) → release gate.
 - **Gating everything:** **U1 → T-002**. No task can be Done until the project repo and CI exist. U1 resolved 2026-11-12; T-002 unblocked.
 - **Near-critical chains, same depth into T-028:** T-005 → T-013 → T-015; T-005 → T-009 → T-011 → T-012 (T-011 also needs T-004); T-005 → T-007 → T-008 → T-020; T-005 → T-023 → T-024 → T-025/T-026.
-- Sandbox-only ACs (T-038, T-040, T-054) and F10.1 also wait on **U2**.
+- T-038 and T-054 are done; T-040 and the published release-candidate tag half of F10.1 still wait on **U2**.
 
 ### First wave (no unmet dependencies, not user-blocked)
 T-001 (RD), T-044 (TE), T-052 (TE), T-053 (TE, curating the eval set), T-056 (TW). As soon as T-001 merges: T-003, T-004 (RD); T-005 (SE1); then T-006, T-013 (SE1), T-007, T-021 (SE2), T-009, T-022, T-023 (SE3).
@@ -181,7 +183,7 @@ T-001 (RD), T-044 (TE), T-052 (TE), T-053 (TE, curating the eval set), T-056 (TW
 | # | What the user must do | Tasks waiting on it |
 |---|---|---|
 | U1 | Say **which GitHub account** owns the real project repo and the sandbox orgs (the `OWNER` in `OWNER/conventiondrift@v1`) | T-002 directly, and so **Done for every task** (CI); T-035, T-036, T-037, T-039, T-041, T-060; T-034 indirectly; also part of U2 and U3 tasks | **RESOLVED 2026-11-12:** account SangeethNallamilli (user, t8u).
-| U2 | **Create the 4 sandbox orgs** (2FA on) and **register the 2 GitHub Apps**, installed on "Only select repositories", with each private key handed over only in the user's 1:1 chat, never a group chat (E2E-SANDBOX-PLAN §5) | T-038, T-040, T-043, T-054; and every sandbox-only AC (AC-F6.11, F10.1, F10.2, N2.1, N2.2, N3.4, N3.14, N5.1) | **2026-11-12 user direction:** use well-known public OSS repos read-only as fixtures; PR-mode E2E on forks in the user account only. Sandbox plan rev 4 pending (QA/SR); Apps and keys still user-only.
+| U2 | **Create the 4 sandbox orgs** (2FA on) and **register the 2 GitHub Apps**, installed on "Only select repositories", with each private key handed over only in the user's 1:1 chat, never a group chat (E2E-SANDBOX-PLAN §5) | T-038, T-040, T-043, T-054; and every sandbox-only AC (AC-F6.11, F10.1, F10.2, N2.1, N2.2, N3.4, N3.14, N5.1) | **2026-11-12 user direction:** use well-known public OSS repos read-only as fixtures; PR-mode E2E on forks in the user account only. **RESOLVED for Set T:** T-038/CON-28 provisioned and T-054/CON-56 live drivers passed 29/29 in run `49951271027` on `main` at `6bc2a24` (see `docs/RELEASE-LOG.md`); T-040 and T-043 remain.
 | U2b | **Create one free GitHub org** (2FA on) to own the fork for real fork-PR tests; a user account cannot fork its own repo (QA, 2026-11-12) | AC-N3.6, AC-E.6; T-038, T-054 | **RESOLVED 2026-11-12:** org `conventiondrift-forks` (user, t16u).
 | U3 | **PyPI placeholder decision:** accept the T-17 (High) name-squat risk until release (D-TL-06 default, no upload), or allow a code-free `0.0.0` through trusted publishing from the protected release workflow. A PyPI account with 2FA is needed for publishing either way | T-042 only (the default path needs no upload); T-041's real 0.1.0 publish needs the PyPI account |
 | U4 | Provide the **Code of Conduct enforcement contact** (an email or other channel) for CODE_OF_CONDUCT.md | T-056 (completion) | **RESOLVED 2026-11-12** (user, t10u).
@@ -361,3 +363,103 @@ Queued, the next PR after #29 (TE, te/ branch, start when the owner activates it
 
 ## Update 2026-11-20 02:10 ET: one-PR-at-a-time queue (D-TL-48 is canonical)
 See D-TL-48 for the order. The OPEN question above is resolved: one PR at a time, team-wide.
+
+## Restored bench budget rulings (CON-82; in-repo record)
+
+CON-82 found that `docs/DESIGN.md` exists on no ref in this repository and that the bench
+code cites D-TL-75, D-TL-78, D-TL-80 and D-TL-87 with no ruling text in the repo. This section
+records those rulings from the implementing commits and PRs, and the bench values currently
+pinned in `tests/bench/benchlib.py`. It changes no threshold. Other D-TL numbers mentioned in
+passing by bench files are outside CON-82.
+
+### Benchmark budgets in force
+
+Transcribed from `tests/bench/benchlib.py` (`STAGE_BUDGET_S`, `TOTAL_BUDGET_S`,
+`HARD_LIMIT_S`, `STAGE_TOLERANCE`, `RUNS`, `REGRESSION_LIMIT`), which `tests/bench/test_benchlib.py`
+pins; the method is TEST-STRATEGY.md §4. `TOTAL_BUDGET_S` is informational.
+
+| Profile | startup | discover | head-analyze | base-analyze | history | report | Total (informational) | Hard limit |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| B10k | 2 s | 4 s | 25 s | 5 s | 6 s | 3 s | 45 s | 60.0 s |
+| B500 | 1 s | 1 s | 4 s | 1 s | 2 s | 2 s | 11 s | 15.0 s |
+
+- **Per-stage tolerance:** `STAGE_TOLERANCE = 1.25`; any stage above 125% of its profile
+  budget fails (`stage_budget_violations`, used by `tests/bench/test_benchmarks.py`).
+- **Runs:** `RUNS = 5`; every run must be under the hard limit (the hard limit is AC-N2.1 and
+  AC-N2.2; AC-E.12 uses the B10k limit). `REGRESSION_LIMIT = 1.20` implements AC-N2.3: more
+  than 20% slower than the median of the last 5 main runs fails. `BENCH_SEED = 20261112`.
+- **Near-cap ceiling:** `NEAR_CAP_RATIO_LIMIT = 1.60` and `NEAR_CAP_ABSOLUTE_GUARD_S = 10.0`;
+  see D-TL-75 (3) and its CON-93 amendment below.
+
+### D-TL-75: `.gitignore` match allowance and the near-cap benchmark
+
+- **Per-path allowance:** lower the `.gitignore` match allowance from 384 to 192, or to 256 if
+  GitHub's stock `Python.gitignore` runs out below the 500,000-entry walk cap. It did at 192:
+  a walk at depth 63 spent about 205 steps per entry and ran out at about 240,000 entries; at
+  256 it never ran out at any depth the walk allows, so the allowance is 256
+  (`GITIGNORE_MATCH_ALLOWANCE = 256` with `GITIGNORE_MATCH_BUDGET = 3_000_000`; commit
+  `03520df`, #76). D-TL-76 later added the per-character allowance.
+- **Near-cap overlay and mid-size sets:** `tools/gen_bench_repo.py` writes the near-cap
+  overlay: 2,000 patterns (`NEAR_CAP_PATTERNS = 2_000`, split 1,000 / 1,000 over
+  `.git/info/exclude` and `.gitignore`), 10,000 untracked `.py` files six deep, and a deep
+  tree at depth 62 with paths of about 12k characters. With the allowance at 256, the B10k
+  worst case is a plateau at k of about 75-100 that never runs the budget out, and k=150 is
+  past it; the sets `cr-k90`, `cr-k100` and `cr-k150` cover that range (commit `ab72443`,
+  #77).
+- **Near-cap limit (3):** apply the B10k discovery budget and the 125% per-stage tolerance
+  to the near-cap case as written: `STAGE_BUDGET_S["b10k"]["discover"] * STAGE_TOLERANCE` =
+  4 s × 1.25 = 5 s, with every one of the 5 runs at or under the limit.
+- **Amendment (CON-93, PR #197, commit `7c0c541`, merged 2026-12-15):** the flat 5 s wall
+  clock measured host speed rather than code: discovery ran 5.44-6.21 s on a host whose
+  same-run empty-ignore baseline was 4.9 s (healthy hosts measured 2.8-3.6 s), while the
+  ratio to that baseline stayed 1.11-1.26. The near-cap ceiling is now **1.60× the same-run
+  empty-ignore baseline median, capped by a 10.0 s absolute guard**; the binding limit is
+  `min(1.60 × baseline, 10.0)`. The measurement, baseline and 5-run count are unchanged, and
+  the historical `test_a3_7_b10k_near_cap_discovery_stage_within_125pct` test id is kept.
+
+### D-TL-78: bench job reliability and long-path test helper
+
+- **#4 Any skip fails the bench job:** `scripts/ci/run_bench.py` fails the job if no test ran
+  or any test was reported skipped; xfails count as skips (and `-o xfail_strict=true` makes a
+  non-strict XPASS fail). Under `CD_BENCH_REQUIRE=1` the bench's tool-unavailable paths fail
+  instead of skipping. Errors are never re-run (commit `c958cdc` / PR #82).
+- **#5 One long-path tree helper with one skip rule:** `tests/unit/long_paths.py` builds deep
+  and 255-character-name trees through `dir_fd`, and `build_or_skip` skips only on
+  `ENAMETOOLONG` and only where `MUST_BUILD_LONG_PATHS` is false (the git-minimum container
+  with `GIT_MIN_VERSION`, or a local non-CI run). The ubuntu and macOS CI legs and any other
+  error fail the test (commit `6dece87`, PR #79).
+
+### D-TL-80: one re-run for a set with exactly one over-limit run
+
+- **#2 Re-run rule:** a near-cap *set* is one parametrized case of
+  `test_a3_7_b10k_near_cap_discovery_stage_within_125pct[<set>]`, with 5 timed runs. A set is
+  eligible for exactly one re-run only when its only problem is exactly one run over the
+  current ceiling, and the results JSON agrees that at most one run is over its recorded
+  `limit_s`. That set alone is re-run by pytest node id against the cached B10k checkout,
+  and every run of the re-run must pass (exit 0, one test case, passed). Any other failure,
+  more than one run over, or a re-run that fails or skips (a set that failed twice) fails
+  the job. Errors and the stock-`Python.gitignore` case are never re-run, and no re-run
+  happens when a skip, error or ineligible failure already failed the job (commit `c958cdc`
+  / PR #82; pinned by `scripts/ci/run_bench.py` and `tests/unit/test_run_bench.py`).
+
+### D-TL-87: bench workflow scope, triggers and blocking status
+
+- **#1 Scope:** the bench job runs only the near-cap case at first;
+  `tests/bench/test_benchmarks.py` is added once T-031, T-033 and the T-039 main-branch
+  baseline land.
+- **#2 One re-run per set:** each set whose only problem is exactly one run over the ceiling
+  gets its own single re-run when several sets qualify; a second eligible set is still
+  re-run if the first set's re-run fails (pinned by
+  `test_two_eligible_sets_each_get_one_rerun_and_pass` and
+  `test_two_eligible_sets_still_rerun_the_second_after_the_first_fails`).
+- **#3 Non-blocking:** the bench job is not part of the required `ci` aggregate until it has
+  5 green hosted runs in a row; RD then adds it to `ci` in a separate PR.
+- **#4 Separate path-filtered workflow:** the job lives in `.github/workflows/bench.yml`
+  because `ci.yml` cannot path-filter one job without a third-party action. It runs on
+  `pull_request` into `release/develop` for `src/**`, `tests/bench/**`, `tools/**` and the
+  job's own files (`.github/workflows/bench.yml`, `scripts/ci/run_bench.py`), on `push` to
+  `release/develop`, nightly at 09:17 UTC (which benches `release/develop`; the schedule
+  fires only once the workflow is on the default branch), and on `workflow_dispatch`. It has
+  `contents: read` only and no secrets. Later #86 (TE N3) added `pyproject.toml`,
+  `requirements/**` and `tests/conftest.py` to the PR path filter, and CON-93 changed the
+  concurrency group to `bench` with `cancel-in-progress: false`.

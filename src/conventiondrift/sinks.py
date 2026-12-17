@@ -33,12 +33,15 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, keeps ``github`` out of thi
     from conventiondrift.components import GitHubClient, PublishOutcome
 
 __all__ = [
+    "ANNOTATIONS_INCOMPLETE",
     "ARTIFACT_DIR",
     "NOFOLLOW",
+    "OUTPUTS_INCOMPLETE",
     "OUTPUT_ENV",
     "OUTPUT_NAMES",
     "REPARSE_POINT",
     "SUMMARY_ENV",
+    "SUMMARY_INCOMPLETE",
     "SUMMARY_OPEN_FLAGS",
     "SUMMARY_REFUSED",
     "TEMP_ENV",
@@ -56,6 +59,20 @@ SUMMARY_REFUSED: Final = (
     "conventiondrift: the job summary file could not be used; writing to stderr instead"
 )
 """The warning when the summary file is refused or can't be written; never the path or OS text."""
+
+SUMMARY_INCOMPLETE: Final = (
+    "conventiondrift: the job summary write was refused; the job summary may be incomplete"
+)
+OUTPUTS_INCOMPLETE: Final = (
+    "conventiondrift: the job outputs write was refused; the run outputs may be missing"
+)
+ANNOTATIONS_INCOMPLETE: Final = (
+    "conventiondrift: the workflow annotations write was refused; annotations may be missing"
+)
+"""Fixed stderr warnings when publish's sink reports a refused write (CON-102).
+
+They never name the path or the OS error, and they do not change the exit status.
+"""
 
 NOFOLLOW: Final[int] = getattr(os, "O_NOFOLLOW", 0)
 """The platform's ``O_NOFOLLOW`` (0 where there is none, as on Windows)."""

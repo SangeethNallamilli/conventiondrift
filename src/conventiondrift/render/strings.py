@@ -33,6 +33,7 @@ __all__ = [
     "internal_error_line",
     "mode_line",
     "no_comparison_sentence",
+    "no_rules_recognized_line",
     "not_annotated_line",
     "policy_source_line",
     "pre_existing_line",
@@ -197,6 +198,15 @@ def scan_new_stale_line() -> str:
 
 def pre_existing_line(count: int) -> str:
     return _count_noun(count, "pre-existing stale rule", "pre-existing stale rules")
+
+
+def no_rules_recognized_line(file_shown: str) -> str:
+    """AC-E.2: the stable summary line for one instruction file with no recognized rules.
+
+    ``file_shown`` is the file path already escaped with ``md()``. The phrase
+    "0 rules recognized" is the wording AC-E.2 requires for that file.
+    """
+    return f"{file_shown}: 0 rules recognized."
 
 
 def not_annotated_line(count: int) -> str:

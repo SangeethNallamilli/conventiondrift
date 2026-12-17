@@ -1033,7 +1033,10 @@ _CATASTROPHIC = (
     r"(?>(a+)+b)",  # nested repeats inside an atomic group
     r"(a+)(?>a+)",  # atomic on the right does not help: the left repeat still backtracks
     r".*a.*a",  # same-class material between two greedy repeats
-    r"\w*(\w\d)\w*x",  # digits are word characters, so the group does not break the run
+    r"\w*(\w\d)\w*x",  # word/digit intersection extends a word run
+    r"\w*(\d\w)\w*x",  # digit/word intersection extends a word run
+    r"\d*(\d\w)\w*x",  # digit repeat plus digit/word group share digits with word repeat
+    r"\d*(\d\d)\w*x",  # digit/digit intersection keeps a digit run alive
     r"(a*)b?(a*)b",  # adjacency across an empty-matching separator
     r"a*b?a*b",
     r"a+(?:x)?a+$",
@@ -1074,11 +1077,12 @@ def test_registered_regex_is_linear_on_adversarial_input(pattern: re.Pattern[str
     a group, a backreference to an unbounded capture and an atomically grouped repeat;
     a nullable separator; same-class material between repeats (``a*aa*b``, ``\w*_\w*x``,
     ``.*a.*a``); the grouped forms of the same shapes; and the word/digit subset
-    (``\w*(\w\d)\w*x``). Each is now in the table, but the next family will be one nobody
-    wrote down. It also over-rejects: possessive and atomic repeats are accepted only as
-    the left boundary, an unnameable class counts as overlapping, a same-class literal
-    separator such as ``\w*_[a-z]*`` is refused, and an op it does not know
-    (`_UnknownShape`) fails the pattern.
+    (``\w*(\w\d)\w*x`` and its digit/word and digit/digit counterparts). Each is now
+    in the table, but the next family will be one nobody wrote down. It also
+    over-rejects: possessive and atomic repeats are accepted only as the left boundary,
+    an unnameable class counts as overlapping, a same-class literal separator such as
+    ``\w*_[a-z]*`` is refused, and an op it does not know (`_UnknownShape`) fails the
+    pattern.
 
     So the walk is a fast gate, necessary and not sufficient. The guarantee is
     ``test_registered_regex_matches_class_inputs_within_a_hard_timeout`` plus
@@ -1140,7 +1144,7 @@ _MATCH_TIMEOUT_S = 5.0
 _SRC = str(Path(ex.__file__).resolve().parents[2])
 _MATCH_SCRIPT = (
     "import re,sys;"
-    "pattern=re.compile(sys.argv[1]);"
+    "pattern=re.compile(sys.argv[1], int(sys.argv[2]));"
     "raw=sys.stdin.buffer.read();"
     "text=raw.decode('utf-8','replace');"
     "print(sum(1 for _ in pattern.finditer(text)), len(raw))"
@@ -1239,19 +1243,25 @@ def _child_match(
 ) -> tuple[int, int]:
     """Run ``script`` and return the ``(matches, scanned)`` it reports.
 
-    The child must print exactly two integers: its match count and the bytes it scanned.
-    The parent checks both, and requires at least one match, so a child that does
-    nothing (no output), reports zero matches, or lies about the input fails instead of
-    passing vacuously. Those two failure paths are pinned by the self-tests below.
+    The child receives the pattern source and ``pattern.flags``, so it compiles with the
+    same options as the parent and the extraction path. It must print exactly two
+    integers: its match count and the bytes it scanned. The parent checks both, and
+    requires at least one match, so a child that does nothing (no output), reports zero
+    matches, or under-reports its scan fails instead of passing vacuously. Those three
+    failure paths and the flags handoff are pinned by the self-tests below.
     """
-    completed = _run_in_child(script, [pattern.pattern], text, timeout)
+    completed = _run_in_child(script, [pattern.pattern, str(pattern.flags)], text, timeout)
     fields = completed.stdout.decode(errors="replace").split()
     assert len(fields) == 2, (
         f"child must print '<matches> <scanned>', got {fields!r}: a child that does "
         "nothing must not pass the backstop"
     )
     matches, scanned = int(fields[0]), int(fields[1])
-    assert scanned == len(text.encode()), (pattern.pattern, scanned, len(text.encode()))
+    expected_scanned = len(text.encode())
+    assert scanned == expected_scanned, (
+        f"child scanned {scanned} of {expected_scanned} bytes for {pattern.pattern!r}: "
+        "a child that under-reports its scan must not pass the backstop"
+    )
     assert matches >= 1, (
         f"{pattern.pattern!r} matched {matches} times on its reviewed input; the input "
         "does not exercise the pattern"
@@ -1365,10 +1375,13 @@ def test_registered_regex_matches_class_inputs_within_a_hard_timeout(
     class-only backstop vacuous for seven of the eleven patterns, so the input is now per
     pattern. The child matches it and reports its match count and the bytes scanned; the
     parent requires at least one match and the full byte count, so a child that does no
-    work, reports zero matches or lies about its input fails instead of passing. Those
-    two failure paths are pinned by
-    ``test_pattern_backstop_rejects_a_child_that_does_nothing`` and
-    ``test_pattern_backstop_rejects_a_child_that_reports_no_match``.
+    work, reports zero matches or under-reports its scan fails instead of passing. Those
+    three failure paths are pinned by
+    ``test_pattern_backstop_rejects_a_child_that_does_nothing``,
+    ``test_pattern_backstop_rejects_a_child_that_reports_no_match`` and
+    ``test_pattern_backstop_rejects_a_child_that_under_reports_its_scan``. The match
+    child compiles with ``pattern.flags`` like the extraction child, pinned by
+    ``test_pattern_backstop_passes_pattern_flags_to_the_child``.
 
     The slowest of the 11 runs takes about 22 ms in this tree including interpreter
     start, so the 5 s ``_MATCH_TIMEOUT_S`` cap leaves about 220x headroom and still
@@ -1407,6 +1420,25 @@ def test_pattern_backstop_rejects_a_child_that_reports_no_match() -> None:
     script = "import sys;print(0, len(sys.stdin.buffer.read()))"
     with pytest.raises(AssertionError, match="matched 0 times"):
         _child_match(script, pattern, text, _MATCH_TIMEOUT_S)
+
+
+def test_pattern_backstop_rejects_a_child_that_under_reports_its_scan() -> None:
+    """A child that claims fewer scanned bytes than the parent sent must fail."""
+    pattern = _BULLET
+    text = _pattern_input(pattern, _SIZE)
+    script = "import sys;data=sys.stdin.buffer.read();print(1, len(data) - 1)"
+    with pytest.raises(AssertionError, match=rf"child scanned {_SIZE - 1} of {_SIZE} bytes"):
+        _child_match(script, pattern, text, _MATCH_TIMEOUT_S)
+
+
+def test_pattern_backstop_passes_pattern_flags_to_the_child() -> None:
+    """The match child honours ``pattern.flags`` instead of silently dropping them."""
+    pattern = re.compile(r"use \S", re.IGNORECASE)
+    text = "Use x" + "a" * 32
+    assert _child_match(_MATCH_SCRIPT, pattern, text, _MATCH_TIMEOUT_S) == (
+        1,
+        len(text.encode()),
+    )
 
 
 def test_every_compiled_regex_in_the_module_is_registered() -> None:

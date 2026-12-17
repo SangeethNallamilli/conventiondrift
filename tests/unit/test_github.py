@@ -1000,9 +1000,32 @@ def test_reapply_only_if_head_still_matches() -> None:
         api.head_sha = OTHER_HEAD  # a newer push landed during this run
 
     api = FakeGitHub(next_id=50, on_create=on_create)
-    assert publish(make(api)) == ("skipped", github.NOTE_HEAD_MOVED)
+    # The create finished even though converge left the older comment unchanged (CON-80).
+    assert publish(make(api)) == ("posted", github.NOTE_HEAD_MOVED)
     assert [(c["id"], c["body"]) for c in api.comments] == [(40, f"{MARKER}\nracer 40")]
     assert not any(r.method == "PATCH" for r in api.requests)
+
+
+def test_deadline_after_create_with_duplicate_and_moved_head_keeps_notes() -> None:
+    """CON-80: a finished create is posted even when converge declines and time runs out."""
+    clock = Clock()
+
+    def on_create(api: FakeGitHub) -> None:
+        race(40)(api)
+        api.head_sha = OTHER_HEAD  # a newer push landed during this run
+
+    api = FakeGitHub(
+        next_id=50,
+        on_create=on_create,
+        hooks=[
+            _ticking(clock, 0.55),  # the sixth request (the DELETE) ends past 3 s
+            lambda r: HttpResponse(500, {}, b"") if r.method == "DELETE" else None,
+        ],
+    )
+    outcome, note = publish(make(api, clock))
+    assert outcome == "posted"
+    assert note == (f"{github.NOTE_CONVERGE_ERROR} {github.NOTE_HEAD_MOVED} {github.NOTE_DEADLINE}")
+    assert len(api.deletes()) == 1
 
 
 def test_reapply_failure_is_a_note() -> None:

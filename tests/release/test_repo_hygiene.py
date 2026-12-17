@@ -4,12 +4,10 @@ These are static repo-state checks: they read files in this repository and asser
 the release criteria require, so a regression (a truncated LICENSE, a lost issue template, a
 deleted policy file) fails on every PR without needing the release itself.
 
-AC-R.7's second half (the docs say "no telemetry") is pinned where the claim lives today:
-``docs/SPEC.md`` section 9.1 lists it as a security invariant. The user-facing half, a README
-section a user reads before installing, does not exist yet: ``README.md`` is a three-line
-pre-release placeholder owned by the Technical Writer (T-057). The test therefore pins the
-claim that exists and does not invent a passing assertion over a missing README section; the
-gap is reported on CON-34 instead of being hidden behind a skip.
+AC-R.7's second half (the docs say "no telemetry") is pinned in both places the claim lives:
+``docs/SPEC.md`` section 9.1 lists it as a security invariant, and the user-facing README
+(CON-57 / T-057) states it in its Security section. ``tests/release/test_readme.py`` also
+guards the README's quickstart and known-limits sections.
 """
 
 from __future__ import annotations
@@ -187,9 +185,9 @@ def test_ac_r_3_issue_templates() -> None:
 def test_ac_r_7_docs_state_no_telemetry() -> None:
     """The docs carry the 'no telemetry' claim as a stated invariant, not as an aside.
 
-    It lives today in docs/SPEC.md section 9.1 (security invariants) and is restated by
-    AC-R.7 in section 5 and by THREAT-MODEL.md T-14. The README has no user-facing section yet
-    (see the module docstring): that half of the AC is reported, not asserted here.
+    It lives in docs/SPEC.md section 9.1 (security invariants), is restated by AC-R.7 in
+    section 5 and by THREAT-MODEL.md T-14, and now has its user-facing README Security section
+    (CON-57 / T-057). All three are asserted so none can drop the claim silently.
     """
     spec = (REPO / "docs" / "SPEC.md").read_text(encoding="utf-8")
     assert "No telemetry (§13)." in spec
@@ -198,6 +196,10 @@ def test_ac_r_7_docs_state_no_telemetry() -> None:
     threat_model = (REPO / "THREAT-MODEL.md").read_text(encoding="utf-8")
     assert "AC-R.7" in threat_model
     assert "telemetry" in threat_model.lower()
+
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "no telemetry" in readme.lower()
+    assert "[SECURITY.md](SECURITY.md)" in readme
 
     # The claim must be about the product, not a passing mention of the word: SPEC states it as
     # a negative ("no telemetry"), never as a feature to enable.

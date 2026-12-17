@@ -370,7 +370,7 @@ def test_b10k_same_seed_identical_manifest_and_refs(b10k_pair: tuple) -> None:
     assert _git(a, "rev-parse", "main^{tree}") == _git(b, "rev-parse", "main^{tree}")
 
 
-# ------------------------------------------------------------- A-3 #7 near-cap overlay
+# ------------------------------------------------------------- near-cap bench overlay (CON-82)
 # Windows has no dir_fd for os.open and os.mkdir, so there the deep tests run with 0 levels:
 # no deep tree is built, and the pattern and cleanup checks still run (no skip).
 _DIR_FD = os.open in os.supports_dir_fd and os.mkdir in os.supports_dir_fd
@@ -397,7 +397,8 @@ _UNIT_DEEP_LEVELS = 25
 def test_near_cap_overlay_writes_2000_patterns_in_two_files(
     pattern_set: str, tmp_path: Path
 ) -> None:
-    """DESIGN A-3 #4/#7: 2,000 patterns (the cap), 1,000 per file, each under 64 KiB."""
+    """docs/PLAN.md D-TL-75 #3 near-cap overlay: 2,000 patterns (the cap), 1,000 per file,
+    each under 64 KiB."""
     gen = benchlib.load_generator()
     repo = _bare_checkout(tmp_path)
     levels = _UNIT_DEEP_LEVELS if _DIR_FD else 0
@@ -416,7 +417,7 @@ def test_near_cap_overlay_writes_2000_patterns_in_two_files(
 
 def test_near_cap_bench_keeps_the_deep_tree_at_depth_62() -> None:
     gen = benchlib.load_generator()
-    assert gen.DEEP_LEVELS == 60  # + near_cap/deep/: depth 62, inside the 64 cap (A-3 #3)
+    assert gen.DEEP_LEVELS == 60  # + near_cap/deep/: depth 62, inside the 64 walk depth cap
     assert gen.DEEP_LEVELS * (gen.DEEP_NAME_LEN + 1) > 12_000  # paths of about 12k characters
 
 

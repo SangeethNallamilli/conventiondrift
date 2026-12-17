@@ -309,20 +309,24 @@ def test_a_scan_run_times_its_analysis(tmp_path: Path) -> None:
     assert stages["discover"] > 0.0, stages
 
 
-def test_a_scan_rewalk_is_inside_the_discover_stage(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_scan_walks_once_for_real_configs_and_never_rewalks_a_widened_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Both walks are ``discover``: a re-walk that is timed once would halve the stage.
+    """CON-76: scan has no second walk, and removing the dead re-walk keeps results the same.
 
-    The re-walk guard compares the provisional scope with the composed policy; no config
-    value can make those differ today (validation normalises ``max-file-bytes``), so the
-    first policy is widened here to reach the branch with both walks real.
+    Real config values cannot make scope and policy diverge (validation normalises
+    ``max-file-bytes`` and both sides compose the same inputs, config and defaults), so each
+    variant walks once with the policy scope equal to the walk scope. A synthetic policy
+    widened through ``dataclasses.replace``, which the old dead guard needed to fire at all,
+    no longer causes a second walk or a second ``build_policy``, and the JSON report is the
+    same as the baseline.
     """
     import dataclasses
-    import time
 
     import conventiondrift.discover.scan as discover_scan
     import conventiondrift.policy as policy_module
+    from conventiondrift.core import run
+    from conventiondrift.pipeline.args import ParsedArgs
 
     repo = make_repo_with(
         tmp_path,
@@ -330,31 +334,81 @@ def test_a_scan_rewalk_is_inside_the_discover_stage(
         code=py_source("requests"),
         base_code="import requests\n",
     )
+    config_path = repo / ".conventiondrift.yml"
     real_discover = discover_scan.discover_worktree
-    walks: list[int] = []
+    real_build = policy_module.build_policy
+    walks: list[dict[str, object]] = []
+    policies: list[object] = []
+    widen = False
 
-    def slow_discover(*args: object, **kwargs: object) -> object:
-        walks.append(1)
-        time.sleep(0.1)  # long enough to dwarf the two git subprocess calls
+    def counted_discover(*args: object, **kwargs: object) -> object:
+        walks.append(dict(kwargs))
         return real_discover(*args, **kwargs)  # type: ignore[arg-type]
 
-    real_build = policy_module.build_policy
-    calls: list[int] = []
-
-    def widen_first_scope(*args: object, **kwargs: object) -> object:
+    def hooked_build(*args: object, **kwargs: object) -> object:
         policy = real_build(*args, **kwargs)  # type: ignore[arg-type]
-        calls.append(1)
-        if len(calls) == 1:
-            return dataclasses.replace(policy, excludes=(*policy.excludes, "forced-rewalk"))
+        policies.append(policy)
+        if widen and len(policies) == 1:
+            return dataclasses.replace(
+                policy,
+                excludes=(*policy.excludes, "forced-rewalk"),
+            )
         return policy
 
-    monkeypatch.setattr(discover_scan, "discover_worktree", slow_discover)
-    monkeypatch.setattr(policy_module, "build_policy", widen_first_scope)
-    stats = tmp_path / "stats.json"
-    assert _run_cli(tmp_path, repo, args=["scan"], stats=stats) == 0
-    assert len(walks) == 2, f"the guard must re-walk once: {len(walks)} walk(s)"
-    stages = _stages(stats)
-    assert stages["discover"] >= 0.15, stages  # two walks of 0.1 s each, one walk is ~0.1
+    monkeypatch.setattr(discover_scan, "discover_worktree", counted_discover)
+    monkeypatch.setattr(policy_module, "build_policy", hooked_build)
+
+    def scan() -> dict[str, object]:
+        walks.clear()
+        policies.clear()
+        parsed = ParsedArgs(repo=str(repo), command="scan", format="json")
+        code = run(["scan"], {"GITHUB_ACTIONS": "false"}, entry="cli", parsed_cli=parsed)
+        assert code == 0
+        document = cast("dict[str, object]", json.loads(capsys.readouterr().out))
+        assert len(walks) == 1, f"scan must walk once, saw {len(walks)}"
+        assert len(policies) == 1, f"scan must build one policy, saw {len(policies)}"
+        walk, policy = walks[0], policies[0]
+        assert policy.excludes == walk["excludes"]  # type: ignore[attr-defined]
+        assert policy.paths in (None, walk["paths"])  # type: ignore[attr-defined]
+        assert policy.max_file_bytes == walk["max_file_bytes"]  # type: ignore[attr-defined]
+        return document
+
+    baseline = scan()
+    baseline_rules = baseline["rules"]
+    baseline_counts = baseline["counts"]
+
+    variants: list[tuple[str, str | None]] = [
+        ("no-config", None),
+        ("max-1024", "version: 1\nlimits:\n  max-file-bytes: 1024\n"),
+        ("max-2048", "version: 1\nlimits:\n  max-file-bytes: 2048\n"),
+        ("max-default", "version: 1\nlimits:\n  max-file-bytes: 1048576\n"),
+        ("max-above-range", "version: 1\nlimits:\n  max-file-bytes: 2000000\n"),
+        ("max-zero", "version: 1\nlimits:\n  max-file-bytes: 0\n"),
+        ("max-negative", "version: 1\nlimits:\n  max-file-bytes: -5\n"),
+        ("max-string", 'version: 1\nlimits:\n  max-file-bytes: "2048"\n'),
+        ("exclude-glob", "version: 1\nexclude: [legacy/**]\n"),
+        ("exclude-outside", "version: 1\nexclude: [../outside/**]\n"),
+        ("exclude-negated", "version: 1\nexclude: ['!legacy/**']\n"),
+        ("exclude-duplicated", "version: 1\nexclude: [legacy/**, legacy/**]\n"),
+        (
+            "exclude-and-max",
+            "version: 1\nexclude: [legacy/**]\nlimits:\n  max-file-bytes: 2048\n",
+        ),
+    ]
+    for name, text in variants:
+        if text is None:
+            config_path.unlink(missing_ok=True)
+        else:
+            config_path.write_text(text, encoding="utf-8")
+        document = scan()
+        assert document["rules"] == baseline_rules, name
+        assert document["counts"] == baseline_counts, name
+
+    config_path.unlink(missing_ok=True)
+    widen = True
+    document = scan()
+    assert document["rules"] == baseline_rules
+    assert document["counts"] == baseline_counts
 
 
 def test_a_head_only_run_writes_a_complete_document(tmp_path: Path) -> None:

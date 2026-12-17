@@ -787,8 +787,10 @@ class GitHubApiClient:
         summary note saying why the comment was off. A deadline that runs out
         during the SARIF upload after the comment write finished returns the
         comment's outcome with NOTE_DEADLINE (ruling 6): "posted" after a
-        create, "updated" after an update. "skipped" + NOTE_DEADLINE is only
-        for a deadline that hit before the comment write finished.
+        create, "updated" after an update. A create whose converge step then
+        declined to reapply the body because the head moved is still "posted"
+        with NOTE_HEAD_MOVED (CON-80). "skipped" + NOTE_DEADLINE is only for a
+        deadline that hit before the comment write finished.
         """
         note = self._check(repo, pr_number, run_head_sha)
         if note is not None:
@@ -798,8 +800,11 @@ class GitHubApiClient:
         self._start_deadline()
         notes: list[str] = []
         outcome: PublishOutcome = "skipped"
+        comment_written = False
         if comment is not None:
-            outcome, cnote = self._publish_comment(repo, pr_number, run_head_sha.lower(), comment)
+            outcome, cnote, comment_written = self._publish_comment(
+                repo, pr_number, run_head_sha.lower(), comment
+            )
             if cnote:
                 notes.append(cnote)
         if sarif is not None:
@@ -809,10 +814,11 @@ class GitHubApiClient:
         if self._expired:
             # C12 ruling 6 (PLAN S5): the outcome describes the comment write. A
             # deadline that ran out during the SARIF upload does not un-post a
-            # comment that was already written; "skipped" + NOTE_DEADLINE is only
-            # for a deadline that hit before the comment write finished (then
-            # `outcome` is still "skipped" here).
-            if outcome != "skipped":
+            # comment that was already written. `comment_written` is separate from
+            # the outcome because a create whose converge declined still wrote
+            # (CON-80); "skipped" + NOTE_DEADLINE is only for a deadline that hit
+            # before the comment write finished.
+            if comment_written:
                 notes.append(NOTE_DEADLINE)
                 return outcome, " ".join(notes)
             return "skipped", NOTE_DEADLINE
@@ -820,30 +826,36 @@ class GitHubApiClient:
 
     def _publish_comment(
         self, repo: str, pr_number: int, run_head_sha: str, body: str
-    ) -> tuple[PublishOutcome, str | None]:
+    ) -> tuple[PublishOutcome, str | None, bool]:
+        """Return (outcome, note, comment_written) for the comment part of publish.
+
+        ``comment_written`` says a create or update finished, independent of a later
+        converge decline; the deadline guard uses it instead of overloading "skipped".
+        """
         if not is_marked(body):
-            return "skipped", NOTE_BAD_BODY
+            return "skipped", NOTE_BAD_BODY, False
         head = self._pr_head(repo, pr_number)
         if head is None:
-            return "skipped", NOTE_API_ERROR
+            return "skipped", NOTE_API_ERROR, False
         if head != run_head_sha:
-            return "skipped", NOTE_HEAD_MOVED
+            return "skipped", NOTE_HEAD_MOVED, False
         ours = self._list_ours(repo, pr_number)
         if ours is None:
-            return "skipped", NOTE_API_ERROR
+            return "skipped", NOTE_API_ERROR, False
         if ours:
             kept = min(ours, key=lambda c: c.id)
             if self._update(repo, kept.id, body):
-                return "updated", None
-            return "skipped", NOTE_API_ERROR
+                return "updated", None, True
+            return "skipped", NOTE_API_ERROR, False
         created = self._json(
             self._call("POST", f"/repos/{repo}/issues/{pr_number}/comments", {"body": body}),
             ok=frozenset({201}),
         )
         cid = created.get("id") if isinstance(created, dict) else None
         if type(cid) is not int or cid < 1:
-            return "skipped", NOTE_API_ERROR
-        return self._converge(repo, pr_number, run_head_sha, body, cid)
+            return "skipped", NOTE_API_ERROR, False
+        outcome, note = self._converge(repo, pr_number, run_head_sha, body, cid)
+        return outcome, note, True
 
     def _update(self, repo: str, comment_id: int, body: str) -> bool:
         resp = self._call("PATCH", f"/repos/{repo}/issues/comments/{comment_id}", {"body": body})
@@ -880,7 +892,10 @@ class GitHubApiClient:
                 outcome = "posted"
                 notes.append(NOTE_API_ERROR)
         else:
-            outcome = "skipped"
+            # The create finished; converge declined to reapply the body to the
+            # kept older comment because the head moved. Report the create, not
+            # "skipped", so a later deadline keeps NOTE_HEAD_MOVED (CON-80).
+            outcome = "posted"
             notes.append(NOTE_HEAD_MOVED)
         return outcome, " ".join(notes) or None
 

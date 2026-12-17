@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -58,6 +58,40 @@ def _report_skipped(discovery: Discovery, analysis: Analysis) -> tuple[SkippedFi
     for item in (*discovery.skipped, *analysis.skipped):
         merged.setdefault(item.path, item)
     return tuple(merged.values())
+
+
+def _base_skipped_note(
+    base_discovery: Discovery,
+    base_analysis: Analysis,
+    reported: Sequence[SkippedFile],
+) -> str | None:
+    """Name base-side parse skips the head report does not already list (CON-83).
+
+    "Skipped files" describes the analyzed head tree, as AC-E.14 requires. A file the
+    base could not parse (syntax error, parser cap exceeded, or undecodable bytes) is
+    therefore not added there: ``SkippedFile`` has no side field (I-11), so it would read
+    as a skip in the head tree. It still lowers the base counts, so the compare report
+    gets this note when base discovery or analysis skipped such a path and the head report
+    did not already name it. Undecodable Python files are skipped earlier in discovery
+    with reason ``not decodable``; include only that discovery reason alongside analysis
+    skips, deduplicated by path. Paths already listed from the head need no note. The
+    note lists paths in repo UTF-8 byte order (A-5), like discovery.
+    """
+    listed = {item.path for item in reported}
+    base_paths = {
+        item.path for item in base_discovery.skipped if item.reason == "not decodable"
+    } | {item.path for item in base_analysis.skipped}
+    paths = sorted(
+        base_paths - listed,
+        key=lambda path: path.encode("utf-8", "surrogateescape"),
+    )
+    if not paths:
+        return None
+    noun = "file" if len(paths) == 1 else "files"
+    return (
+        f"Base-side analysis skipped {len(paths)} {noun} it could not parse "
+        f"({', '.join(paths)}); before counts may be incomplete."
+    )
 
 
 def pipeline_run(
@@ -367,6 +401,8 @@ class _Run:
             excluded_paths=head.excluded_base_paths,
         )
         report_started = mark(self.stats)
+        reported_skipped = _report_skipped(head.discovery, head.analysis)
+        base_note = _base_skipped_note(base.discovery, base.analysis, reported_skipped)
         assembled = assemble(
             mode="compare",
             head_sha=head_sha,
@@ -378,12 +414,23 @@ class _Run:
             policy=head.policy,
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
-            skipped=_report_skipped(head.discovery, head.analysis),
+            recognized_rule_files=tuple(
+                sorted(
+                    {rule.file for rule in (*head.base_extraction.rules, *head.extraction.rules)}
+                )
+            ),
+            skipped=reported_skipped,
             markers=head.extraction.unattached_markers,
             conflicts=head.extraction.conflicts,
             conflicts_incomplete=head.extraction.conflicts_dropped,
             python_files_found=bool(head.discovery.py_files),
-            notes=(*head.discovery.notes, *config_notes, *head.policy.notes, *_notes(history)),
+            notes=(
+                *head.discovery.notes,
+                *config_notes,
+                *head.policy.notes,
+                *_notes(history),
+                *((base_note,) if base_note is not None else ()),
+            ),
             errors=self.context.internal_errors,
         )
         publish_result = self._publish(assembled, head_sha=head_sha)
@@ -465,6 +512,7 @@ class _Run:
             policy=head.policy,
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
+            recognized_rule_files=tuple(sorted({rule.file for rule in head.extraction.rules})),
             skipped=_report_skipped(head.discovery, head.analysis),
             markers=head.extraction.unattached_markers,
             conflicts=head.extraction.conflicts,
@@ -534,24 +582,11 @@ class _Run:
                 max_file_bytes=max_bytes,
             )
         policy = build_policy("scan", inputs, head=_policy_side(config, found))
-        if (
-            policy.excludes != excludes
-            or policy.paths not in (None, paths)
-            or policy.max_file_bytes != max_bytes
-        ):
-            # The effective policy composes more than the provisional scope: re-walk once.
-            # Both walks are "discover" and add up, as ``read_head`` does for its two.
-            with stage_or_null(self.stats, "discover"):
-                found = discover_worktree(
-                    phase,
-                    self.repo_root,
-                    git,
-                    head_sha,
-                    excludes=policy.excludes,
-                    paths=policy.paths or paths,
-                    max_file_bytes=policy.max_file_bytes,
-                )
-            policy = build_policy("scan", inputs, head=_policy_side(config, found))
+        # CON-76: the provisional scope above and the policy here come from the same inputs,
+        # config and defaults through the same normalisation, so they cannot diverge in scan
+        # mode. Unlike compare mode under a gating ``--fail-on``, where the policy is read from
+        # the base side while the head walk used the head config, scan mode has one side, so
+        # there is no second walk and no second build_policy.
         enabled = enabled_checkers(checkers, policy)
         extraction = extractor.extract(found.discovery.instruction_files, policy, enabled)
         with stage_or_null(self.stats, "head-analyze"):
@@ -613,6 +648,7 @@ class _Run:
                 head_conflicts=extraction.conflict_lookup,
             ),
             instruction_files=found.discovery.instruction_files,
+            recognized_rule_files=tuple(sorted({rule.file for rule in extraction.rules})),
             skipped=_report_skipped(found.discovery, analysis),
             markers=extraction.unattached_markers,
             conflicts=extraction.conflicts,
@@ -658,6 +694,9 @@ class _Run:
                 self.git,
                 window,
                 {"head": _site_lines(analysis)},
+                # Explicit scan mode: a manifest-only working tree has no Python files,
+                # but its package-manager sites still date against the reader's HEAD.
+                scan_mode=True,
                 scan_files=found.discovery.py_files,
                 scan_tracked=found.scan_tracked,
             )

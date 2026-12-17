@@ -119,8 +119,9 @@ class History(Protocol):
 
     PR mode: ``tips`` has the commit each side analyzes (base: merge base, head: PR head).
     Scan mode: ``git`` is the HEAD reader (None without a HEAD), ``tips`` is empty,
-    ``scan_files`` are the working-tree files and ``scan_tracked`` has one entry per
-    tracked scan file, from C4 (A-3). ``max_file_bytes`` is the size limit for a
+    ``scan_mode`` is true (a manifest-only working tree has no ``scan_files``),
+    ``scan_files`` are the working-tree Python files and ``scan_tracked`` has one entry
+    per tracked scan file, from C4 (A-3). ``max_file_bytes`` is the size limit for a
     ``HEAD`` blob C8 reads (``None``: C4's per-file ``.py`` limit).
     """
 
@@ -131,6 +132,7 @@ class History(Protocol):
         sites: Mapping[Side, Mapping[str, frozenset[int]]],
         *,
         tips: Mapping[Side, str] = {},
+        scan_mode: bool = False,
         scan_files: Sequence[PyFile] = (),
         scan_tracked: Mapping[str, TrackedState] = {},
         max_file_bytes: int | None = None,

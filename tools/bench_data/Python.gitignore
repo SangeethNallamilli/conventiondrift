@@ -1,6 +1,6 @@
 # GitHub gitignore template Python.gitignore, unmodified below this header.
 # Source: https://github.com/github/gitignore/blob/main/Python.gitignore (CC0-1.0).
-# Used by tools/gen_bench_repo.py --near-cap python (DESIGN A-3 #7, D-TL-73).
+# Used by tools/gen_bench_repo.py --near-cap python (docs/PLAN.md D-TL-75 #3 as amended by CON-93).
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

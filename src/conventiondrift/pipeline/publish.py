@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from conventiondrift.components import Components, GitHubClient, PublishOutcome, Sinks
-from conventiondrift.model import Outputs
+from conventiondrift.model import Outputs, SinkStatus
 from conventiondrift.pipeline.assemble import Assembled
 from conventiondrift.pipeline.wiring import default_components
 from conventiondrift.render.default import DefaultRenderer
 from conventiondrift.render.jsonreport import write_report_json
+from conventiondrift.sinks import (
+    ANNOTATIONS_INCOMPLETE,
+    OUTPUTS_INCOMPLETE,
+    SUMMARY_INCOMPLETE,
+)
 
 __all__ = ["Published", "publish"]
 
@@ -113,10 +119,14 @@ def publish(
         report_path=str(report) if report is not None else "",
         sarif_path=str(sarif_file) if sarif_file is not None else "",
     )
-    sink.outputs(outputs)
-    sink.summary_section(rendered.summary)
+    # CON-102: a configured destination that refuses a write must not fail silently. The
+    # summary may already hold a truncated section from the refused append, so the warning
+    # goes to stderr and no exit status changes. "unavailable" (nothing configured, the
+    # normal CLI and opt-out case) stays quiet.
+    _warn_if_refused(sink.outputs(outputs), OUTPUTS_INCOMPLETE)
+    _warn_if_refused(sink.summary_section(rendered.summary), SUMMARY_INCOMPLETE)
     if posts_annotations:
-        sink.annotations(rendered.annotations)
+        _warn_if_refused(sink.annotations(rendered.annotations), ANNOTATIONS_INCOMPLETE)
     # CLI sinks implement ``report(rendered)``: write the chosen format to
     # stdout and (when ``--output`` is given) to the output file.  Other
     # sinks (ActionSinks) do not implement ``report`` — the duck-typing
@@ -130,6 +140,12 @@ def publish(
         else:
             reporter(rendered)
     return Published(outcome=outcome, note=note, rendered_comment=rendered.comment)
+
+
+def _warn_if_refused(status: SinkStatus, message: str) -> None:
+    """Write ``message`` to stderr once when a configured sink refused its write (CON-102)."""
+    if status == "refused":
+        sys.stderr.write(message + "\n")
 
 
 def _client(components: Components, env: Mapping[str, str]) -> GitHubClient:

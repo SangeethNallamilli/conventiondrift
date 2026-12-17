@@ -1,0 +1,6 @@
+# actionlint 1.7.12's built-in GitHub-hosted runner label list predates ubuntu-26.04,
+# which SPEC §6.1 lists as a supported Action runner (T-035 runner matrix). Declare it
+# here so actionlint accepts the matrix instead of treating the label as a typo.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
