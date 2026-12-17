@@ -604,31 +604,20 @@ def test_real_manifest_declares_the_legs_each_event_runs() -> None:
             assert legs[f"serial-{os_name}-{python}"]["total"] == expected
     assert legs["git-minimum"]["total"] == 59
     assert legs["git-minimum-all"]["total"] == 59
-    # Test totals vary by Python version because test_safefs parametrizes a codec
-    # test over encodings.aliases, which differs between CPython releases. These are
-    # the counts measured on workflow_dispatch run 49703275702 (same on all three OS),
-    # plus the 95 offline tests added by CON-56: 35 in test_e2e_framework.py, 12 in
-    # test_e2e_drivers.py, 35 in test_e2e_slice3.py, 11 in test_e2e_slice4.py, 1 in
-    # test_testkit_net_monitor.py and the manifest exclusion guard in
-    # test_ci_gate_checkers.py, plus 1 product regression test for CON-104/CON-105/CON-106
-    # in test_render_report.py, plus the 3 offline SARIF schema tests added by CON-69
-    # (2 in tests/spec/test_sarif_schema.py and 1 in tests/unit/test_render_sarif.py).
-    tests_by_python = {
-        "3.11": 11498,
-        "3.12": 11498,
-        "3.13": 11507,
-        "3.14": 11514,
-        "3.15": 11571,
-    }
-    for leg in events["pull_request"]:
-        assert legs[leg]["tests"] == tests_by_python["3.11"], leg
-    for leg in events["push"]:
-        if leg.startswith("serial-"):
-            _, _, python = leg.split("-")
-            assert legs[leg]["tests"] == tests_by_python[python], leg
-    for leg in events["schedule"]:
-        if leg.startswith("serial-"):
-            _, os_name, python = leg.split("-")
-            assert legs[leg]["tests"] == tests_by_python[python], leg
-    assert legs["git-minimum-all"]["tests"] == tests_by_python["3.12"]
-    assert {leg["tests"] for leg in legs.values()} == set(tests_by_python.values())
+    # CON-90: test totals are no longer pinned. Each leg declares the manifest groups
+    # whose collected IDs the skip ledger sums; only skip totals stay pinned.
+    assert all("tests" not in leg for leg in legs.values())
+    assert legs["ubuntu"]["groups"] == ["timing", "coverage-free", "traced-all"]
+    assert legs["macos"]["groups"] == ["timing", "coverage-free", "traced-all"]
+    assert legs["windows"]["groups"] == [
+        "timing",
+        "coverage-free",
+        "traced-a",
+        "traced-b",
+    ]
+    assert legs["git-minimum"]["groups"] == ["git-a", "git-b"]
+    assert legs["git-minimum-all"]["groups"] == ["git-all"]
+    for os_name in ("ubuntu", "windows", "macos"):
+        for python in ("3.11", "3.12", "3.13", "3.14", "3.15"):
+            leg = legs[f"serial-{os_name}-{python}"]
+            assert leg["groups"] == ["timing", "coverage-free", "traced-all"]

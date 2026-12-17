@@ -351,6 +351,12 @@ jobs:
               )
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "serial-${{ matrix.key }}-${{ matrix.python-version }}" \
+            --groups timing coverage-free traced-all \
+            --out "${RUNNER_TEMP}/collect-serial-${{ matrix.key }}-${{ matrix.python-version }}.json"
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
@@ -362,7 +368,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing
-          path: ${{ runner.temp }}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing.xml
+          path: |
+            ${{ runner.temp }}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing.xml
+            ${{ runner.temp }}/collect-serial-${{ matrix.key }}-${{ matrix.python-version }}.json
           if-no-files-found: error
       - name: pytest with coverage (offline paths, fixed seed)
         env:
@@ -475,6 +483,12 @@ jobs:
               )
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "serial-macos-${{ matrix.python-version }}" \
+            --groups timing coverage-free traced-all \
+            --out "${RUNNER_TEMP}/collect-serial-macos-${{ matrix.python-version }}.json"
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
@@ -486,7 +500,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-serial-macos-${{ matrix.python-version }}-timing
-          path: ${{ runner.temp }}/junit-serial-macos-${{ matrix.python-version }}-timing.xml
+          path: |
+            ${{ runner.temp }}/junit-serial-macos-${{ matrix.python-version }}-timing.xml
+            ${{ runner.temp }}/collect-serial-macos-${{ matrix.python-version }}.json
           if-no-files-found: error
       - name: pytest with coverage (offline paths, fixed seed)
         env:
@@ -611,6 +627,11 @@ jobs:
               )
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "${{ matrix.key }}" --groups timing \
+            --out "${RUNNER_TEMP}/collect-${{ matrix.key }}-timing.json"
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
@@ -622,7 +643,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-${{ matrix.key }}-timing
-          path: ${{ runner.temp }}/junit-${{ matrix.key }}-timing.xml
+          path: |
+            ${{ runner.temp }}/junit-${{ matrix.key }}-timing.xml
+            ${{ runner.temp }}/collect-${{ matrix.key }}-timing.json
           if-no-files-found: error
 
   test-macos-timing:
@@ -643,6 +666,11 @@ jobs:
       - *pr_unix_install
       - *pr_no_pypi
       - *pr_hardware
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg macos --groups timing \
+            --out "${RUNNER_TEMP}/collect-macos-timing.json"
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
@@ -654,7 +682,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-macos-timing
-          path: ${{ runner.temp }}/junit-macos-timing.xml
+          path: |
+            ${{ runner.temp }}/junit-macos-timing.xml
+            ${{ runner.temp }}/collect-macos-timing.json
           if-no-files-found: error
 
   test-untraced:
@@ -683,6 +713,11 @@ jobs:
       - *pr_unix_install
       - *pr_no_pypi
       - *pr_hardware
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "${{ matrix.key }}" --groups coverage-free \
+            --out "${RUNNER_TEMP}/collect-${{ matrix.key }}-untraced.json"
       - name: pytest coverage-free files without coverage
         run: |
           unset COVERAGE_PROCESS_START
@@ -695,7 +730,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-${{ matrix.key }}-untraced
-          path: ${{ runner.temp }}/junit-${{ matrix.key }}-untraced.xml
+          path: |
+            ${{ runner.temp }}/junit-${{ matrix.key }}-untraced.xml
+            ${{ runner.temp }}/collect-${{ matrix.key }}-untraced.json
           if-no-files-found: error
 
   test-traced:
@@ -726,6 +763,11 @@ jobs:
       - *pr_unix_install
       - *pr_no_pypi
       - *pr_hardware
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "${{ matrix.key }}" --groups "traced-${{ matrix.group }}" \
+            --out "${RUNNER_TEMP}/collect-${{ matrix.key }}-traced-${{ matrix.group }}.json"
       - name: pytest with coverage (one fixed file group)
         env:
           CD_TEAM_DOCS: ${{ github.workspace }}/docs
@@ -758,7 +800,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-${{ matrix.key }}-traced-${{ matrix.group }}
-          path: ${{ runner.temp }}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml
+          path: |
+            ${{ runner.temp }}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml
+            ${{ runner.temp }}/collect-${{ matrix.key }}-traced-${{ matrix.group }}.json
           if-no-files-found: error
 
   coverage-gate:
@@ -984,6 +1028,12 @@ jobs:
       - name: Install the package (no deps, no build isolation)
         run: python -m pip install --no-deps --no-build-isolation -e .
       - *pr_hardware
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "${{ github.event_name == 'pull_request' && 'git-minimum' || 'git-minimum-all' }}" \
+            --groups "git-${{ matrix.half }}" \
+            --out "${RUNNER_TEMP}/collect-git-minimum-${{ matrix.half }}.json"
       - name: pytest against the minimum Git (one fixed half)
         run: |
           files=$(python scripts/ci/check_test_manifest.py --paths --group "git-${{ matrix.half }}")
@@ -992,8 +1042,18 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          # Keep the container job's upload paths as two separate single-path artifacts:
+          # upload-artifact v7 mis-roots a multiline path list here (least common ancestor
+          # "/"), nesting the JUnit XML and dropping the collect JSON.
           name: junit-git-minimum-${{ matrix.half }}
           path: ${{ runner.temp }}/junit-git-minimum-${{ matrix.half }}.xml
+          if-no-files-found: error
+      - name: Upload manifest collection counts for the skip ledger
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-git-minimum-${{ matrix.half }}-collect
+          path: ${{ runner.temp }}/collect-git-minimum-${{ matrix.half }}.json
           if-no-files-found: error
 
 
