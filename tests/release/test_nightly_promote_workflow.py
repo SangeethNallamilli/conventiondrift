@@ -224,11 +224,14 @@ def test_the_armed_auto_merge_passes_an_explicit_signed_commit_message() -> None
         "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>"
         in promo_body_line
     )
+    assert '-f query="mutation(\\$pullRequestId: ID!' in promotion
+    # SC2016: shellcheck requires escaped $ inside double quotes.
+    assert "query='mutation(" not in promotion
     assert "enablePullRequestAutoMerge(input: {" in promotion
-    assert "pullRequestId: $pullRequestId" in promotion
+    assert "pullRequestId: \\$pullRequestId" in promotion
     assert "mergeMethod: MERGE" in promotion
-    assert "commitHeadline: $commitHeadline" in promotion
-    assert "commitBody: $commitBody" in promotion
+    assert "commitHeadline: \\$commitHeadline" in promotion
+    assert "commitBody: \\$commitBody" in promotion
     assert '-f commitHeadline="$promo_subject"' in promotion
     assert '-f commitBody="$promo_body"' in promotion
     assert "gh pr merge" not in promotion

@@ -337,18 +337,18 @@ jobs:
           # armed, the standing DevOps step arms it after firing CI.
           pr_id="$(gh api "repos/$REPO/pulls/$pr" --jq .node_id)" || pr_id=""
           if [ -n "$pr_id" ] && gh api graphql \
-            -f query='mutation($pullRequestId: ID!, $commitHeadline: String!, $commitBody: String!) {
+            -f query="mutation(\$pullRequestId: ID!, \$commitHeadline: String!, \$commitBody: String!) {
               enablePullRequestAutoMerge(input: {
-                pullRequestId: $pullRequestId,
+                pullRequestId: \$pullRequestId,
                 mergeMethod: MERGE,
-                commitHeadline: $commitHeadline,
-                commitBody: $commitBody
+                commitHeadline: \$commitHeadline,
+                commitBody: \$commitBody
               }) {
                 pullRequest {
                   autoMergeRequest { mergeMethod commitHeadline commitBody }
                 }
               }
-            }' \
+            }" \
             -f pullRequestId="$pr_id" \
             -f commitHeadline="$promo_subject" \
             -f commitBody="$promo_body" >/dev/null; then
