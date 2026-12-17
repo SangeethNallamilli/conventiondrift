@@ -8,7 +8,6 @@ files count like any other (the spec makes no exception for them).
 """
 
 import ast
-from collections.abc import Iterator
 from typing import Final
 
 from conventiondrift.model import FileContext, Site
@@ -39,14 +38,14 @@ def _is_broad(expr: ast.expr) -> bool:
     return False
 
 
-def exception_sites(node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+def exception_sites(node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
     """Handler for ``except`` and ``except*`` clauses; any other node gives no site."""
     if not isinstance(node, ast.ExceptHandler):
-        return
+        return ()
     if node.type is None:
         option = "bare-except"
     elif _is_broad(node.type):
         option = "broad-except"
     else:
         option = "specific"
-    yield Site(ctx.path, node.lineno, node.col_offset, option)
+    return (Site(ctx.path, node.lineno, node.col_offset, option),)

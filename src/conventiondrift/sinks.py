@@ -18,10 +18,12 @@ monkeypatch to simulate a platform without ``O_NOFOLLOW``.
 from __future__ import annotations
 
 import os
+import queue
 import re
 import stat
 import sys
 import tempfile
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Final, cast
@@ -47,6 +49,7 @@ __all__ = [
     "TEMP_ENV",
     "ActionSinks",
     "EnvSinks",
+    "stream_json_chunks",
 ]
 
 SUMMARY_ENV: Final = "GITHUB_STEP_SUMMARY"
@@ -163,6 +166,62 @@ def _write_file(
         mode=mode,
         permission=permission,
     )
+
+
+def stream_json_chunks(
+    target: BinaryIO,
+    produce: Callable[[Callable[[bytes], None]], None],
+    *,
+    write_target: Callable[[BinaryIO, bytes], object] | None = None,
+) -> None:
+    """Run ``produce`` while a writer thread writes its chunks to ``target``.
+
+    Large JSON artifacts are CPU-bound to serialize and bandwidth-bound to write; doing both
+    in one thread makes their times add. The bounded queue keeps memory small, propagates
+    writer errors, and joins the thread before returning so the caller's temp-file/rename
+    path still only sees complete output.
+    """
+    chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=8)
+    failure: list[BaseException] = []
+    writer_target = write_target or (lambda stream, data: stream.write(data))
+
+    def writer() -> None:
+        try:
+            while True:
+                chunk = chunks.get()
+                if chunk is None:
+                    break
+                writer_target(target, chunk)
+            target.flush()
+        except BaseException as exc:  # noqa: BLE001 -- re-raised to the producer/caller
+            failure.append(exc)
+
+    thread = threading.Thread(target=writer, name="conventiondrift-json-writer", daemon=True)
+    thread.start()
+
+    def emit(chunk: bytes) -> None:
+        while True:
+            if failure:
+                raise failure[0]
+            try:
+                chunks.put(chunk, timeout=0.05)
+                return
+            except queue.Full:
+                continue
+
+    try:
+        produce(emit)
+    finally:
+        while thread.is_alive():
+            try:
+                chunks.put(None, timeout=0.05)
+                break
+            except queue.Full:
+                if failure:
+                    break
+        thread.join()
+    if failure:
+        raise failure[0]
 
 
 def _write_file_stream(
@@ -392,10 +451,7 @@ class EnvSinks:
         temporary = Path(temp_name)
 
         def stream_to(target: BinaryIO) -> None:
-            def chunk_to_sink(chunk: bytes) -> None:
-                target.write(chunk)
-
-            write(chunk_to_sink)
+            stream_json_chunks(target, write)
 
         try:
             if not _write_file_stream(

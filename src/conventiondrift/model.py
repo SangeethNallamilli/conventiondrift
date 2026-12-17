@@ -441,11 +441,13 @@ class SiteResult:
 
 
 class TrustedSiteResults(tuple):  # type: ignore[type-arg]
-    """Site rows built by ``verdicts.side_result`` when callers pass a short list.
+    """Site rows a caller marks as validated for the JSON writer's fast path.
 
-    A plain ``tuple`` subclass so equality, indexing and the I-11 model contract are
-    unchanged. The JSON writer uses this marker to take its type-check-free hot path;
-    hand-built ``SideResult`` objects (tests and components) keep the defensive path.
+    ``verdicts.side_result`` returns ``CompactSiteResults`` for non-empty sides; this
+    tuple marker remains for callers and tests that build already-validated rows. It is
+    a plain ``tuple`` subclass so equality, indexing and the I-11 model contract are
+    unchanged; hand-built ``SideResult`` objects without either marker keep the
+    defensive formatting path.
     """
 
     __slots__ = ()

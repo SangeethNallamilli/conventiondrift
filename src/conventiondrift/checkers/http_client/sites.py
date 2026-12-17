@@ -25,7 +25,6 @@ Limits in v1 (the docs list them):
 """
 
 import ast
-from collections.abc import Iterator
 from typing import Final
 
 from conventiondrift.model import FileContext, Site
@@ -85,7 +84,7 @@ class HttpSites:
     def __init__(self) -> None:
         self._bound: dict[str, tuple[str, ...]] = {}
 
-    def imports(self, node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+    def imports(self, node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
         """Handler for ``ast.Module``: read its top-level imports; gives no site."""
         if isinstance(node, ast.Module):
             stack = list(reversed(node.body))
@@ -97,7 +96,7 @@ class HttpSites:
                     self._import_from(stmt)
                 for block in reversed(_blocks(stmt)):
                     stack.extend(reversed(block))
-        return iter(())
+        return ()
 
     def _import(self, stmt: ast.Import) -> None:
         for alias in stmt.names:
@@ -115,16 +114,17 @@ class HttpSites:
             if alias.name != "*":
                 self._bound[alias.asname or alias.name] = (*module, alias.name)
 
-    def calls(self, node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+    def calls(self, node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
         """Handler for ``ast.Call``."""
         if not isinstance(node, ast.Call):
-            return
+            return ()
         chain = _dotted(node.func)
         if chain is None:
-            return
+            return ()
         root = self._bound.get(chain[0])
         if root is None:
-            return
+            return ()
         option = CALLS.get((*root, *chain[1:]))
         if option is not None:
-            yield Site(ctx.path, node.lineno, node.col_offset, option)
+            return (Site(ctx.path, node.lineno, node.col_offset, option),)
+        return ()

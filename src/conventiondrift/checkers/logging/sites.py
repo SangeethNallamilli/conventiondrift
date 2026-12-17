@@ -10,7 +10,7 @@ not sites, because a command-line tool prints on purpose. Logging calls always c
 
 import ast
 from bisect import bisect_right
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from typing import Final
 
 from conventiondrift.model import FileContext, Site
@@ -86,22 +86,24 @@ class LoggingSites:
             self._guards = merge_spans(ctx.main_guard_spans)
         return in_guard(self._guards, line)
 
-    def __call__(self, node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+    def __call__(self, node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
         """The sites of one node; any node that is not a call gives none."""
         if not isinstance(node, ast.Call):
-            return
+            return ()
         func = node.func
         if isinstance(func, ast.Name) and func.id == "print":
             if not (ctx.is_script or self._in_main_guard(ctx, node.lineno)):
-                yield Site(ctx.path, node.lineno, node.col_offset, "print")
-        elif (
+                return (Site(ctx.path, node.lineno, node.col_offset, "print"),)
+            return ()
+        if (
             isinstance(func, ast.Attribute)
             and func.attr in LEVEL_METHODS
             and _is_logger(func.value)
         ):
-            yield Site(ctx.path, node.lineno, node.col_offset, "logging")
+            return (Site(ctx.path, node.lineno, node.col_offset, "logging"),)
+        return ()
 
 
-def logging_sites(node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+def logging_sites(node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
     """The sites of one node with a fresh handler (no cached guard index)."""
     return LoggingSites()(node, ctx)

@@ -119,6 +119,7 @@ def _leaf_ast_types() -> frozenset[type[ast.AST]]:
 
 
 _LEAF_AST_TYPES = _leaf_ast_types()
+_EXPR_CONTEXT_TYPES = frozenset(k for k in _LEAF_AST_TYPES if issubclass(k, ast.expr_context))
 
 _SKIP_NESTING = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 """A ``__main__`` guard nested in one of these does not count (I-13 C7 ruling 6)."""
@@ -260,6 +261,7 @@ class Walker:
         self._handlers: dict[str, Mapping[type[ast.AST], Handler]] = {}
         self._options: dict[str, frozenset[str]] = {}
         self._dispatch: dict[type[ast.AST], list[tuple[str, Handler]]] = {}
+        self._name_fast = False
         self._fresh = True
         for checker in self._checkers:
             if "python-ast" not in checker.inputs:
@@ -291,11 +293,16 @@ class Walker:
         """
         if self._fresh:
             self._fresh = False
-            return
-        self._dispatch.clear()
-        for checker in self._checkers:
-            if checker.id in self._options and checker.id not in self.failed:
-                self._load(checker)
+        else:
+            self._dispatch.clear()
+            for checker in self._checkers:
+                if checker.id in self._options and checker.id not in self.failed:
+                    self._load(checker)
+        self._name_fast = (
+            not self._handlers_for(ast.Name)
+            and not any(self._handlers_for(t) for t in _EXPR_CONTEXT_TYPES)
+            and ast.Name._fields == ("id", "ctx")
+        )
 
     @property
     def ast_checker_ids(self) -> tuple[str, ...]:
@@ -334,63 +341,92 @@ class Walker:
             stack: list[ast.AST] = [tree]
             pop = stack.pop
             append_node = stack.append
-            dispatch = self._dispatch
-            dispatch_get = dispatch.get
             handlers_for = self._handlers_for
             failed = self.failed
             options = self._options
             leaf_types = _LEAF_AST_TYPES
-            reversed_fields: dict[type[ast.AST], tuple[str, ...]] = {}
-            fields_get = reversed_fields.get
+            info_cache: dict[
+                type[ast.AST], tuple[list[tuple[str, Handler]], tuple[str, ...] | None]
+            ] = {}
+            info_get = info_cache.get
+            shortcuts: dict[type[ast.AST], int] = {}
+            shortcuts_get = shortcuts.get
+            name_fast = self._name_fast
             ast_type = ast.AST
+            site_type = Site
+            int_type = int
             while stack:
                 node = pop()
                 nodes += 1
                 kind = type(node)
-                handlers = dispatch_get(kind)
-                if handlers is None:
-                    handlers = handlers_for(kind)
+                info = info_get(kind)
+                if info is None:
+                    info = (handlers_for(kind), tuple(reversed(node._fields)))
+                    info_cache[kind] = info
+                handlers, node_fields = info
                 if handlers:
                     for cid, handler in handlers:
                         if cid in failed:
                             continue
                         try:
-                            collected = collect(handler(node, ctx), files, options[cid])
-                            if collected:
-                                found[cid].update(collected)
+                            opts = options[cid]
+                            target = found[cid]
+                            for site_value in handler(node, ctx):
+                                if not isinstance(site_value, site_type):
+                                    raise CheckerFault("not a site")
+                                if site_value.file not in files:
+                                    raise CheckerFault("wrong file")
+                                if site_value.option not in opts:
+                                    raise CheckerFault("unknown option")
+                                if (
+                                    type(site_value.line) is not int_type
+                                    or type(site_value.col) is not int_type
+                                    or site_value.line < 1
+                                    or site_value.col < 0
+                                ):
+                                    raise CheckerFault("bad position")
+                                target.add(site_value)
                         except KeyboardInterrupt:
                             raise
                         except BaseException as exc:  # noqa: BLE001 -- I-11: failing checker isolated
                             failed[cid] = type(exc).__name__
-                if kind not in leaf_types:
-                    node_fields = fields_get(kind)
-                    if node_fields is None:
-                        node_fields = tuple(reversed(node._fields))
-                        reversed_fields[kind] = node_fields
-                    for field_name in node_fields:
-                        value = getattr(node, field_name, None)
-                        if isinstance(value, list):
-                            for item in reversed(value):
-                                if isinstance(item, ast_type):
-                                    child_kind = type(item)
-                                    if child_kind in leaf_types:
-                                        child_handlers = dispatch_get(child_kind)
-                                        if child_handlers is None:
-                                            child_handlers = handlers_for(child_kind)
-                                        if not child_handlers:
-                                            nodes += 1
-                                            continue
-                                    append_node(item)
-                        elif isinstance(value, ast_type):
-                            child_kind = type(value)
-                            if child_kind in leaf_types:
-                                child_handlers = dispatch_get(child_kind)
-                                if child_handlers is None:
-                                    child_handlers = handlers_for(child_kind)
-                                if not child_handlers:
-                                    nodes += 1
-                                    continue
-                            append_node(value)
+                if node_fields is None:
+                    continue
+                for field_name in node_fields:
+                    field_value = getattr(node, field_name, None)
+                    if type(field_value) is list:
+                        for child in reversed(field_value):
+                            if not isinstance(child, ast_type):
+                                continue
+                            child_kind = type(child)
+                            shortcut = shortcuts_get(child_kind)
+                            if shortcut is None:
+                                if child_kind is ast.Name and name_fast:
+                                    shortcut = 2
+                                elif child_kind in leaf_types:
+                                    shortcut = 0 if handlers_for(child_kind) else 1
+                                else:
+                                    shortcut = 0
+                                shortcuts[child_kind] = shortcut
+                            if shortcut:
+                                nodes += shortcut
+                            else:
+                                append_node(child)
+                    elif isinstance(field_value, ast_type):
+                        child_kind = type(field_value)
+                        shortcut = shortcuts_get(child_kind)
+                        if shortcut is None:
+                            if child_kind is ast.Name and name_fast:
+                                shortcut = 2
+                            elif child_kind in leaf_types:
+                                shortcut = 0 if handlers_for(child_kind) else 1
+                            else:
+                                shortcut = 0
+                            shortcuts[child_kind] = shortcut
+                        if shortcut:
+                            nodes += shortcut
+                        else:
+                            append_node(field_value)
         except RecursionError:
             # From the walk itself, not from a checker (those are isolated above).
             return FileOutcome(job.path, "cap exceeded", (), 0)

@@ -7,7 +7,6 @@ Lambdas can't be annotated and are not sites. Test and script files count like a
 """
 
 import ast
-from collections.abc import Iterator
 from typing import Final
 
 from conventiondrift.model import FileContext, Site
@@ -30,8 +29,9 @@ def is_annotated(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     )
 
 
-def type_hint_sites(node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+def type_hint_sites(node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
     """Handler for ``def`` and ``async def``; any other node gives no site."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         option = "annotated" if is_annotated(node) else "unannotated"
-        yield Site(ctx.path, node.lineno, node.col_offset, option)
+        return (Site(ctx.path, node.lineno, node.col_offset, option),)
+    return ()

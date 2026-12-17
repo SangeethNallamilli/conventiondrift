@@ -16,7 +16,8 @@
   keeps the default parsed report).
 - Local runner: Apple M1 Max, 10 CPUs, macOS 15.6, Python 3.11.7, Git 2.46.0. **Caveat:** the
   local host is shared with other agents (load varied from ~5 to ~36 across runs), so absolute
-  local numbers are noisy; before/after pairs were taken on the same host.
+  local numbers are noisy; before/after pairs were taken on the same host and the latest
+  retune run is labelled with its load average (~14).
 - Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-26.04), seed
   `20261112`, evidence supplied by the DevOps Engineer. Hosted post-tuning confirmation against
   the latest CON-59 head is pending.
@@ -45,6 +46,23 @@ The diagnostic showed two separate costs: stage-labelled analysis work (now full
 under `head-analyze`) and unlabelled verdict construction in the wall gap. The next head fixes
 both the JSON chunk corruption and the hidden verdict cost.
 
+## Hosted retune on `d6848fe` (run `49981502196`, B10k 5 fresh jobs)
+
+| Job | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report (text) | Result |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | **63.457 s** | 0.010 | 3.163 | **39.788** | 0.511 | 2.042 | 0.183 | Wall >60 s and head >31.25 s fail |
+| 2 | 54.449 s | 0.009 | 2.446 | **32.087** | 0.354 | 1.780 | 0.182 | Head >31.25 s fails |
+| 3 | 53.293 s | 0.007 | 3.194 | **31.557** | 0.393 | 1.668 | 0.170 | Head >31.25 s fails |
+| 4 | 54.296 s | 0.008 | 3.235 | **32.546** | 0.409 | 1.711 | 0.171 | Head >31.25 s fails |
+| 5 | **67.775 s** | 0.010 | 3.204 | **43.218** | 1.824 | 2.133 | 0.202 | Wall >60 s and head >31.25 s fail |
+
+The `d6848fe` JSON reports now parse cleanly (chunk corruption fixed), and B500 on `d6848fe`
+had 5/5 walls under 15 s (4.995, 6.802, 4.732, 5.482, 6.490 s) with all stages under tolerance
+(head-analyze 1.917-3.022 s, base-analyze 0.037-0.060 s). E.12 was held and is not measured on
+`d6848fe`. The B10k gap between Action wall and text-run stage sum is ~16-18 s, dominated by
+streaming/writing the ~1.9 GB `report.json` artifact on the hosted runner. This failed hosted
+run is recorded honestly: T-034 is **not** performance-green until a rerun passes.
+
 ## Local baseline before tuning (base branch `c82938f`)
 
 | Case | Runs | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report |
@@ -69,9 +87,12 @@ local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.
 - **Blob cache:** a per-run cache of small blobs by object id avoids reading every unchanged
   file through `git cat-file --batch` twice during base and head discovery; size limits are
   enforced for every caller.
-- **AST walker:** inline handler dispatch, cached reversed field tuples, direct child pushing,
-  and leaf-node child counting skip keep the same one-parse/one-walk contract and node counts
-  while cutting walk CPU.
+- **AST walker:** inline handler dispatch and validation, cached handler/field info, direct
+  child pushing, a no-handler `Name` subtree shortcut, and leaf-node accounting keep the same
+  one-parse/one-walk contract and node counts. Built-in checker handlers return small tuples
+  instead of allocating generator objects on every node, and cyclic GC is paused (and restored)
+  around analysis batches and the parent merge of acyclic Site rows; these were the largest
+  hosted retune gains.
 - **Verdicts / side results:** `Analysis.sites` flattens already-sorted per-file tuples without
   re-hashing/sorting; `side_result` counts with `Counter`, derives recent counts by binary
   search over sorted sites, and returns a compact lazy `CompactSiteResults` view instead of
@@ -83,7 +104,9 @@ local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.
   for `TrustedSiteResults` and `CompactSiteResults` with correct comma/prefix handling across
   every 4096-row chunk boundary, cached serialized chunks for duplicated sides, and unchanged
   defensive formatting for hand-built `SideResult` rows (byte-identity tests compare against
-  `render_json`). Regression tests cover 4096/4097/8193 trusted rows and 4097 compact rows.
+  `render_json`). Serialization and disk writes now overlap through a bounded writer thread in
+  `stream_json_chunks` to shorten the hosted wall gap. Regression tests cover 4096/4097/8193
+  trusted rows and 4097 compact rows.
 - **Benchmark harness:** `run_check` discards the huge JSON stdout instead of capturing it as a
   Python string, and accepts `load_report=False` so timing assertions do not parse the ~2 GB
   report. `tests/spec/test_edge_cases.py` (E.12 findings) keeps the parsed report. Budgets and
@@ -101,13 +124,16 @@ local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.
 | B500 `bench-pr` | before | 4.601 s median | 0.077 | 0.266 | 0.038 | 1.652 | 0.272 | 0.776 |
 | B500 `bench-pr` | after first pass | 2.949 s median | 0.061 | 0.252 | 1.250 | 0.033 | 0.321 | 0.191 |
 | B500 `bench-pr` | **after compact verdicts** (3 runs, median) | **1.755 s** | 0.051 | 0.158 | 0.828 | 0.030 | 0.234 | 0.170 |
+| B10k `bench-pr` | **after retune** (1 run, load ~14) | **19.688 s** | 0.056 | 2.426 | 6.779 | 1.390 | 3.758 | 2.827 |
+| B500 `bench-pr` | **after retune** (3 runs, median) | **1.663 s** | 0.053 | 0.168 | 0.684 | 0.025 | 0.235 | 0.196 |
+| B10k `bench-pr-5000` | **after retune** (1 run, load ~14) | **26.393 s** | 0.055 | 2.997 | 6.794 | 5.154 | 4.755 | 2.886 |
 
-Local after status: B10k and B500 walls and all recorded stages are within budgets/tolerance in
-these runs; E.12 wall, head-analyze, discover, history and report are within budget/tolerance.
-**Known residual:** E.12 `base-analyze` is still **8.040 s vs the 6.25 s tolerance** locally
-(5000 changed base files parsed on the 10-core host); the hosted rerun against the latest head
-is the remaining gate, and E.12 base-analyze (and hosted B10k stage/wall confirmation) is not
-claimed passing until that evidence exists.
+Local retune status: B10k, B500 and E.12 walls and all recorded stages are within
+budgets/tolerance in these local runs under a shared load average of ~14 (E.12 `base-analyze`
+5.154 s is within the 6.25 s tolerance; earlier local 8.040 s was on a different load). This
+does **not** establish hosted acceptance: the latest hosted run on `d6848fe` failed B10k wall
+and head-analyze as recorded above, and hosted E.12 has not been measured on this retune head.
+The remaining gate is a fresh hosted rerun on the retune commit.
 
 ## Correctness checks for the streaming/scope fixes
 

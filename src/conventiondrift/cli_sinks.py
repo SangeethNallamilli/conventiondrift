@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
 from conventiondrift.model import Outputs, SinkStatus
+from conventiondrift.sinks import stream_json_chunks
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from conventiondrift.components import PublishOutcome, Rendered
@@ -140,11 +141,15 @@ class CliSinks:
         try:
             with temporary.open("wb") as target:
 
-                def both(chunk: bytes) -> None:
+                def both(stream: object, chunk: bytes) -> None:
                     self._write_stdout_chunk(chunk)
                     target.write(chunk)
 
-                json_writer(both)  # type: ignore[operator]
+                stream_json_chunks(
+                    target,
+                    json_writer,  # type: ignore[arg-type]
+                    write_target=both,
+                )
             os.replace(temporary, target_path)
         finally:
             temporary.unlink(missing_ok=True)
