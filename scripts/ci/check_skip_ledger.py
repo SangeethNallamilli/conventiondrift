@@ -1,41 +1,33 @@
 #!/usr/bin/env python3
-"""Enforce the per-leg test and skip ledger for every CI event (CON-86 guard rail G4, CON-51).
+"""Enforce the per-leg test and skip ledger for every CI event (CON-86, CON-90, CON-51).
 
 Each test job writes JUnit XML; the ``cli-matrix`` job downloads them all and sums the
-counts per leg for the event that ran. The expected numbers in ``tests/ci_shards.json``
-are pinned to this tree: the pull_request legs (Python 3.11) execute 11498 tests, the
-serial legs execute a per-Python-version total (11498 on 3.11 and 3.12, 11507 on 3.13,
-11514 on 3.14, 11571 on 3.15: the totals measured on workflow_dispatch run 49703275702 plus
-the 95 offline tests added by CON-56: 35 in tests/unit/test_e2e_framework.py, 12 in
-tests/unit/test_e2e_drivers.py, 35 in tests/unit/test_e2e_slice3.py, 11 in
-tests/unit/test_e2e_slice4.py, 1 in tests/unit/test_testkit_net_monitor.py and the manifest
-exclusion guard in tests/unit/test_ci_gate_checkers.py, plus 1 product regression test for
-CON-104/CON-105/CON-106 in tests/unit/test_render_report.py, plus 3 offline SARIF schema
-tests added by CON-69: 2 in tests/spec/test_sarif_schema.py and 1 in
-tests/unit/test_render_sarif.py), the
-pull_request legs have the measured skips ubuntu 43, Windows 222, macOS 50 and
-git-minimum 59, and the serial matrix pins each Python version's skip total. The
-per-version total varies because ``tests/unit/test_safefs.py`` parametrizes
-``test_every_stdlib_codec_cookie_decodes_or_is_skipped`` over the stdlib
-``encodings.aliases`` set, whose entries differ between CPython versions; that is a test
-input, not a skipped or missing test. Run 49703275702's recorded ``cli-matrix`` job was
-red only because it ran the old constant pin before this manifest merged; the new pins
-replay green on that run's own artifacts. The pins track the runner patch versions of
-that run (ubuntu 3.13.18/3.14.10/3.15.2, macOS and Windows 3.13.17/3.14.10/3.15.2);
-the codec alias set can change with a patch release, so a runner update will redden the
-ledger until the pins are refreshed, by design. ``events`` in the manifest names the
-legs each event runs (pull_request shards, push 3.11 serial, schedule/workflow_dispatch
-3.11 to 3.15 serial). The total has moved with every test-adding PR since the serial
-layout at ``da19fdd`` (CON-33 eval fixtures, the T-053 harness, and the CON-34
-repo-hygiene and docs-lint tests, all of which run on every OS), so it is bumped in the
-same PR that adds tests. Moving files between lanes must not change a total; a lost
-environment variable, a shard that did not run, or a group that silently stopped
-matching changes it and fails here.
+counts per leg for the event that ran. Skips stay pinned per leg in
+``tests/ci_shards.json`` (``skip_ledger.<leg>.total``): those counts encode platform
+reality and change only when a skip is added or removed. The executed-test total is not
+pinned. Each leg declares the manifest groups (``skip_ledger.<leg>.groups``) whose JUnit it
+delivers, and each test job uploads a small ``collect-*.json`` report beside its JUnit:
+the number of test IDs pytest collected for each of those groups, measured on that job's
+interpreter by ``check_test_manifest.py --collect``. This checker sums the reported groups
+for each leg and compares the observed ``testcase`` count with that sum.
 
-Both totals are checked from the same JUnit files: executed tests first, then skips, so a
-lane that loses tests without losing skips cannot pass. Fail closed: every expected JUnit
-file must exist, and test failures and errors fail even when the aggregate would catch
-them, so the ledger can be run on its own.
+That makes adding or removing a test a manifest-and-test-tree change only: no test-total
+constant lives in ``tests/ci_shards.json``. It also covers the Python-version difference in
+``tests/unit/test_safefs.py``, which parametrizes
+``test_every_stdlib_codec_cookie_decodes_or_is_skipped`` over ``encodings.aliases``: the
+collected count for that group depends on the CPython patch release, and the lane's own
+collection report carries the right count for the interpreter that ran the tests. A lane
+that runs fewer tests than its manifest groups
+collect, removes a testcase from its JUnit, loses a JUnit file, loses or duplicates a
+collection report, or has failures/errors still fails closed. ``check_test_manifest.py
+--check`` proves in ``lint`` that the groups partition the full non-network collection with
+no duplicate ID, so the per-leg sums are complete.
+
+Both totals are checked from the same JUnit files: collected test count first, then skips,
+so a lane that loses tests without losing skips cannot pass. Fail closed: every expected
+JUnit file and every declared group report must exist, every report must match its leg's
+OS and Python version, and test failures and errors fail even when the aggregate would
+catch them, so the ledger can be run on its own.
 """
 
 from __future__ import annotations
@@ -45,6 +37,7 @@ import json
 import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -55,10 +48,41 @@ from ci_events import select_legs  # noqa: E402
 
 REPO: Final = Path(__file__).resolve().parents[2]
 DEFAULT_MANIFEST: Final = REPO / "tests" / "ci_shards.json"
+COLLECT_GLOB: Final = "collect-*.json"
+COLLECT_SCHEMA_VERSION: Final = 1
+KNOWN_GROUPS: Final = frozenset(
+    {
+        "timing",
+        "coverage-free",
+        "traced-a",
+        "traced-b",
+        "traced-all",
+        "git-a",
+        "git-b",
+        "git-all",
+    }
+)
+LEG_OS_SYSTEM: Final = {
+    "ubuntu": "Linux",
+    "linux": "Linux",
+    "windows": "Windows",
+    "macos": "Darwin",
+}
 
 
 class LedgerError(ValueError):
-    """The manifest, an XML file, or the observed counts are not usable."""
+    """The manifest, a report, an XML file, or the observed counts are not usable."""
+
+
+@dataclass(frozen=True)
+class LegExpectation:
+    """What one CI leg promises for an event."""
+
+    skips: int
+    groups: tuple[str, ...]
+    junit: tuple[str, ...]
+    os_name: str
+    python: str
 
 
 def load_manifest(path: Path) -> dict[str, object]:
@@ -74,36 +98,131 @@ def load_manifest(path: Path) -> dict[str, object]:
 
 
 def _int(value: object, name: str) -> int:
-    if not isinstance(value, int) or value < 0:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise LedgerError(f"{name} must be a non-negative integer")
     return value
 
 
-def expected(
-    manifest: dict[str, object], event: str = "pull_request"
-) -> tuple[dict[str, int], dict[str, int], dict[str, list[str]]]:
-    """``(skips, tests, junit_files)`` per leg the event runs."""
+def _positive(value: object, name: str) -> int:
+    count = _int(value, name)
+    if count == 0:
+        raise LedgerError(f"{name} must be a positive integer")
+    return count
+
+
+def expected(manifest: dict[str, object], event: str = "pull_request") -> dict[str, LegExpectation]:
+    """The legs the event runs, with their pinned skips, manifest groups and JUnit files."""
     try:
         raw = select_legs(manifest, event)
     except ValueError as error:
         raise LedgerError(str(error)) from error
-    skips: dict[str, int] = {}
-    tests: dict[str, int] = {}
-    files: dict[str, list[str]] = {}
+    legs: dict[str, LegExpectation] = {}
     for leg_name, entry in raw.items():
         if not isinstance(leg_name, str) or not isinstance(entry, dict):
             raise LedgerError("skip_ledger entries must be objects keyed by leg")
-        skips[leg_name] = _int(entry.get("total"), f"skip_ledger.{leg_name}.total")
-        tests[leg_name] = _int(entry.get("tests"), f"skip_ledger.{leg_name}.tests")
+        skips = _int(entry.get("total"), f"skip_ledger.{leg_name}.total")
+        if "tests" in entry:
+            raise LedgerError(
+                f"skip_ledger.{leg_name}.tests is no longer supported: the test total is "
+                f"derived from collected manifest groups, not pinned"
+            )
+        raw_groups = entry.get("groups")
+        if (
+            not isinstance(raw_groups, list)
+            or not raw_groups
+            or not all(isinstance(group, str) for group in raw_groups)
+        ):
+            raise LedgerError(
+                f"skip_ledger.{leg_name}.groups must be a non-empty list of group names"
+            )
+        if len(set(raw_groups)) != len(raw_groups):
+            raise LedgerError(f"skip_ledger.{leg_name}.groups lists a group twice")
+        unknown_groups = [group for group in raw_groups if group not in KNOWN_GROUPS]
+        if unknown_groups:
+            raise LedgerError(
+                f"skip_ledger.{leg_name}.groups names unknown groups: {unknown_groups}"
+            )
         raw_files = entry.get("junit")
         if not isinstance(raw_files, list) or not all(isinstance(x, str) for x in raw_files):
             raise LedgerError(f"skip_ledger.{leg_name}.junit must be a list of file names")
         if not raw_files:
             raise LedgerError(f"skip_ledger.{leg_name}.junit must name at least one file")
-        files[leg_name] = list(raw_files)
-    if not skips:
+        os_name = entry.get("os")
+        if not isinstance(os_name, str) or os_name not in LEG_OS_SYSTEM:
+            raise LedgerError(f"skip_ledger.{leg_name}.os must be one of {sorted(LEG_OS_SYSTEM)}")
+        python = entry.get("python")
+        if not isinstance(python, str) or not python:
+            raise LedgerError(f"skip_ledger.{leg_name}.python must be a non-empty string")
+        legs[leg_name] = LegExpectation(
+            skips=skips,
+            groups=tuple(raw_groups),
+            junit=tuple(raw_files),
+            os_name=os_name,
+            python=python,
+        )
+    if not legs:
         raise LedgerError("skip_ledger has no entries")
-    return skips, tests, files
+    return legs
+
+
+def _read_collection_reports(
+    directory: Path, legs: dict[str, LegExpectation]
+) -> dict[str, dict[str, int]]:
+    """Per-leg group counts from the test jobs' ``collect-*.json`` reports."""
+    collected: dict[str, dict[str, int]] = defaultdict(dict)
+    for path in sorted(directory.glob(COLLECT_GLOB)):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except OSError as error:
+            raise LedgerError(f"cannot read {path}: {error}") from error
+        except json.JSONDecodeError as error:
+            raise LedgerError(f"{path} is not valid JSON: {error}") from error
+        if not isinstance(payload, dict):
+            raise LedgerError(f"{path} must contain a JSON object")
+        if payload.get("schema_version") != COLLECT_SCHEMA_VERSION:
+            raise LedgerError(
+                f"{path} has schema_version {payload.get('schema_version')!r}; "
+                f"expected {COLLECT_SCHEMA_VERSION}"
+            )
+        leg_name = payload.get("leg")
+        if not isinstance(leg_name, str):
+            raise LedgerError(f"{path} must name its string leg")
+        leg = legs.get(leg_name)
+        if leg is None:
+            # Artifacts for legs another event ran are ignored, as they are for JUnit.
+            continue
+        expected_os = LEG_OS_SYSTEM[leg.os_name]
+        if payload.get("os") != expected_os:
+            raise LedgerError(
+                f"{path} was collected on os {payload.get('os')!r}; "
+                f"leg {leg_name!r} expects {expected_os!r}"
+            )
+        if payload.get("python") != leg.python:
+            raise LedgerError(
+                f"{path} was collected on python {payload.get('python')!r}; "
+                f"leg {leg_name!r} expects {leg.python!r}"
+            )
+        raw_groups = payload.get("groups")
+        if not isinstance(raw_groups, dict) or not raw_groups:
+            raise LedgerError(f"{path} must have a non-empty groups object")
+        total = 0
+        for group, raw_count in raw_groups.items():
+            if not isinstance(group, str):
+                raise LedgerError(f"{path} group names must be strings")
+            if group not in leg.groups:
+                raise LedgerError(
+                    f"{path} counts group {group!r}, not declared for leg {leg_name!r} "
+                    f"(manifest declares {list(leg.groups)})"
+                )
+            if group in collected[leg_name]:
+                raise LedgerError(f"{path} delivers group {group!r} for leg {leg_name!r} twice")
+            count = _positive(raw_count, f"{path} groups.{group}")
+            collected[leg_name][group] = count
+            total += count
+        raw_total = _int(payload.get("total"), f"{path} total")
+        if raw_total != total:
+            raise LedgerError(f"{path} total is {raw_total}, but its group counts sum to {total}")
+    return collected
 
 
 def parse_junit(path: Path) -> tuple[int, int, int, int]:
@@ -129,13 +248,14 @@ def check(
     event: str = "pull_request",
     summary: Path | None = None,
 ) -> int:
-    skip_totals, test_totals, files = expected(manifest, event)
+    legs = expected(manifest, event)
+    collected = _read_collection_reports(directory, legs)
     missing: list[str] = []
     observed: dict[str, dict[str, int]] = defaultdict(
         lambda: {"tests": 0, "skipped": 0, "failures": 0, "errors": 0}
     )
-    for leg_name, names in files.items():
-        for name in names:
+    for leg_name, leg in legs.items():
+        for name in leg.junit:
             path = directory / name
             if not path.is_file():
                 missing.append(name)
@@ -157,7 +277,8 @@ def check(
         "| Leg | Tests | Passed | Skipped | Failures | Errors |",
         "|---|---:|---:|---:|---:|---:|",
     ]
-    for leg_name in sorted(skip_totals):
+    for leg_name in sorted(legs):
+        leg = legs[leg_name]
         counts = observed.get(leg_name)
         if counts is None:
             problems.append(f"{leg_name}: no JUnit files observed")
@@ -176,15 +297,24 @@ def check(
             problems.append(
                 f"{leg_name}: {counts['failures']} failures and {counts['errors']} errors in JUnit"
             )
-        if counts["tests"] != test_totals[leg_name]:
+        leg_collected = collected.get(leg_name, {})
+        missing_groups = [group for group in leg.groups if group not in leg_collected]
+        if missing_groups:
             problems.append(
-                f"{leg_name}: test total mismatch: {counts['tests']} tests, "
-                f"ledger says {test_totals[leg_name]}"
+                f"{leg_name}: missing collection report for group(s): {', '.join(missing_groups)}"
             )
-        if counts["skipped"] != skip_totals[leg_name]:
+        else:
+            expected_tests = sum(leg_collected[group] for group in leg.groups)
+            if counts["tests"] != expected_tests:
+                problems.append(
+                    f"{leg_name}: test total mismatch: {counts['tests']} tests, "
+                    f"manifest groups sum to {expected_tests} "
+                    f"({'+'.join(leg.groups)})"
+                )
+        if counts["skipped"] != leg.skips:
             problems.append(
                 f"{leg_name}: skip total mismatch: {counts['skipped']} skipped, "
-                f"ledger says {skip_totals[leg_name]}"
+                f"ledger says {leg.skips}"
             )
     if summary is not None:
         with summary.open("a", encoding="utf-8") as handle:

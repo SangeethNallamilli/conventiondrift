@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import platform
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
@@ -105,12 +106,52 @@ def _write_junit(path: Path, outcomes: list[str]) -> None:
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
 
 
-def _ledger_manifest(*, tests: int, skips: int) -> dict[str, object]:
+def _ledger_manifest(
+    *,
+    collected: dict[str, int],
+    skips: int,
+    groups: list[str] | None = None,
+    leg: str = "ubuntu",
+    os_name: str = "ubuntu",
+    python: str = "3.11",
+    junit: list[str] | None = None,
+) -> dict[str, object]:
     return {
         "skip_ledger": {
-            "ubuntu": {"tests": tests, "total": skips, "junit": ["junit-ubuntu.xml"]},
+            leg: {
+                "total": skips,
+                "groups": groups if groups is not None else list(collected),
+                "junit": junit if junit is not None else ["junit-ubuntu.xml"],
+                "os": os_name,
+                "python": python,
+            },
         }
     }
+
+
+def _write_collection_report(
+    directory: Path,
+    leg: str,
+    groups: dict[str, int],
+    *,
+    os_name: str = "Linux",
+    python: str = "3.11",
+    filename: str | None = None,
+    schema_version: int = 1,
+    total: int | None = None,
+) -> Path:
+    payload = {
+        "schema_version": schema_version,
+        "leg": leg,
+        "os": os_name,
+        "python": python,
+        "groups": groups,
+        "total": sum(groups.values()) if total is None else total,
+    }
+    name = filename or f"collect-{leg}-{'-'.join(groups)}.json"
+    path = directory / name
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    return path
 
 
 # --------------------------------------------------------------------------- manifest
@@ -130,6 +171,18 @@ def test_manifest_excludes_live_e2e_drivers_from_default_groups() -> None:
         assert not any(path.startswith("tests/e2e/") for path in files), group
 
 
+def test_real_manifest_leg_groups_are_known_and_non_empty() -> None:
+    """CON-90: every leg names collectable groups; the checker and collector agree."""
+    assert set(tm.LEDGER_GROUPS) == set(sl.KNOWN_GROUPS)
+    data = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    for leg, entry in data["skip_ledger"].items():
+        groups = entry["groups"]
+        assert groups, leg
+        assert len(set(groups)) == len(groups), leg
+        assert set(groups) <= set(tm.LEDGER_GROUPS), leg
+        assert "tests" not in entry, leg
+
+
 def test_manifest_catch_all_is_complete_and_disjoint() -> None:
     groups = tm.resolve_groups(tm.load_manifest(MANIFEST))
     every = set(tm.all_test_files())
@@ -140,21 +193,36 @@ def test_manifest_catch_all_is_complete_and_disjoint() -> None:
     assert set(groups["git-a"]) | set(groups["git-b"]) == every
 
 
+def _manifest_groups() -> dict[str, tuple[str, ...]]:
+    return {
+        "coverage-free": ("c",),
+        "traced-a": ("a",),
+        "traced-b": ("b",),
+        "git-a": ("g",),
+        "git-b": ("h",),
+    }
+
+
 def test_manifest_check_passes_when_every_id_has_exactly_one_group(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     full = {"tests/t.py::t1", "tests/t.py::t2", "tests/t.py::t3", "tests/t.py::t4"}
     responses = iter(
-        [full, {"tests/t.py::t1"}, {"tests/t.py::t2"}, {"tests/t.py::t3"}, {"tests/t.py::t4"}]
+        [
+            full,  # full
+            {"tests/t.py::t1"},  # timing
+            {"tests/t.py::t2"},  # traced-a
+            {"tests/t.py::t3"},  # traced-b
+            {"tests/t.py::t4"},  # coverage-free
+            {"tests/t.py::t1", "tests/t.py::t2"},  # git-a
+            {"tests/t.py::t3", "tests/t.py::t4"},  # git-b
+        ]
     )
     monkeypatch.setattr(tm, "_collect", lambda arguments: next(responses))
-    groups: dict[str, tuple[str, ...]] = {
-        "coverage-free": ("c",),
-        "traced-a": ("a",),
-        "traced-b": ("b",),
-    }
-    assert tm.check(groups) == 0
-    assert "in exactly one group" in capsys.readouterr().out
+    assert tm.check(_manifest_groups()) == 0
+    out = capsys.readouterr().out
+    assert "in exactly one group" in out
+    assert "git-a: 2" in out and "git-b: 2" in out
 
 
 def test_manifest_check_fails_when_a_test_is_in_no_group(
@@ -168,15 +236,18 @@ def test_manifest_check_fails_when_a_test_is_in_no_group(
         "tests/t.py::t5",
     }
     responses = iter(
-        [full, {"tests/t.py::t1"}, {"tests/t.py::t2"}, {"tests/t.py::t3"}, {"tests/t.py::t4"}]
+        [
+            full,
+            {"tests/t.py::t1"},
+            {"tests/t.py::t2"},
+            {"tests/t.py::t3"},
+            {"tests/t.py::t4"},
+            {"tests/t.py::t1", "tests/t.py::t2"},
+            {"tests/t.py::t3", "tests/t.py::t4"},
+        ]
     )
     monkeypatch.setattr(tm, "_collect", lambda arguments: next(responses))
-    groups: dict[str, tuple[str, ...]] = {
-        "coverage-free": ("c",),
-        "traced-a": ("a",),
-        "traced-b": ("b",),
-    }
-    assert tm.check(groups) == 1
+    assert tm.check(_manifest_groups()) == 1
     assert "in no group" in capsys.readouterr().err
 
 
@@ -185,16 +256,196 @@ def test_manifest_check_fails_when_a_test_is_in_two_groups(
 ) -> None:
     full = {"tests/t.py::t1", "tests/t.py::t2", "tests/t.py::t4"}
     responses = iter(
-        [full, {"tests/t.py::t1"}, {"tests/t.py::t2"}, {"tests/t.py::t2"}, {"tests/t.py::t4"}]
+        [
+            full,
+            {"tests/t.py::t1"},
+            {"tests/t.py::t2"},
+            {"tests/t.py::t2"},
+            {"tests/t.py::t4"},
+            {"tests/t.py::t1", "tests/t.py::t2"},
+            {"tests/t.py::t4"},
+        ]
     )
     monkeypatch.setattr(tm, "_collect", lambda arguments: next(responses))
-    groups: dict[str, tuple[str, ...]] = {
-        "coverage-free": ("c",),
-        "traced-a": ("a",),
-        "traced-b": ("b",),
-    }
-    assert tm.check(groups) == 1
+    assert tm.check(_manifest_groups()) == 1
     assert "both" in capsys.readouterr().err
+
+
+def test_manifest_check_fails_when_the_git_halves_do_not_partition(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    full = {"tests/t.py::t1", "tests/t.py::t2", "tests/t.py::t3", "tests/t.py::t4"}
+    responses = iter(
+        [
+            full,
+            {"tests/t.py::t1"},
+            {"tests/t.py::t2"},
+            {"tests/t.py::t3"},
+            {"tests/t.py::t4"},
+            {"tests/t.py::t1", "tests/t.py::t2"},
+            {"tests/t.py::t2", "tests/t.py::t3", "tests/t.py::t4"},
+        ]
+    )
+    monkeypatch.setattr(tm, "_collect", lambda arguments: next(responses))
+    assert tm.check(_manifest_groups()) == 1
+    assert "both git-a and git-b" in capsys.readouterr().err
+
+
+def test_manifest_check_fails_when_a_git_half_is_incomplete(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    full = {"tests/t.py::t1", "tests/t.py::t2", "tests/t.py::t3", "tests/t.py::t4"}
+    responses = iter(
+        [
+            full,
+            {"tests/t.py::t1"},
+            {"tests/t.py::t2"},
+            {"tests/t.py::t3"},
+            {"tests/t.py::t4"},
+            {"tests/t.py::t1", "tests/t.py::t2"},
+            {"tests/t.py::t3"},
+        ]
+    )
+    monkeypatch.setattr(tm, "_collect", lambda arguments: next(responses))
+    assert tm.check(_manifest_groups()) == 1
+    assert "in no git group" in capsys.readouterr().err
+
+
+def test_manifest_collect_writes_group_counts_for_declared_leg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[list[str]] = []
+
+    def fake_collect(arguments: list[str]) -> set[str]:
+        calls.append(arguments)
+        return {"tests/t.py::t1", "tests/t.py::t2"}
+
+    monkeypatch.setattr(tm, "_collect", fake_collect)
+    out = tmp_path / "collect-ubuntu.json"
+    rc = tm.main(
+        [
+            "--collect",
+            "--manifest",
+            str(MANIFEST),
+            "--leg",
+            "ubuntu",
+            "--groups",
+            "timing",
+            "coverage-free",
+            "traced-all",
+            "--out",
+            str(out),
+        ]
+    )
+    assert rc == 0
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert report["schema_version"] == 1
+    assert report["leg"] == "ubuntu"
+    assert report["os"] == platform.system()
+    assert report["python"] == f"{sys.version_info.major}.{sys.version_info.minor}"
+    assert report["groups"] == {"timing": 2, "coverage-free": 2, "traced-all": 2}
+    assert report["total"] == 6
+    assert len(calls) == 3
+    assert "collected test IDs for ubuntu" in capsys.readouterr().out
+
+
+def test_manifest_collect_rejects_a_group_the_leg_does_not_declare(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail_collect(arguments: list[str]) -> set[str]:
+        raise AssertionError("collection must not run for an undeclared group")
+
+    monkeypatch.setattr(tm, "_collect", fail_collect)
+    out = tmp_path / "collect.json"
+    assert (
+        tm.main(
+            [
+                "--collect",
+                "--manifest",
+                str(MANIFEST),
+                "--leg",
+                "ubuntu",
+                "--groups",
+                "git-a",
+                "--out",
+                str(out),
+            ]
+        )
+        == 2
+    )
+    assert "does not declare ledger groups" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_manifest_collect_rejects_an_unknown_leg_and_duplicate_groups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(tm, "_collect", lambda arguments: {"tests/t.py::t1"})
+    out = tmp_path / "collect.json"
+    assert (
+        tm.main(
+            [
+                "--collect",
+                "--manifest",
+                str(MANIFEST),
+                "--leg",
+                "ghost",
+                "--groups",
+                "timing",
+                "--out",
+                str(out),
+            ]
+        )
+        == 2
+    )
+    assert "unknown ledger leg" in capsys.readouterr().err
+    assert (
+        tm.main(
+            [
+                "--collect",
+                "--manifest",
+                str(MANIFEST),
+                "--leg",
+                "ubuntu",
+                "--groups",
+                "timing",
+                "timing",
+                "--out",
+                str(out),
+            ]
+        )
+        == 2
+    )
+    assert "lists a group twice" in capsys.readouterr().err
+
+
+def test_manifest_collect_unknown_group_is_exit_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = tm.load_manifest(MANIFEST)
+    data["skip_ledger"]["ubuntu"]["groups"] = ["bogus"]  # type: ignore[index]
+    custom = tmp_path / "shards.json"
+    custom.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(tm, "_collect", lambda arguments: {"tests/t.py::t1"})
+    out = tmp_path / "collect.json"
+    assert (
+        tm.main(
+            [
+                "--collect",
+                "--manifest",
+                str(custom),
+                "--leg",
+                "ubuntu",
+                "--groups",
+                "bogus",
+                "--out",
+                str(out),
+            ]
+        )
+        == 2
+    )
+    assert "unknown ledger group" in capsys.readouterr().err
+    assert not out.exists()
 
 
 def test_manifest_unknown_group_is_exit_2(
@@ -312,27 +563,51 @@ def test_shard_main_uses_the_directory_and_expected_arguments(tmp_path: Path) ->
 # ---------------------------------------------------------------------------- ledger
 
 
-def test_ledger_passes_when_tests_and_skips_match(
+def _manifest_file(tmp_path: Path, manifest: dict[str, object]) -> Path:
+    path = tmp_path / "shards.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    return path
+
+
+def test_ledger_passes_when_manifest_group_counts_and_skips_match(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "passed", "passed", "skipped"])
-    assert sl.check(tmp_path, _ledger_manifest(tests=4, skips=1)) == 0
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 4})
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert sl.check(tmp_path, manifest) == 0
     assert "matches its test and skip ledger" in capsys.readouterr().out
+
+
+def test_ledger_adding_a_test_needs_no_ledger_edit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CON-90: the collected count and JUnit both grow; no manifest total is edited."""
+    _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "passed", "passed", "passed", "skipped"])
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 5})
+    manifest = _ledger_manifest(collected={"timing": 5}, skips=1)
+    assert sl.check(tmp_path, manifest) == 0
+    assert "test total mismatch" not in capsys.readouterr().err
 
 
 def test_ledger_fails_when_one_test_disappears_without_a_skip_change(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "passed", "skipped"])
-    assert sl.check(tmp_path, _ledger_manifest(tests=4, skips=1)) == 1
-    assert "test total mismatch" in capsys.readouterr().err
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 4})
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert sl.check(tmp_path, manifest) == 1
+    err = capsys.readouterr().err
+    assert "test total mismatch" in err and "manifest groups sum to 4" in err
 
 
 def test_ledger_fails_when_the_skip_total_changes(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "skipped", "skipped", "skipped"])
-    assert sl.check(tmp_path, _ledger_manifest(tests=4, skips=1)) == 1
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 4})
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert sl.check(tmp_path, manifest) == 1
     err = capsys.readouterr().err
     assert "skip total mismatch" in err and "test total mismatch" not in err
 
@@ -341,24 +616,198 @@ def test_ledger_fails_on_a_failure_or_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "failed", "error", "skipped"])
-    assert sl.check(tmp_path, _ledger_manifest(tests=4, skips=1)) == 1
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 4})
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert sl.check(tmp_path, manifest) == 1
     assert "failures and" in capsys.readouterr().err
 
 
 def test_ledger_fails_when_a_junit_file_is_missing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert sl.check(tmp_path, _ledger_manifest(tests=4, skips=1)) == 1
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 4})
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert sl.check(tmp_path, manifest) == 1
     assert "missing JUnit files" in capsys.readouterr().err
+
+
+def test_ledger_sums_every_manifest_group_for_a_leg(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    collected = {"timing": 1, "coverage-free": 2, "traced-all": 5}
+    _write_junit(
+        tmp_path / "junit-ubuntu.xml",
+        ["passed", "passed", "passed", "passed", "passed", "passed", "passed", "skipped"],
+    )
+    _write_collection_report(tmp_path, "ubuntu", collected)
+    manifest = _ledger_manifest(collected=collected, skips=1)
+    assert sl.check(tmp_path, manifest) == 0
+    _write_junit(
+        tmp_path / "junit-ubuntu.xml",
+        ["passed", "passed", "passed", "passed", "passed", "passed", "skipped"],
+    )
+    assert sl.check(tmp_path, manifest) == 1
+    err = capsys.readouterr().err
+    assert "7 tests, manifest groups sum to 8" in err
+    assert "(timing+coverage-free+traced-all)" in err
+
+
+def test_ledger_sums_reports_split_across_jobs_for_one_leg(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    collected = {"timing": 2, "coverage-free": 1, "traced-all": 3}
+    _write_junit(
+        tmp_path / "junit-ubuntu.xml",
+        ["passed", "passed", "passed", "passed", "passed", "skipped"],
+    )
+    _write_collection_report(
+        tmp_path, "ubuntu", {"timing": 2}, filename="collect-ubuntu-timing.json"
+    )
+    _write_collection_report(
+        tmp_path, "ubuntu", {"coverage-free": 1}, filename="collect-ubuntu-untraced.json"
+    )
+    _write_collection_report(
+        tmp_path, "ubuntu", {"traced-all": 3}, filename="collect-ubuntu-traced.json"
+    )
+    manifest = _ledger_manifest(collected=collected, skips=1)
+    assert sl.check(tmp_path, manifest) == 0
+    assert "matches its test and skip ledger" in capsys.readouterr().out
+
+
+def test_ledger_fails_when_a_collection_report_group_is_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    collected = {"timing": 4, "coverage-free": 2, "traced-all": 10}
+    _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "passed", "passed", "skipped"])
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 4})
+    manifest = _ledger_manifest(collected=collected, skips=1)
+    assert sl.check(tmp_path, manifest) == 1
+    err = capsys.readouterr().err
+    assert "missing collection report for group(s): coverage-free, traced-all" in err
+
+
+def test_ledger_duplicate_group_report_is_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "passed", "passed", "skipped"])
+    _write_collection_report(
+        tmp_path, "ubuntu", {"timing": 4}, filename="collect-ubuntu-timing.json"
+    )
+    _write_collection_report(
+        tmp_path, "ubuntu", {"timing": 4}, filename="collect-ubuntu-timing-copy.json"
+    )
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert (
+        sl.main(["--dir", str(tmp_path), "--manifest", str(_manifest_file(tmp_path, manifest))])
+        == 2
+    )
+    err = capsys.readouterr().err
+    assert "delivers group 'timing' for leg 'ubuntu' twice" in err
+
+
+@pytest.mark.parametrize(
+    ("report_kwargs", "fragment"),
+    [
+        ({"groups": {"traced-all": 4}}, "not declared for leg 'ubuntu'"),
+        ({"groups": {"timing": 4}, "os_name": "Windows"}, "expects 'Linux'"),
+        ({"groups": {"timing": 4}, "python": "3.15"}, "expects '3.11'"),
+        ({"groups": {"timing": 4}, "schema_version": 2}, "expected 1"),
+        ({"groups": {"timing": 4}, "total": 99}, "group counts sum to 4"),
+        ({"groups": {"timing": 0}, "total": 0}, "must be a positive integer"),
+    ],
+)
+def test_ledger_rejects_a_report_that_does_not_match_the_manifest(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    report_kwargs: dict[str, object],
+    fragment: str,
+) -> None:
+    _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "passed", "passed", "skipped"])
+    _write_collection_report(tmp_path, "ubuntu", **report_kwargs)  # type: ignore[arg-type]
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert (
+        sl.main(["--dir", str(tmp_path), "--manifest", str(_manifest_file(tmp_path, manifest))])
+        == 2
+    )
+    assert fragment in capsys.readouterr().err
+
+
+def test_ledger_malformed_collection_report_is_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "passed", "passed", "skipped"])
+    (tmp_path / "collect-broken.json").write_text("{not json", encoding="utf-8")
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert (
+        sl.main(["--dir", str(tmp_path), "--manifest", str(_manifest_file(tmp_path, manifest))])
+        == 2
+    )
+    assert "is not valid JSON" in capsys.readouterr().err
+
+
+def test_ledger_manifest_with_pinned_tests_is_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = {
+        "skip_ledger": {
+            "ubuntu": {
+                "tests": 4,
+                "total": 1,
+                "groups": ["timing"],
+                "junit": ["junit-ubuntu.xml"],
+                "os": "ubuntu",
+                "python": "3.11",
+            }
+        }
+    }
+    path = _manifest_file(tmp_path, manifest)
+    assert sl.main(["--dir", str(tmp_path), "--manifest", str(path)]) == 2
+    assert "no longer supported" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("entry_update", "fragment"),
+    [
+        ({"groups": []}, "groups must be a non-empty list"),
+        ({"groups": ["timing", "timing"]}, "lists a group twice"),
+        ({"groups": ["bogus"]}, "unknown groups"),
+        ({"os": "solaris"}, "os must be one of"),
+        ({"python": ""}, "python must be a non-empty string"),
+    ],
+)
+def test_ledger_manifest_rejects_an_invalid_leg(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    entry_update: dict[str, object],
+    fragment: str,
+) -> None:
+    manifest: dict[str, object] = {
+        "skip_ledger": {
+            "ubuntu": {
+                "total": 1,
+                "groups": ["timing"],
+                "junit": ["junit-ubuntu.xml"],
+                "os": "ubuntu",
+                "python": "3.11",
+                **entry_update,
+            }
+        }
+    }
+    path = _manifest_file(tmp_path, manifest)
+    assert sl.main(["--dir", str(tmp_path), "--manifest", str(path)]) == 2
+    assert fragment in capsys.readouterr().err
 
 
 def test_ledger_malformed_junit_is_exit_2(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "junit-ubuntu.xml").write_text("<testsuites>", encoding="utf-8")
-    manifest = tmp_path / "shards.json"
-    manifest.write_text(json.dumps(_ledger_manifest(tests=4, skips=1)), encoding="utf-8")
-    assert sl.main(["--dir", str(tmp_path), "--manifest", str(manifest)]) == 2
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 4})
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert (
+        sl.main(["--dir", str(tmp_path), "--manifest", str(_manifest_file(tmp_path, manifest))])
+        == 2
+    )
     assert "cannot parse" in capsys.readouterr().err
 
 
@@ -366,19 +815,13 @@ def test_ledger_junit_without_a_testsuite_is_exit_2(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "junit-ubuntu.xml").write_text("<testsuites/>", encoding="utf-8")
-    manifest = tmp_path / "shards.json"
-    manifest.write_text(json.dumps(_ledger_manifest(tests=4, skips=1)), encoding="utf-8")
-    assert sl.main(["--dir", str(tmp_path), "--manifest", str(manifest)]) == 2
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 4})
+    manifest = _ledger_manifest(collected={"timing": 4}, skips=1)
+    assert (
+        sl.main(["--dir", str(tmp_path), "--manifest", str(_manifest_file(tmp_path, manifest))])
+        == 2
+    )
     assert "no testsuite element" in capsys.readouterr().err
-
-
-def test_ledger_manifest_without_tests_is_exit_2(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    manifest = tmp_path / "shards.json"
-    manifest.write_text(json.dumps({"skip_ledger": {"ubuntu": {"total": 1, "junit": ["u.xml"]}}}))
-    assert sl.main(["--dir", str(tmp_path), "--manifest", str(manifest)]) == 2
-    assert "tests must be a non-negative integer" in capsys.readouterr().err
 
 
 def test_ledger_missing_manifest_is_exit_2(
@@ -394,20 +837,33 @@ def test_ledger_selects_only_the_legs_the_event_runs(
     _write_junit(tmp_path / "junit-ubuntu.xml", ["passed"])
     _write_junit(tmp_path / "junit-serial-ubuntu-3.11.xml", ["passed", "skipped"])
     _write_junit(tmp_path / "junit-serial-ubuntu-3.15.xml", ["passed", "passed", "passed"])
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 1})
+    _write_collection_report(tmp_path, "serial-ubuntu-3.11", {"timing": 2})
+    _write_collection_report(tmp_path, "serial-ubuntu-3.15", {"timing": 3}, python="3.15")
     manifest: dict[str, object] = {
         "skip_ledger": {
-            "ubuntu": {"tests": 1, "total": 0, "junit": ["junit-ubuntu.xml"]},
-            "serial-ubuntu-3.11": {
-                "tests": 2,
-                "total": 1,
-                "junit": ["junit-serial-ubuntu-3.11.xml"],
-            },
-            # The serial matrix pins a different test total per Python version; an
-            # event selecting both legs must check each against its own pin.
-            "serial-ubuntu-3.15": {
-                "tests": 3,
+            "ubuntu": {
                 "total": 0,
+                "groups": ["timing"],
+                "junit": ["junit-ubuntu.xml"],
+                "os": "ubuntu",
+                "python": "3.11",
+            },
+            "serial-ubuntu-3.11": {
+                "total": 1,
+                "groups": ["timing"],
+                "junit": ["junit-serial-ubuntu-3.11.xml"],
+                "os": "ubuntu",
+                "python": "3.11",
+            },
+            # Each serial leg sums its own collection report; the Python 3.15 lane is
+            # expected to collect a different count than the 3.11 lane.
+            "serial-ubuntu-3.15": {
+                "total": 0,
+                "groups": ["timing"],
                 "junit": ["junit-serial-ubuntu-3.15.xml"],
+                "os": "ubuntu",
+                "python": "3.15",
             },
         },
         "events": {
@@ -429,41 +885,49 @@ def test_ledger_selects_only_the_legs_the_event_runs(
 
 
 def test_ledger_unknown_event_is_exit_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    manifest = tmp_path / "shards.json"
-    manifest.write_text(
-        json.dumps(
-            {
-                "skip_ledger": {"ubuntu": {"tests": 1, "total": 0, "junit": ["u.xml"]}},
-                "events": {"pull_request": ["ubuntu"]},
+    manifest = {
+        "skip_ledger": {
+            "ubuntu": {
+                "total": 0,
+                "groups": ["timing"],
+                "junit": ["u.xml"],
+                "os": "ubuntu",
+                "python": "3.11",
             }
-        ),
-        encoding="utf-8",
-    )
-    assert sl.main(["--dir", str(tmp_path), "--manifest", str(manifest), "--event", "bogus"]) == 2
+        },
+        "events": {"pull_request": ["ubuntu"]},
+    }
+    path = _manifest_file(tmp_path, manifest)
+    assert sl.main(["--dir", str(tmp_path), "--manifest", str(path), "--event", "bogus"]) == 2
     assert "unknown CI event 'bogus'" in capsys.readouterr().err
 
 
 def test_ledger_event_naming_an_unknown_leg_is_exit_2(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    manifest = tmp_path / "shards.json"
-    manifest.write_text(
-        json.dumps(
-            {
-                "skip_ledger": {"ubuntu": {"tests": 1, "total": 0, "junit": ["u.xml"]}},
-                "events": {"pull_request": ["ubuntu", "ghost"]},
+    manifest = {
+        "skip_ledger": {
+            "ubuntu": {
+                "total": 0,
+                "groups": ["timing"],
+                "junit": ["u.xml"],
+                "os": "ubuntu",
+                "python": "3.11",
             }
-        ),
-        encoding="utf-8",
-    )
-    assert sl.main(["--dir", str(tmp_path), "--manifest", str(manifest)]) == 2
+        },
+        "events": {"pull_request": ["ubuntu", "ghost"]},
+    }
+    path = _manifest_file(tmp_path, manifest)
+    assert sl.main(["--dir", str(tmp_path), "--manifest", str(path)]) == 2
     assert "unknown legs" in capsys.readouterr().err
 
 
 def test_ledger_summary_appends_a_markdown_table(tmp_path: Path) -> None:
     _write_junit(tmp_path / "junit-ubuntu.xml", ["passed", "skipped"])
+    _write_collection_report(tmp_path, "ubuntu", {"timing": 2})
     summary = tmp_path / "summary.md"
-    assert sl.check(tmp_path, _ledger_manifest(tests=2, skips=1), "pull_request", summary) == 0
+    manifest = _ledger_manifest(collected={"timing": 2}, skips=1)
+    assert sl.check(tmp_path, manifest, "pull_request", summary) == 0
     text = summary.read_text(encoding="utf-8")
     assert "### CI leg totals (pull_request)" in text
     assert "| ubuntu | 2 | 1 | 1 | 0 | 0 |" in text
