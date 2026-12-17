@@ -33,6 +33,7 @@ def _load(name: str, filename: str) -> Any:
 
 
 class _ManifestModule(Protocol):
+    LEDGER_GROUPS: tuple[str, ...]
     _collect: Callable[[list[str]], set[str]]
 
     def load_manifest(self, path: Path) -> dict[str, object]: ...
@@ -53,6 +54,8 @@ class _ShardModule(Protocol):
 
 
 class _LedgerModule(Protocol):
+    KNOWN_GROUPS: frozenset[str]
+
     def check(
         self,
         directory: Path,
@@ -748,7 +751,7 @@ def test_ledger_malformed_collection_report_is_exit_2(
 def test_ledger_manifest_with_pinned_tests_is_exit_2(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    manifest = {
+    manifest: dict[str, object] = {
         "skip_ledger": {
             "ubuntu": {
                 "tests": 4,
