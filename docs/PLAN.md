@@ -363,3 +363,103 @@ Queued, the next PR after #29 (TE, te/ branch, start when the owner activates it
 
 ## Update 2026-11-20 02:10 ET: one-PR-at-a-time queue (D-TL-48 is canonical)
 See D-TL-48 for the order. The OPEN question above is resolved: one PR at a time, team-wide.
+
+## Restored bench budget rulings (CON-82; in-repo record)
+
+CON-82 found that `docs/DESIGN.md` exists on no ref in this repository and that the bench
+code cites D-TL-75, D-TL-78, D-TL-80 and D-TL-87 with no ruling text in the repo. This section
+records those rulings from the implementing commits and PRs, and the bench values currently
+pinned in `tests/bench/benchlib.py`. It changes no threshold. Other D-TL numbers mentioned in
+passing by bench files are outside CON-82.
+
+### Benchmark budgets in force
+
+Transcribed from `tests/bench/benchlib.py` (`STAGE_BUDGET_S`, `TOTAL_BUDGET_S`,
+`HARD_LIMIT_S`, `STAGE_TOLERANCE`, `RUNS`, `REGRESSION_LIMIT`), which `tests/bench/test_benchlib.py`
+pins; the method is TEST-STRATEGY.md §4. `TOTAL_BUDGET_S` is informational.
+
+| Profile | startup | discover | head-analyze | base-analyze | history | report | Total (informational) | Hard limit |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| B10k | 2 s | 4 s | 25 s | 5 s | 6 s | 3 s | 45 s | 60.0 s |
+| B500 | 1 s | 1 s | 4 s | 1 s | 2 s | 2 s | 11 s | 15.0 s |
+
+- **Per-stage tolerance:** `STAGE_TOLERANCE = 1.25`; any stage above 125% of its profile
+  budget fails (`stage_budget_violations`, used by `tests/bench/test_benchmarks.py`).
+- **Runs:** `RUNS = 5`; every run must be under the hard limit (the hard limit is AC-N2.1 and
+  AC-N2.2; AC-E.12 uses the B10k limit). `REGRESSION_LIMIT = 1.20` implements AC-N2.3: more
+  than 20% slower than the median of the last 5 main runs fails. `BENCH_SEED = 20261112`.
+- **Near-cap ceiling:** `NEAR_CAP_RATIO_LIMIT = 1.60` and `NEAR_CAP_ABSOLUTE_GUARD_S = 10.0`;
+  see D-TL-75 (3) and its CON-93 amendment below.
+
+### D-TL-75: `.gitignore` match allowance and the near-cap benchmark
+
+- **Per-path allowance:** lower the `.gitignore` match allowance from 384 to 192, or to 256 if
+  GitHub's stock `Python.gitignore` runs out below the 500,000-entry walk cap. It did at 192:
+  a walk at depth 63 spent about 205 steps per entry and ran out at about 240,000 entries; at
+  256 it never ran out at any depth the walk allows, so the allowance is 256
+  (`GITIGNORE_MATCH_ALLOWANCE = 256` with `GITIGNORE_MATCH_BUDGET = 3_000_000`; commit
+  `03520df`, #76). D-TL-76 later added the per-character allowance.
+- **Near-cap overlay and mid-size sets:** `tools/gen_bench_repo.py` writes the near-cap
+  overlay: 2,000 patterns (`NEAR_CAP_PATTERNS = 2_000`, split 1,000 / 1,000 over
+  `.git/info/exclude` and `.gitignore`), 10,000 untracked `.py` files six deep, and a deep
+  tree at depth 62 with paths of about 12k characters. With the allowance at 256, the B10k
+  worst case is a plateau at k of about 75-100 that never runs the budget out, and k=150 is
+  past it; the sets `cr-k90`, `cr-k100` and `cr-k150` cover that range (commit `ab72443`,
+  #77).
+- **Near-cap limit (3):** apply the B10k discovery budget and the 125% per-stage tolerance
+  to the near-cap case as written: `STAGE_BUDGET_S["b10k"]["discover"] * STAGE_TOLERANCE` =
+  4 s × 1.25 = 5 s, with every one of the 5 runs at or under the limit.
+- **Amendment (CON-93, PR #197, commit `7c0c541`, merged 2026-12-15):** the flat 5 s wall
+  clock measured host speed rather than code: discovery ran 5.44-6.21 s on a host whose
+  same-run empty-ignore baseline was 4.9 s (healthy hosts measured 2.8-3.6 s), while the
+  ratio to that baseline stayed 1.11-1.26. The near-cap ceiling is now **1.60× the same-run
+  empty-ignore baseline median, capped by a 10.0 s absolute guard**; the binding limit is
+  `min(1.60 × baseline, 10.0)`. The measurement, baseline and 5-run count are unchanged, and
+  the historical `test_a3_7_b10k_near_cap_discovery_stage_within_125pct` test id is kept.
+
+### D-TL-78: bench job reliability and long-path test helper
+
+- **#4 Any skip fails the bench job:** `scripts/ci/run_bench.py` fails the job if no test ran
+  or any test was reported skipped; xfails count as skips (and `-o xfail_strict=true` makes a
+  non-strict XPASS fail). Under `CD_BENCH_REQUIRE=1` the bench's tool-unavailable paths fail
+  instead of skipping. Errors are never re-run (commit `c958cdc` / PR #82).
+- **#5 One long-path tree helper with one skip rule:** `tests/unit/long_paths.py` builds deep
+  and 255-character-name trees through `dir_fd`, and `build_or_skip` skips only on
+  `ENAMETOOLONG` and only where `MUST_BUILD_LONG_PATHS` is false (the git-minimum container
+  with `GIT_MIN_VERSION`, or a local non-CI run). The ubuntu and macOS CI legs and any other
+  error fail the test (commit `6dece87`, PR #79).
+
+### D-TL-80: one re-run for a set with exactly one over-limit run
+
+- **#2 Re-run rule:** a near-cap *set* is one parametrized case of
+  `test_a3_7_b10k_near_cap_discovery_stage_within_125pct[<set>]`, with 5 timed runs. A set is
+  eligible for exactly one re-run only when its only problem is exactly one run over the
+  current ceiling, and the results JSON agrees that at most one run is over its recorded
+  `limit_s`. That set alone is re-run by pytest node id against the cached B10k checkout,
+  and every run of the re-run must pass (exit 0, one test case, passed). Any other failure,
+  more than one run over, or a re-run that fails or skips (a set that failed twice) fails
+  the job. Errors and the stock-`Python.gitignore` case are never re-run, and no re-run
+  happens when a skip, error or ineligible failure already failed the job (commit `c958cdc`
+  / PR #82; pinned by `scripts/ci/run_bench.py` and `tests/unit/test_run_bench.py`).
+
+### D-TL-87: bench workflow scope, triggers and blocking status
+
+- **#1 Scope:** the bench job runs only the near-cap case at first;
+  `tests/bench/test_benchmarks.py` is added once T-031, T-033 and the T-039 main-branch
+  baseline land.
+- **#2 One re-run per set:** each set whose only problem is exactly one run over the ceiling
+  gets its own single re-run when several sets qualify; a second eligible set is still
+  re-run if the first set's re-run fails (pinned by
+  `test_two_eligible_sets_each_get_one_rerun_and_pass` and
+  `test_two_eligible_sets_still_rerun_the_second_after_the_first_fails`).
+- **#3 Non-blocking:** the bench job is not part of the required `ci` aggregate until it has
+  5 green hosted runs in a row; RD then adds it to `ci` in a separate PR.
+- **#4 Separate path-filtered workflow:** the job lives in `.github/workflows/bench.yml`
+  because `ci.yml` cannot path-filter one job without a third-party action. It runs on
+  `pull_request` into `release/develop` for `src/**`, `tests/bench/**`, `tools/**` and the
+  job's own files (`.github/workflows/bench.yml`, `scripts/ci/run_bench.py`), on `push` to
+  `release/develop`, nightly at 09:17 UTC (which benches `release/develop`; the schedule
+  fires only once the workflow is on the default branch), and on `workflow_dispatch`. It has
+  `contents: read` only and no secrets. Later #86 (TE N3) added `pyproject.toml`,
+  `requirements/**` and `tests/conftest.py` to the PR path filter, and CON-93 changed the
+  concurrency group to `bench` with `cancel-in-progress: false`.

@@ -1,16 +1,17 @@
-"""DESIGN A-3 #7 near-cap case on B10k (D-TL-72, D-TL-73): scan-mode discovery stage.
+"""Near-cap case on B10k (docs/PLAN.md D-TL-75 #3 as amended by CON-93): discovery stage.
 
-A-3 #7: "a repo near every cap finishes inside the B10k stage budget". DESIGN §5 gives
-discovery 4 s on B10k, and the benchmark job "fails if any stage goes over 125% of its
-budget". A flat 5 s reading of that measured host speed rather than the code (the ratio
-to the same-run empty-ignore baseline stayed healthy while the wall clock did not), so
-the ceiling is now 1.60x that same-run baseline with a 10 s absolute guard; see
-``benchlib.discovery_ceiling``. The seeded B10k checkout (10,000 tracked `.py`
+D-TL-75 (3) applies the B10k discovery budget (4 s) and the 125% per-stage tolerance
+as a flat 5 s wall clock. That measured host speed rather than the code (the ratio to
+the same-run empty-ignore baseline stayed healthy while the wall clock did not), so
+the CON-93 amendment makes the ceiling 1.60x that same-run baseline with a 10 s absolute
+guard; see ``benchlib.discovery_ceiling`` and docs/PLAN.md. The seeded B10k checkout
+(10,000 tracked `.py`
 files) gets the `gen_bench_repo --near-cap` overlay: 10,000 untracked `.py` files six
 deep, a deep tree at depth 62 with paths of
-about 12k characters, and 2,000 patterns (the A-3 #4 cap) that the rule index can't
-narrow, in `.git/info/exclude` and `.gitignore`. Sets: TE `[q]N`, CR `[x]*N*q/`, SR
-seven `**` segments, CR's deep-path set (2,000 x `[x]/[y]*`), SR's L-76-1 set (1,999 x
+about 12k characters, and 2,000 patterns (the pattern cap, docs/PLAN.md D-TL-75 #3)
+that the rule index can't narrow, in `.git/info/exclude` and `.gitignore`.
+Sets: TE `[q]N`, CR `[x]*N*q/`, SR seven `**` segments, CR's deep-path set
+(2,000 x `[x]/[y]*`), SR's L-76-1 set (1,999 x
 `[q]N`, then `!*`), and (D-TL-74/75) 90, 100 and 150 x `[x]*N*q`, mid-size sets near the
 per-path allowance: with the allowance at 256 the B10k worst case is a plateau at k of
 about 75-100 that never runs the budget out, and k=150 is past it. None of them ignores
@@ -67,7 +68,7 @@ def _overlay(repo: Path, pattern_set: str) -> dict:
 
 def _no_pattern_baseline(repo: Path) -> list[benchlib.DiscoverRun]:
     """The same overlay tree with both ignore files empty, timed RUNS times; restored after.
-    Recorded next to the hostile timings for comparison, never asserted."""
+    Its median sets the near-cap ceiling (docs/PLAN.md D-TL-75 #3, CON-93 amendment)."""
     files = [repo / rel for rel in benchlib.load_generator().NEAR_CAP_IGNORE_FILES]
     saved = [f.read_bytes() for f in files]
     try:

@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Run the benchmark suite for the `bench` CI job (D-TL-78 #4, D-TL-80 #2, DESIGN §5).
+"""Run the benchmark suite for the `bench` CI job (docs/PLAN.md D-TL-78 #4, D-TL-80 #2, D-TL-87 #2).
 
 Usage: python scripts/ci/run_bench.py WORKDIR [PYTEST_TARGET ...]
 
-1. Runs pytest once over the targets (default: the A-3 #7 near-cap bench plus
+1. Runs pytest once over the targets (default: the near-cap bench plus
    the T-052/T-039 CLI benchmarks in tests/bench/test_benchmarks.py) with
    CD_BENCH=1 and CD_BENCH_REQUIRE=1, `-rs`, and a JUnit XML report.
    On non-PR baseline-capture runs the workflow sets CD_BENCH_RECORD_ONLY=1:
    pytest is then deselected with `-k "not test_ac_n2_3_regression_gate"` so
    the run records B10k/B500 artifacts without requiring a baseline of itself.
-2. Fails if no test ran, or if any test was skipped (D-TL-78 #4).
-3. Re-run rule (D-TL-80 #2): a near-cap set is one parametrized case of
+2. Fails if no test ran, or if any test was skipped (docs/PLAN.md D-TL-78 #4).
+3. Re-run rule (docs/PLAN.md D-TL-80 #2): a near-cap set is one parametrized case of
    `test_a3_7_b10k_near_cap_discovery_stage_within_125pct[<set>]`, with
-   benchlib.RUNS timed runs against the near-cap ceiling in benchlib: 1.60x the
-   same-run empty-ignore baseline, capped by a 10 s absolute guard. When a set
+   benchlib.RUNS timed runs against the near-cap ceiling (D-TL-75 #3 as amended by
+   CON-93): 1.60x the same-run empty-ignore baseline, capped by a 10 s absolute guard. When a set
    fails and its only problem is exactly one run over that limit, that set alone is
    run once more, and every run of the re-run must pass. Any other failure, a set
    with more than one run over, or a re-run that fails (a set that fails twice) fails
