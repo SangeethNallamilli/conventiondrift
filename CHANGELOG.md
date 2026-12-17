@@ -19,6 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Fixed
 
+- Scan mode no longer fails with an internal `ValueError` on a manifest-only repository (a package-manager rule with `requirements.txt` or `poetry.lock` evidence but no Python files). Scan mode is now passed to history explicitly, so manifest sites are dated against `HEAD` and the run exits 0 with a normal verdict (CON-84).
 - Compare-mode reports now add a note when base-side analysis skipped a file it could not parse (syntax error, parser cap exceeded, or undecodable bytes) that the head report does not already list, so incomplete before counts are visible; "Skipped files" still lists the analyzed head tree only (CON-83).
 - History now notes when the S4 pre-window stop (200 consecutive commits dated before the window) ends the walk before older commits are read, so the summary's Notes section and the text report say recent adherence may be incomplete; the JSON report intentionally omits `Result.notes` (CON-98).
 - When a new PR comment was posted but a concurrent run and a new push left an older comment in place, the run now reports that it posted the comment and keeps the head-moved note, including when the time limit runs out (CON-80).

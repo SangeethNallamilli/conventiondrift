@@ -687,6 +687,9 @@ class _Run:
                 self.git,
                 window,
                 {"head": _site_lines(analysis)},
+                # Explicit scan mode: a manifest-only working tree has no Python files,
+                # but its package-manager sites still date against the reader's HEAD.
+                scan_mode=True,
                 scan_files=found.discovery.py_files,
                 scan_tracked=found.scan_tracked,
             )

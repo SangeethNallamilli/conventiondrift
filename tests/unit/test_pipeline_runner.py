@@ -146,6 +146,7 @@ class HistoryDouble:
         sites: Mapping[Side, Mapping[str, frozenset[int]]],
         *,
         tips: Mapping[Side, str] = {},
+        scan_mode: bool = False,
         scan_files: Sequence[PyFile] = (),
         scan_tracked: Mapping[str, TrackedState] = {},
         max_file_bytes: int | None = None,
