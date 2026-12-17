@@ -379,7 +379,7 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
     b_false = b"false"
     total = len(sites)
     chunk_size = 4096
-    if isinstance(sites, CompactSiteResults):
+    if isinstance(sites, CompactSiteResults) and sites.fast_json:
         raw_sites = sites.sites
         follow_map = sites.follow_map
         recent_by_file = sites.recent_by_file

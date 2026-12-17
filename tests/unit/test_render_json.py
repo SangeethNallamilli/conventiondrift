@@ -694,3 +694,47 @@ def test_streamed_site_scalars_match_the_eager_encoder(value: object) -> None:
         write_report_json(res, chunks.append)
         assert b"".join(chunks) == expected
         json.loads(expected)  # a bool or NaN would have produced invalid JSON
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, False, 0, 1, -7, None, 1.5, float("nan"), "5", "\ud800"],
+    ids=[
+        "true",
+        "false",
+        "zero",
+        "one",
+        "negative",
+        "none",
+        "float",
+        "nan",
+        "numeric-str",
+        "surrogate",
+    ],
+)
+def test_compact_side_result_scalars_match_the_eager_encoder(value: object) -> None:
+    """Compact rows built by ``side_result`` with non-int Site positions stay byte-identical."""
+    from conventiondrift.model import Site, Verdict
+    from conventiondrift.verdicts import side_result
+
+    scalar = cast("Any", value)
+    built = side_result(
+        rule(),
+        (Site("src/a.py", scalar, scalar, "requests"),),
+        options=frozenset({"requests", "httpx"}),
+        recent_lines=(),
+        thresholds=policy().thresholds,
+        _sites_sorted=True,
+    )
+    assert built.verdict is Verdict.INSUFFICIENT
+    res = result([item(head=built)])
+    chunks: list[bytes] = []
+    try:
+        expected = render_json(res).encode("utf-8")
+    except ValueError as exc:
+        with pytest.raises(type(exc)):
+            write_report_json(res, chunks.append)
+    else:
+        write_report_json(res, chunks.append)
+        assert b"".join(chunks) == expected
+        json.loads(expected)

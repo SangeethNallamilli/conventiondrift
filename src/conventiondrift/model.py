@@ -463,7 +463,7 @@ class CompactSiteResults(Sequence[SiteResult]):
     serialized, so equality and the I-11 ``Sequence[SiteResult]`` contract are unchanged.
     """
 
-    __slots__ = ("_follow_map", "_option_counts", "_recent_by_file", "_sites")
+    __slots__ = ("_fast_json", "_follow_map", "_option_counts", "_recent_by_file", "_sites")
 
     def __init__(
         self,
@@ -476,10 +476,24 @@ class CompactSiteResults(Sequence[SiteResult]):
         self._follow_map = follow_map
         self._recent_by_file = recent_by_file
         self._option_counts = option_counts
+        # The JSON streaming fast path is exact-type only; a hand-built Site with a
+        # bool/float/str/None position or a non-bool follow flag must use the eager
+        # scalar fallback so both writers agree and strict JSON holds.
+        self._fast_json = all(
+            type(site.col) is int
+            and type(site.line) is int
+            and isinstance(site.file, str)
+            and (site.option is None or isinstance(site.option, str))
+            for site in sites
+        ) and all(type(flag) is bool for flag in follow_map.values())
 
     @property
     def sites(self) -> tuple[Site, ...]:
         return self._sites
+
+    @property
+    def fast_json(self) -> bool:
+        return self._fast_json
 
     @property
     def follow_map(self) -> Mapping[str, bool]:
