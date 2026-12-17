@@ -74,7 +74,8 @@ Standard library only.
 ## Benchmark scripts
 
 `run_bench.py` drives the `bench` job in `.github/workflows/bench.yml`
-(D-TL-78 #4, D-TL-80 #2, D-TL-87, DESIGN §5, CON-53/T-039).
+(docs/PLAN.md D-TL-78 #4, D-TL-80 #2, D-TL-87 #2, D-TL-75 #3 as amended by
+CON-93, CON-53/T-039; restored in-repo by CON-82).
 It runs `tests/bench/test_bench_near_cap.py` and `tests/bench/test_benchmarks.py`
 with `-m "timing and not network" -rs`, `CD_BENCH=1` and `CD_BENCH_REQUIRE=1`,
 and reads pytest's JUnit XML. The job fails if no test ran or any test was

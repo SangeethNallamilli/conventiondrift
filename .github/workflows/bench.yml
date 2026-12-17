@@ -1,5 +1,5 @@
-# Benchmark workflow (D-TL-78 #4, D-TL-80 #2, D-TL-87; DESIGN §5 "Bench re-run
-# rule"). Every third-party uses: is pinned to a full 40-character SHA with a
+# Benchmark workflow (docs/PLAN.md bench rulings: D-TL-78 #4, D-TL-80 #2, D-TL-87,
+# D-TL-75 #3 as amended by CON-93; restored in-repo by CON-82). Every third-party uses: is pinned to a full 40-character SHA with a
 # version comment, the same SHAs as ci.yml (R7.3, AC-N3.11). This workflow
 # never uses pull_request_target or workflow_run (R5.2, AC-N3.5).
 #
@@ -65,14 +65,16 @@ env:
 
 jobs:
   bench:
-    # scripts/ci/run_bench.py runs the A-3 #7 near-cap bench, the AC-N2.x CLI
+    # scripts/ci/run_bench.py runs the near-cap bench, the AC-N2.x CLI
     # benchmarks (tests/bench/test_benchmarks.py), and the AC-N2.3 regression
     # gate with CD_BENCH=1 and CD_BENCH_REQUIRE=1 (T-039). It fails the job if
-    # no test runs or any test skips (D-TL-78 #4). A near-cap set whose only
-    # problem is exactly one run over the ceiling (1.60x its same-run baseline,
-    # 10 s absolute guard) is re-run once by itself and every run must pass;
+    # no test runs or any test skips (docs/PLAN.md D-TL-78 #4). A near-cap set
+    # whose only problem is exactly one run over the ceiling (1.60x its
+    # same-run baseline, 10 s absolute guard; docs/PLAN.md D-TL-75 #3 as
+    # amended by CON-93) is re-run once by itself and every run must pass;
     # any other failure, a near-cap set over again, or any CLI benchmark or
-    # regression failure fails the job (D-TL-80 #2, D-TL-87 #2, T-039).
+    # regression failure fails the job (docs/PLAN.md D-TL-80 #2, D-TL-87 #2,
+    # T-039).
     # On pull_request, scripts/ci/bench_baseline.py resolves CD_BENCH_BASELINE
     # from the last 5 successful main-branch bench runs' artifacts (read-only).
     # Non-PR runs record artifacts only, without the regression gate. Main

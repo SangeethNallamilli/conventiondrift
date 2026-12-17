@@ -18,8 +18,8 @@ Usage:
     gen_bench_repo.py --profile b10k --seed N --out DIR --near-cap SET
         (SET: te, cr, sr, cr-deep, sr-l761, cr-k90, cr-k100, cr-k150 or python)
 
-`--near-cap` writes the DESIGN A-3 #7 overlay (`write_near_cap`) into the existing
-checkout at DIR instead of generating: untracked files and `.gitignore` /
+`--near-cap` writes the near-cap bench overlay (`write_near_cap`; docs/PLAN.md D-TL-75 #3)
+into the existing checkout at DIR instead of generating: untracked files and `.gitignore` /
 `.git/info/exclude` patterns, never committed.
 
 The repo is built with `git fast-import` from a stream that depends only on
@@ -49,7 +49,7 @@ from pathlib import Path
 
 GENERATOR_VERSION = "2"
 KIB = 1024
-SIZE_CAP = 1_048_576  # DESIGN §5 / D-PM-05 #12 file cap; files must stay <= this
+SIZE_CAP = 1_048_576  # docs/SPEC.md AC-N3.7 size limit (D-PM-05 #12); files stay <= this
 TAIL_LOW = 512 * KIB
 TAIL_GEN_LOW, TAIL_GEN_HIGH = 540 * KIB, 1000 * KIB  # margin inside [512 KiB, 1 MiB]
 MIN_FILE = 1536
@@ -838,8 +838,9 @@ def script_sha256() -> str:
 
 
 # ----------------------------------------------------------------------------- near cap
-# DESIGN A-3 #7 (D-TL-72, D-TL-73): a B10k checkout "near every cap" for the scan-mode
-# discovery stage. The overlay is written into the working tree only and never committed,
+# Near-cap bench (docs/PLAN.md D-TL-75 #3 as amended by CON-93; D-TL-72, D-TL-73): a B10k
+# checkout "near every cap" for the scan-mode discovery stage. The overlay is written into
+# the working tree only and never committed,
 # so the commit SHAs, the composition and the manifest stay those of the seeded repo.
 NEAR_CAP_DIR = "near_cap"  # every overlay file is under this folder (plus the two below)
 NEAR_CAP_IGNORE_FILES = (".gitignore", ".git/info/exclude")
@@ -924,7 +925,9 @@ def write_near_cap(
     deep_name_len: int = DEEP_NAME_LEN,
     walk_target: int = PY_WALK_TARGET,
 ) -> dict:
-    """Write the A-3 #7 near-cap overlay into the checked-out repo at `out`.
+    """Write the near-cap bench overlay into the checked-out repo at `out`.
+
+    The near-cap rules are in docs/PLAN.md D-TL-75 #3 as amended by CON-93.
 
     For a hostile set (`NEAR_CAP_SETS`): 2,000 patterns (1,000 in `.git/info/exclude`,
     1,000 in `.gitignore`), `untracked_py` untracked empty `.py` files in 100 folders six
@@ -1009,7 +1012,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--near-cap",
         choices=[*sorted(NEAR_CAP_SETS), NEAR_CAP_PYTHON],
-        help="only write the A-3 #7 near-cap overlay into the existing checkout at OUT",
+        help="only write the near-cap bench overlay into the existing checkout at OUT",
     )
     a = ap.parse_args(argv)
     if a.near_cap:

@@ -3,7 +3,7 @@
 Method (TEST-STRATEGY.md §4): 5 runs of the CLI compare on the seeded B10k/B500
 repos; every run must be under the hard limit (no median for the limit); every
 run's `--stats-out` (I-12) must match the pinned schema and stay within 125% of
-each DESIGN §5 stage budget; AC-N2.3 compares the median of the 5 PR runs with
+each stage budget in docs/PLAN.md (CON-82); AC-N2.3 compares the median of the 5 PR runs with
 the median of the last 5 main runs.
 
 Runs only in the benchmark job: set CD_BENCH=1. CD_BENCH_REQUIRE=1 turns

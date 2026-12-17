@@ -76,7 +76,7 @@ def test_stats_schema_breaks_rejected(mutate: str) -> None:
 
 
 def test_stage_budget_125_percent_boundary() -> None:
-    # head-analyze budget on B10k is 25 s, so 31.25 s is the limit (DESIGN §5).
+    # head-analyze budget on B10k is 25 s, so 31.25 s is the limit (docs/PLAN.md, CON-82).
     assert benchlib.stage_budget_violations(_stats(**{"head-analyze": 31.25}), "b10k") == []
     v = benchlib.stage_budget_violations(_stats(**{"head-analyze": 31.251}), "b10k")
     assert len(v) == 1 and v[0].startswith("head-analyze")
