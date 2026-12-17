@@ -20,13 +20,15 @@
   retune run is labelled with its load average (~14).
 - Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-24.04), seed
   `20261112`, evidence supplied by the DevOps Engineer. Hosted confirmation is **not green**:
-  B10k and E.12 failures on the recorded heads are listed below; the latest fresh run is on
-  PR #255's exact head `9d016bad` (merged as `4e362db4`), where B500 passed, B10k and E.12
-  walls passed but B10k `report` and E.12 `base-analyze`/`report` failed, and both AC-N2.3
-  baseline gates failed only because there were 0 usable successful main runs (needs 5).
-  Slice 2A native report baseline landed, T-034/CON-59 remains **not hosted-green**, and
-  remaining Slice 2 work continues. The Slice 1 (PR #231) hosted evidence, pure-Python
-  analysis floor, earlier `bd1f071` evidence and native walker path are documented below.
+  B10k and E.12 failures on the recorded heads are listed below. This record covers the Slice 1
+  baseline on PR #231's exact head `689f479f` (merged as `a3961868`) and the Slice 2A
+  native-report baseline on PR #255's exact head `9d016bad` (merged as `4e362db4`). On both,
+  B500 passed, B10k and E.12 walls passed but B10k `report` and E.12 `base-analyze`/`report`
+  failed, and both AC-N2.3 baseline gates failed only because there were 0 usable successful
+  main runs (needs 5). Slice 2A native report baseline landed, T-034/CON-59 remains
+  **not hosted-green**, and remaining Slice 2 work continues; newer bench runs do not change
+  that status. The pure-Python analysis floor, earlier `bd1f071` evidence and native walker
+  path are documented below.
 
 ## Hosted baseline before tuning (base `c82938f`)
 
@@ -209,8 +211,8 @@ does not change any budget, tolerance, hard limit or threshold.
     **5.061 s** native vs **5.984 s** pure; `base-analyze` **4.061 s** vs **4.559 s**
     (-10.9%); wall **20.278 s** vs **21.726 s**. All local stages are inside budget on this
     loaded host, as before.
-- **What remains unchanged / hosted-only:** the fresh exact-head hosted bench runs are recorded
-  below: Slice 1 on PR #231 (`689f479f`, merged as `a3961868`) and Slice 2A on PR #255
+- **What remains unchanged / hosted-only:** this record covers the exact-head hosted bench
+  runs: Slice 1 on PR #231 (`689f479f`, merged as `a3961868`) and Slice 2A on PR #255
   (`9d016bad`, merged as `4e362db4`). On both, B500 passed, B10k/E.12 walls passed but B10k
   `report` and E.12 `base-analyze`/`report` failed, and both AC-N2.3 baseline gates failed
   because the main baseline had 0 usable successful runs (needs 5), not on a timing result.
@@ -229,7 +231,7 @@ does not change any budget, tolerance, hard limit or threshold.
 
 ## Hosted exact-head evidence after CON-59 (PR #231 head `689f479f`, merged as `a3961868`)
 
-Fresh hosted runs were recorded on PR #231's exact head
+This section records hosted runs on PR #231's exact head
 `689f479f0c6c8cfb2b6ad6e1157a47e9ef828cb8` (merged into `release/develop` as squash
 `a39618686872cbeb0c3349166ec013f79934c353`). This records the Slice 1 hosted baseline
 evidence; the later Slice 2A native report baseline landed as merge `4e362db4` and its
@@ -343,12 +345,14 @@ hosted-red, and no budget, tolerance, threshold or retry rule was changed.
     size/format, runner storage, or benchmark scope; no threshold, tolerance, limit, or
     benchmark command was changed here. Slice 2B native parser (E.12 base-analyze) and
     Slice 2C Action binary delivery remain pending.
-- **Hosted status:** the latest exact-head hosted bench run on PR #255 (`9d016bad`, merged as
-  `4e362db4`) exercised the Slice 2A native report extension; an earlier bench run
-  `50140823922` on code-identical head `9caa1831` also exercised it. The Slice 2A native
-  report baseline landed as merge `4e362db4`, but T-034/CON-59 remains **not hosted-green**
-  and remaining Slice 2 work (Slice 2B native parser and Slice 2C Action binary delivery)
-  continues; no threshold, tolerance, budget or hard limit was changed.
+- **Hosted status:** recorded run `50143975134` is the exact-head Slice 2A hosted bench run
+  on PR #255 (`9d016bad`, merged as `4e362db4`) and exercised the Slice 2A native report
+  extension; an earlier bench run `50140823922` on head `9caa1831` (source-identical `src/`;
+  workflow/test-only differences) also exercised it. The Slice 2A native report baseline
+  landed as merge `4e362db4`, but T-034/CON-59 remains **not hosted-green** and remaining
+  Slice 2 work (Slice 2B native parser and Slice 2C Action binary delivery) continues; newer
+  bench runs do not change that status, and no threshold, tolerance, budget or hard limit was
+  changed.
   - **Required CI run `50143975157` completed successfully** on exact head `9d016bad`.
   - **Bench run `50143975134` completed with failure: 4 failed, 10 passed, 0 skipped**
     (14 collected, 0 re-run).
@@ -436,20 +440,21 @@ local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.
 Local retune status: B10k, B500 and E.12 walls and all recorded stages are within
 budgets/tolerance in these local runs under a shared load average of ~14 (E.12 `base-analyze`
 5.154 s is within the 6.25 s tolerance; earlier local 8.040 s was on a different load). This
-does **not** establish hosted acceptance. The latest fresh exact-head hosted run on PR #255
-(`9d016bad`, merged as `4e362db4`) is recorded above: required CI run `50143975157` passed;
-bench run `50143975134` failed 4 of 14 tests (10 passed, 0 skipped); B500 passed; B10k and
-E.12 walls passed but B10k `report` and E.12 `base-analyze`/`report` missed their budgets;
-both AC-N2.3 gates failed only because the main baseline had 0 usable successful main runs
-(needs 5), not on a timing result. The Slice 1 exact-head run on PR #231 (`689f479f`, merged
-as `a3961868`) is also recorded above: required CI run `50130666884` passed; bench run
-`50130666708` failed 4 of 14 tests (10 passed, 0 skipped) with the same stage failures and
-missing baseline. Slice 2A native report baseline landed as merge `4e362db4`; T-034/CON-59 is
-**not hosted-green** and remaining Slice 2 work continues. The Action `uses:` path still
-falls back to pure Python without a compiler step, and E.12 base-analyze remains parse-bound
-on slow hosted hosts. Earlier hosted `bd1f071` B10k failed wall/head-analyze on 3/5 and 4/5
-jobs respectively, and E.12 on `bd1f071` failed wall/base on 5/5 jobs
-(base-analyze 13.806-23.910 s).
+does **not** establish hosted acceptance. Recorded run `50143975134` is the exact-head
+Slice 2A hosted bench run on PR #255 (`9d016bad`, merged as `4e362db4`): required CI run
+`50143975157` passed; bench run `50143975134` failed 4 of 14 tests (10 passed, 0 skipped);
+B500 passed; B10k and E.12 walls passed but B10k `report` and E.12 `base-analyze`/`report`
+missed their budgets; both AC-N2.3 gates failed only because the main baseline had 0 usable
+successful main runs (needs 5), not on a timing result. The Slice 1 exact-head run on PR #231
+(`689f479f`, merged as `a3961868`) is also recorded above: required CI run `50130666884`
+passed; bench run `50130666708` failed 4 of 14 tests (10 passed, 0 skipped) with the same
+stage failures and missing baseline. This record covers the Slice 1 baseline `689f479f` and
+Slice 2A `9d016bad`; Slice 2A native report baseline landed as merge `4e362db4`, T-034/CON-59
+is **not hosted-green**, remaining Slice 2 work continues, and newer bench runs do not change
+that status. The Action `uses:` path still falls back to pure Python without a compiler step,
+and E.12 base-analyze remains parse-bound on slow hosted hosts. Earlier hosted `bd1f071` B10k
+failed wall/head-analyze on 3/5 and 4/5 jobs respectively, and E.12 on `bd1f071` failed
+wall/base on 5/5 jobs (base-analyze 13.806-23.910 s).
 
 ## Correctness checks for the streaming/scope fixes
 
