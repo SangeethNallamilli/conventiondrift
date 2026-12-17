@@ -420,6 +420,11 @@ def _base_from_full_head(
     legacy full-base path (checker set, script paths, manifest of changed paths, or no
     ``changed_files`` support), so ``read_head`` can fall back to the legacy path.
     """
+    # A checker fault on the full head analysis belongs to the head side only. Do not
+    # fold it into the base through incremental_base: fall back to the legacy full-base
+    # path so healthy base sites and verdicts stay identical to the eager comparison.
+    if head_analysis.failed:
+        return None
     enabled_ids = frozenset(enabled)
     base_enabled_ids = frozenset(enabled_from_config(checkers, base.config))
     if not enabled_ids <= base_enabled_ids:
