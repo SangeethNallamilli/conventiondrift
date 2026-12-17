@@ -14,6 +14,9 @@ after a merge-commit promotion (PR #123, 2026-12-06)
 F4  a dispatched `ci` run is never protection-counted (check runs carry "pull_requests: []"),
     so the promotion PR's counted run is fired by the standing DevOps step (close/reopen or a
     real push) and the promotion lands through merge-commit auto-merge armed by the job
+F6  GitHub's default auto-merge message drops the PR body's Signed-off-by trailer (PR #243),
+    so arming passes an explicit commitHeadline/commitBody carrying the trailer via GraphQL
+    enablePullRequestAutoMerge
 
 Promotion gates (owner instruction 2026-12-03): the promotion PR mergeable with no conflicts
 and up to date, and `ci` green on its exact head. Macroscope and the Tester's PASS are NOT
@@ -71,13 +74,15 @@ def test_no_auto_merge_endpoint_or_uncontrolled_merge_call_remains() -> None:
     The only merge call is the armed merge-commit auto-merge on the promotion PR (owner
     instruction 2026-12-06: a squash onto main destroys ancestry, which is what made the
     nightly merge 409); the sync PR must never auto-merge - it merges through
-    release/develop's own protocol."""
+    release/develop's own protocol. Arming uses GraphQL enablePullRequestAutoMerge with an
+    explicit commitHeadline/commitBody (F6) rather than a bare gh pr merge call."""
     assert "/auto-merge" not in TEXT
     sync_step, promotion_step = _steps()
-    assert sum(step.count("gh pr merge") for step in (sync_step, promotion_step)) == 1
-    assert 'gh pr merge "$pr" --repo "$REPO" --auto --merge' in promotion_step
-    assert "--squash" not in promotion_step  # a squash landing would destroy ancestry
     assert "gh pr merge" not in sync_step
+    assert "gh pr merge" not in promotion_step
+    assert "enablePullRequestAutoMerge" in promotion_step
+    assert "mergeMethod: MERGE" in promotion_step
+    assert "--squash" not in promotion_step  # a squash landing would destroy ancestry
 
 
 # --- F2/F4: sync CI is dispatched; the promotion's counted run is fired by DevOps ----------
@@ -191,18 +196,46 @@ def _occurrences(text: str, needle: str) -> list[int]:
 def test_the_promotion_arms_merge_commit_auto_merge_with_a_signed_body() -> None:
     """Owner rule 2026-12-03 (method reversed 2026-12-06): once the DevOps-fired counted run
     goes green, the promotion lands by itself, as a MERGE COMMIT so release/develop stays an
-    ancestor of main and the nightly merge stops conflicting. The message is the PR title plus
-    body, so the body carries the Signed-off-by - ci.yml's dco job skips push to main, so on
-    main that line is convention, not an enforced gate."""
+    ancestor of main and the nightly merge stops conflicting. GitHub's default auto-merge
+    message dropped the PR body's trailer (PR #243), so the explicit commit body carries the
+    Signed-off-by - ci.yml's dco job skips push to main, so on main that line is convention,
+    not an enforced gate."""
     promotion = _steps()[1]
     assert "gh pr create" in promotion
-    assert 'gh pr merge "$pr" --repo "$REPO" --auto --merge' in promotion
     assert "WARN: could not arm auto-merge" in promotion  # arming must not fail the job closed
     assert (
         "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>"
         in promotion
     )
     assert "standing DevOps step" in promotion
+
+
+def test_the_armed_auto_merge_passes_an_explicit_signed_commit_message() -> None:
+    """F6 (PR #243): GitHub auto-merge used its default message and lost the body trailer.
+    Arming must pass commitHeadline and commitBody to enablePullRequestAutoMerge, and the
+    body must be the promo_body carrying Signed-off-by, so future landing commits stay
+    DCO-signed."""
+    promotion = _steps()[1]
+    assert 'promo_subject="Nightly: promote release/develop to main"' in promotion
+    promo_body_line = next(
+        line for line in promotion.splitlines() if line.strip().startswith("promo_body=")
+    )
+    assert (
+        "Signed-off-by: SangeethNallamilli <355671903+SangeethNallamilli@users.noreply.github.com>"
+        in promo_body_line
+    )
+    assert "enablePullRequestAutoMerge(input: {" in promotion
+    assert "pullRequestId: $pullRequestId" in promotion
+    assert "mergeMethod: MERGE" in promotion
+    assert "commitHeadline: $commitHeadline" in promotion
+    assert "commitBody: $commitBody" in promotion
+    assert '-f commitHeadline="$promo_subject"' in promotion
+    assert '-f commitBody="$promo_body"' in promotion
+    assert "gh pr merge" not in promotion
+    # The PR body and the landing commit body share the same signed promo_body.
+    assert promotion.index("promo_body=") < promotion.index("gh pr create")
+    assert promotion.index("promo_body=") < promotion.index("enablePullRequestAutoMerge")
+    assert "could not arm auto-merge on #$pr" in promotion
 
 
 def test_the_workflow_documents_the_promotion_gates_and_firing_mechanism() -> None:
