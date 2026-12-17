@@ -5,7 +5,7 @@
 # with a seed this run has never used.
 #
 # What it explores: tests/property plus every unit test file that imports
-# hypothesis, offline, without coverage, on two Python versions.
+# hypothesis, offline, without coverage, on Python 3.11, 3.14 and 3.15.
 #
 # Reproducing a red run locally: the seed is printed in the step log, the job
 # summary and a ::notice annotation, and the "Property suites" step prints the
@@ -15,8 +15,11 @@
 #
 # The seed is derived from github.run_id (and run_attempt), so it is random
 # per run but deterministic given a run: the same run always means the same
-# seed and a failure can be replayed exactly. A workflow_dispatch run may pass
-# `seed` explicitly to replay a known value.
+# seed and a failure can be replayed exactly. A re-run increments
+# github.run_attempt and deliberately derives a new seed (a re-run explores
+# new cases, so a new seed is intended, not a flake source); to replay an
+# earlier attempt exactly, dispatch with its printed seed in `seed`. A
+# workflow_dispatch run may pass `seed` explicitly to replay a known value.
 #
 # Non-blocking by design: this workflow is not part of the required `ci`
 # aggregate and adds no check to PRs, so a red night is visible (Actions tab,
@@ -62,21 +65,23 @@ env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
   # No HYPOTHESIS_SEED here on purpose: the fixed seed belongs to ci.yml only,
   # and the seed is passed explicitly with --hypothesis-seed below.
-  # No runner context here either: workflow- and job-level env allow only
-  # github, inputs, secrets and vars, so a runner.temp path is set at step
-  # level where it is needed (and the cache below uses pip's default dir).
+  # No runner context in this env block: workflow- and job-level env allow only
+  # github, inputs, secrets and vars, and the pip cache below uses pip's
+  # default dir.
 
 jobs:
   property:
     name: property (py${{ matrix.python-version }}, random seed)
     # Cost choice: 3.11 is what every PR gates on (the supported floor), and
-    # 3.14 is the newest stable interpreter on GitHub runners. 3.12 and 3.13
-    # do not exercise any distinct hypothesis code path, so they are left out
-    # to keep this lane at two runners instead of five.
+    # 3.14 and 3.15 are the newest stable interpreters on GitHub runners.
+    # 3.12 and 3.13 do not exercise any distinct hypothesis code path, so they
+    # are left out to keep this lane at three runners instead of five.
     #
-    # 3.15 is excluded on purpose: hypothesis cannot import on 3.15.0a8
-    # (CON-94), so that leg would fail for a reason unrelated to the property
-    # suites. Add "3.15" to the matrix when CON-94 closes.
+    # 3.15 was excluded while GitHub's 3.15 toolcache was the pre-release
+    # 3.15.0a8, where hypothesis 6.170.15 failed to import with SystemError
+    # "module hypothesis._native uses unknown slot ID 85" (CON-94). GitHub's
+    # 3.15 now resolves to stable 3.15.2, where the pinned hypothesis 6.170.15
+    # imports cleanly and the property selection passes, so 3.15 stays in.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -84,7 +89,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.14"]
+        python-version: ["3.11", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,6 +132,8 @@ jobs:
           else
             # (run_id * 31 + run_attempt) mod 2^31-1: hypothesis wants a
             # positive int below 2^32; run_id alone differs only in the tail.
+            # Mixing run_attempt is intentional: a re-run gets a fresh seed
+            # and explores new cases; replay an earlier attempt via inputs.seed.
             seed=$(( (RUN_ID * 31 + RUN_ATTEMPT) % 2147483647 ))
             origin="github.run_id ${RUN_ID} attempt ${RUN_ATTEMPT}"
           fi
@@ -155,8 +162,10 @@ jobs:
         # ones that import hypothesis, discovered from the tree so a new
         # property-based unit test joins this lane without editing it.
         run: |
-          unit_files=$(grep -rlE '^(from|import) hypothesis' tests/unit --include='*.py' | sort)
-          if [ -z "${unit_files}" ]; then
+          # || true makes the empty-list guard below reachable under
+          # set -e + pipefail: grep exits 1 when no file matches.
+          mapfile -t unit_files < <(grep -rlE '^(from|import) hypothesis' tests/unit --include='*.py' | sort || true)
+          if [ "${#unit_files[@]}" -eq 0 ]; then
             echo "::error::no hypothesis-importing unit files found; the selection is broken"
             exit 1
           fi
@@ -176,24 +185,24 @@ jobs:
           fi
           echo "property suites: tests/property (${property_count} tests collected)"
           echo "property-based unit files:"
-          printf '%s\n' "${unit_files}"
+          printf '%s\n' "${unit_files[@]}"
           # The exact command this lane runs, so a red run replays the same
           # selection and not the much larger whole tests/unit.
-          file_args=$(printf '%s ' ${unit_files})
-          printf 'replay: python -m pytest tests/property %s-m "not network and not timing" -rs -q --hypothesis-seed=%s\n' \
+          file_args=$(printf '%s ' "${unit_files[@]}")
+          printf 'replay: python -m pytest tests/property %s-m "not network and not timing" -rs -q --hypothesis-seed=%s -p no:cacheprovider\n' \
             "${file_args}" "${PROPERTY_SEED}"
           {
             echo "- property tests collected: ${property_count}"
             echo "- exact replay command:"
             echo ""
             echo '  ```'
-            echo "  python -m pytest tests/property ${file_args}-m \"not network and not timing\" -rs -q --hypothesis-seed=${PROPERTY_SEED}"
+            echo "  python -m pytest tests/property ${file_args}-m \"not network and not timing\" -rs -q --hypothesis-seed=${PROPERTY_SEED} -p no:cacheprovider"
             echo '  ```'
           } >> "$GITHUB_STEP_SUMMARY"
           # -m replaces addopts' "not network", so restate it. The elapsed time
           # is printed so the cost of this lane stays visible.
           start=${SECONDS}
-          python -m pytest tests/property ${unit_files} \
+          python -m pytest tests/property "${unit_files[@]}" \
             -m "not network and not timing" -rs -q \
             --hypothesis-seed="${PROPERTY_SEED}" -p no:cacheprovider
           echo "property lane elapsed: $((SECONDS - start))s" | tee -a "$GITHUB_STEP_SUMMARY"

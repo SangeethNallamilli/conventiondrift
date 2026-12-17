@@ -19,6 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Fixed
 
+- Scan mode no longer fails with an internal `ValueError` on a manifest-only repository (a package-manager rule with `requirements.txt` or `poetry.lock` evidence but no Python files). Scan mode is now passed to history explicitly, so manifest sites are dated against `HEAD` and the run exits 0 with a normal verdict (CON-84).
+- Compare-mode reports now add a note when base-side analysis skipped a file it could not parse (syntax error, parser cap exceeded, or undecodable bytes) that the head report does not already list, so incomplete before counts are visible; "Skipped files" still lists the analyzed head tree only (CON-83).
+- History now notes when the S4 pre-window stop (200 consecutive commits dated before the window) ends the walk before older commits are read, so the summary's Notes section and the text report say recent adherence may be incomplete; the JSON report intentionally omits `Result.notes` (CON-98).
+- When a new PR comment was posted but a concurrent run and a new push left an older comment in place, the run now reports that it posted the comment and keeps the head-moved note, including when the time limit runs out (CON-80).
 - Scan-mode discovery reuses a folder handle within one pass instead of reopening the folder chain for every file, and revalidates the handle on every read (no-follow lstat and an inode match; the containment check still refuses any path that leaves the root). On the 10k-file discovery fixture it is roughly 10 to 20 percent faster over five interleaved cycles (CON-77). File lists and bytes are unchanged for a static tree; a folder moved outside the root or replaced by a link is reopened or refused as before.
 
 ### Deprecated
@@ -26,3 +30,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Removed
 
 ### Security
+
+- Protected release workflow (T-041 / CON-54): a protected final `vX.Y.Z` tag on `main` builds the wheel, sdist and Action archive from one `src/` with a byte-identical hash match, rejects shipped `tests/` code or testkit/fault-seam identifiers, writes `SHA256SUMS` and a release manifest, signs a Sigstore build provenance attestation, and creates only a draft GitHub release. PyPI trusted publishing (OIDC only, no password or token) is a separate manual `publish=true` dispatch inside the `release` environment after the release gate. See `RELEASING.md`.

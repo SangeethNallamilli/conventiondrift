@@ -95,32 +95,6 @@
       "optional": false
     },
     {
-      "id": "ac-e2-summary-line-unbuilt",
-      "class": "test-intent",
-      "legs": {
-        "os": [
-          "ubuntu",
-          "windows",
-          "macos",
-          "linux"
-        ],
-        "python": null,
-        "git": null
-      },
-      "files": [
-        "tests/spec/test_ac_e_discovery_edges.py"
-      ],
-      "tests": [
-        "test_ac_e_2_prose_only_instruction_file"
-      ],
-      "params": [
-        ""
-      ],
-      "reason": "AC-E.2 needs the '0 rules recognized' summary line, which CON-85 has not built yet",
-      "guarantee": "The prose-only instruction-file summary line (AC-E.2)",
-      "optional": false
-    },
-    {
       "id": "windows-only-behaviour",
       "class": "platform-precondition",
       "legs": {

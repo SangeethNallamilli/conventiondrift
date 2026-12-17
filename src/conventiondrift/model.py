@@ -600,6 +600,12 @@ class Result:
     counts: ReportCounts
     notes: tuple[str, ...]
     analyzer_python: str
+    recognized_rule_files: tuple[str, ...] = ()
+    """Files whose extraction found at least one rule on either side (CON-85).
+
+    Includes rules dropped before verdicts because their checker is disabled, so the
+    summary's "0 rules recognized" line never contradicts a disabled-checker note. Sorted.
+    """
 
     def __post_init__(self) -> None:
         _check_sorted(map(_rule_result_key, self.rule_results), "Result.rule_results")

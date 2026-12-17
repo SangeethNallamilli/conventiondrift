@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
-"""Run the benchmark suite for the `bench` CI job (D-TL-78 #4, D-TL-80 #2, DESIGN §5).
+"""Run the benchmark suite for the `bench` CI job (docs/PLAN.md D-TL-78 #4, D-TL-80 #2, D-TL-87 #2).
 
 Usage: python scripts/ci/run_bench.py WORKDIR [PYTEST_TARGET ...]
 
-1. Runs pytest once over the targets (default: the A-3 #7 near-cap bench) with
+1. Runs pytest once over the targets (default: the near-cap bench plus
+   the T-052/T-039 CLI benchmarks in tests/bench/test_benchmarks.py) with
    CD_BENCH=1 and CD_BENCH_REQUIRE=1, `-rs`, and a JUnit XML report.
-2. Fails if no test ran, or if any test was skipped (D-TL-78 #4).
-3. Re-run rule (D-TL-80 #2): a near-cap set is one parametrized case of
+   On non-PR baseline-capture runs the workflow sets CD_BENCH_RECORD_ONLY=1:
+   pytest is then deselected with `-k "not test_ac_n2_3_regression_gate"` so
+   the run records B10k/B500 artifacts without requiring a baseline of itself.
+2. Fails if no test ran, or if any test was skipped (docs/PLAN.md D-TL-78 #4).
+3. Re-run rule (docs/PLAN.md D-TL-80 #2): a near-cap set is one parametrized case of
    `test_a3_7_b10k_near_cap_discovery_stage_within_125pct[<set>]`, with
-   benchlib.RUNS timed runs against the near-cap ceiling in benchlib: 1.60x the
-   same-run empty-ignore baseline, capped by a 10 s absolute guard. When a set
+   benchlib.RUNS timed runs against the near-cap ceiling (D-TL-75 #3 as amended by
+   CON-93): 1.60x the same-run empty-ignore baseline, capped by a 10 s absolute guard. When a set
    fails and its only problem is exactly one run over that limit, that set alone is
    run once more, and every run of the re-run must pass. Any other failure, a set
    with more than one run over, or a re-run that fails (a set that fails twice) fails
-   the job. Errors are never re-run.
+   the job. Errors are never re-run. CLI benchmark failures (AC-N2.x) are never
+   re-run and fail the job directly.
 
 The limit and run count are the test's own; this script only reads the test's
 failure lines and the results JSON it writes to CD_BENCH_RESULTS. Standard library
@@ -32,9 +37,13 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_TARGETS = ("tests/bench/test_bench_near_cap.py",)
+DEFAULT_TARGETS = (
+    "tests/bench/test_bench_near_cap.py",
+    "tests/bench/test_benchmarks.py",
+)
 MARKERS = "timing and not network"  # -m replaces addopts' "not network", so restate it
 SET_TEST = "test_a3_7_b10k_near_cap_discovery_stage_within_125pct"
+REGRESSION_TEST = "test_ac_n2_3_regression_gate"
 SET_NAME_RE = re.compile(rf"^{SET_TEST}\[(?P<set>[A-Za-z0-9_-]+)\]$")
 # The near-cap test's problem lines (tests/bench/test_bench_near_cap.py).
 PROBLEM_RE = re.compile(r"^\s*run (?P<n>\d+): (?P<what>.*)$")
@@ -95,6 +104,10 @@ def run_pytest(targets: list[str], junit: Path, results: Path, env: dict[str, st
         "-rs",
         f"--junitxml={junit}",
     ]
+    if env.get("CD_BENCH_RECORD_ONLY") == "1":
+        # Non-PR runs produce the main-branch baseline artifacts; they cannot
+        # compare against the baseline they are still part of.
+        cmd.extend(["-k", f"not {REGRESSION_TEST}"])
     run_env = {**env, "CD_BENCH_RESULTS": str(results)}
     print("+ " + " ".join(cmd), flush=True)
     return subprocess.run(cmd, env=run_env, check=False).returncode
@@ -130,6 +143,19 @@ def print_results_table(label: str, results: Path) -> None:
         base_str = f"{base_med:.3f}" if isinstance(base_med, (int, float)) else "-"
         lim_str = f"{limit:.2f}" if isinstance(limit, (int, float)) else "-"
         print(f"  {set_name:<20} {med_str:>8} {base_str:>8} {lim_str:>7}  {runs}")
+
+
+def print_cli_summary(label: str, results: Path) -> None:
+    """Print the T-039 CLI benchmark medians written by benchlib.write_results."""
+    for profile in ("b10k", "b500"):
+        path = results / f"{profile}-bench-pr.json"
+        if not path.is_file():
+            continue
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        print(
+            f"bench: {profile} CLI ({label}): median_s={doc.get('median_s')} "
+            f"wall_s={doc.get('wall_s')} seed={doc.get('seed')}"
+        )
 
 
 def rerun_reason(case: Case, results: Path) -> str | None:
@@ -171,6 +197,7 @@ def main(argv: list[str]) -> int:
         print("bench: pytest wrote no JUnit report", file=sys.stderr)
         return 1
     print_results_table("run 1", results)
+    print_cli_summary("run 1", results)
     report = parse_junit(junit)
     failed: list[str] = []
     if report.tests == 0:

@@ -1,12 +1,14 @@
 """Shared benchmark helpers (T-052): repo provisioning, I-12 stats checks, N2.3 statistic.
 
-Method: TEST-STRATEGY.md §4. Budgets: DESIGN.md §5. Stats schema: INTERFACES.md I-12.
+Method: TEST-STRATEGY.md §4. Budgets and bench rulings: docs/PLAN.md
+("Restored bench budget rulings", CON-82). Stats schema: INTERFACES.md I-12.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -20,10 +22,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = REPO_ROOT / "tools" / "gen_bench_repo.py"
 BENCH_SEED = 20261112  # fixed; recorded with every result (TEST-STRATEGY §4)
 RUNS = 5  # TEST-STRATEGY §4: 5 runs, every one under the hard limit
-STAGE_TOLERANCE = 1.25  # DESIGN §5: fail if any stage exceeds 125% of its budget
+STAGE_TOLERANCE = 1.25  # docs/PLAN.md: fail if any stage exceeds 125% of its budget
 REGRESSION_LIMIT = 1.20  # AC-N2.3: more than 20% slower than main fails
 
-# I-12: names and order are fixed and map one-to-one to the DESIGN §5 rows.
+# I-12: names and order are fixed and map one-to-one to the docs/PLAN.md budget rows.
 STAGES = ("startup", "discover", "head-analyze", "base-analyze", "history", "report")
 # INTERFACES I-12: every counter is always present.
 SCAN_COUNT_KEYS = frozenset(
@@ -41,7 +43,7 @@ COUNT_KEYS = (
     frozenset({"files_parsed", "ast_nodes", "git_calls", "changed_files", "workers"})
     | SCAN_COUNT_KEYS
 )
-STAGE_BUDGET_S = {  # DESIGN §5 table
+STAGE_BUDGET_S = {  # docs/PLAN.md "Benchmark budgets in force" (CON-82)
     "b10k": {
         "startup": 2,
         "discover": 4,
@@ -59,7 +61,7 @@ STAGE_BUDGET_S = {  # DESIGN §5 table
         "report": 2,
     },
 }
-TOTAL_BUDGET_S = {"b10k": 45, "b500": 11}  # DESIGN §5 (informational)
+TOTAL_BUDGET_S = {"b10k": 45, "b500": 11}  # docs/PLAN.md budget rows (informational)
 HARD_LIMIT_S = {"b10k": 60.0, "b500": 15.0}  # AC-N2.1, AC-N2.2 (and AC-E.12 for b10k)
 
 
@@ -130,6 +132,61 @@ def regression_verdict(pr_runs: list[float], main_runs: list[float]) -> tuple[bo
     ratio = pr / base if base > 0 else float("inf")
     ok = ratio <= REGRESSION_LIMIT
     return ok, f"PR median {pr:.3f}s vs main median {base:.3f}s: {ratio:.3f}x (limit 1.20x)"
+
+
+BASELINE_SCHEMA = "conventiondrift-bench-baseline/1"
+
+
+class BaselineError(ValueError):
+    """The T-039 main-branch baseline is missing, not ready, or malformed."""
+
+
+def baseline_medians(doc: object, profile: str) -> list[float]:
+    """Return the >=5 positive main-run medians for `profile` from a baseline JSON doc.
+
+    Accepts the T-039 document written by scripts/ci/bench_baseline.py (schema
+    ``conventiondrift-bench-baseline/1``) and the original minimal hook shape
+    ``{"b10k": [5 main medians], "b500": [...]}``.
+    """
+    if not isinstance(doc, dict):
+        raise BaselineError("main-branch baseline is not a JSON object")
+    if doc.get("schema") == BASELINE_SCHEMA and doc.get("status") != "ready":
+        provenance = doc.get("provenance")
+        reason = provenance.get("reason") if isinstance(provenance, dict) else None
+        raise BaselineError(
+            f"main-branch baseline is not ready: {reason or doc.get('status') or 'no status'}"
+        )
+    raw = doc.get(profile)
+    if not isinstance(raw, list) or len(raw) < RUNS:
+        raise BaselineError(
+            f"baseline profile {profile!r} must hold at least {RUNS} main-run medians"
+        )
+    values: list[float] = []
+    for value in raw:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            or float(value) <= 0
+        ):
+            raise BaselineError(
+                f"baseline profile {profile!r} medians must be positive finite numbers"
+            )
+        values.append(float(value))
+    return values
+
+
+def load_baseline(path: Path, profile: str) -> list[float]:
+    """Read and validate a baseline file for `profile` (fail closed with BaselineError)."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BaselineError(f"cannot read main-branch baseline {path}: {exc}") from exc
+    try:
+        doc = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise BaselineError(f"main-branch baseline {path} is not valid JSON: {exc}") from exc
+    return baseline_medians(doc, profile)
 
 
 # ---------------------------------------------------------------------- repo provisioning
@@ -296,7 +353,13 @@ def probe_cli(workdir: Path) -> str | None:
 
 
 def write_results(profile: str, head_ref: str, manifest: dict, runs: list[Run]) -> None:
-    """Results for the T-039 regression job, with the seed and script hash (TEST-STRATEGY §4)."""
+    """Results for the T-039 regression job, with seed, script hash and benchmarked commit.
+
+    ``benchmarked_commit`` comes from ``CD_BENCH_COMMIT``, which the bench workflow sets to
+    ``git rev-parse HEAD`` after checkout. That is the commit actually measured: on the
+    schedule run the workflow's head_branch/head_sha are main while the checkout is
+    release/develop, so provenance must record the checkout separately from the run head.
+    """
     dest = os.environ.get("CD_BENCH_RESULTS")
     if not dest:
         return
@@ -306,6 +369,7 @@ def write_results(profile: str, head_ref: str, manifest: dict, runs: list[Run]) 
         "head_ref": head_ref,
         "seed": manifest["seed"],
         "script_sha256": manifest["script_sha256"],
+        "benchmarked_commit": os.environ.get("CD_BENCH_COMMIT", ""),
         "refs": manifest["composition"]["refs"],
         "wall_s": [round(r.wall_s, 3) for r in runs],
         "median_s": round(statistics.median(r.wall_s for r in runs), 3),
@@ -316,20 +380,20 @@ def write_results(profile: str, head_ref: str, manifest: dict, runs: list[Run]) 
     )
 
 
-# ------------------------------------------------------------- A-3 #7 near-cap discovery
-# DESIGN A-3 #7: "a repo near every cap finishes inside the B10k stage budget". DESIGN §5:
-# "Discovery and object reads (`cat-file --batch`) | 4 s" on B10k, and the benchmark job
-# "fails if any stage goes over 125% of its budget".
-# D-TL-75 (3) first read that as a flat wall clock (4 s x 125% = 5 s). That number measured
-# the host, not the code: discovery ran 5.44-6.21 s on a host whose same-run empty-ignore
-# baseline was 4.9 s (healthy hosts measure 2.8-3.6 s), while the ratio to that baseline
-# stayed 1.11-1.26, the healthy band. A flat ceiling therefore fails on host speed rather
-# than on superlinear behaviour, so the ceiling is a ratio against the same-run baseline
-# plus an absolute guard: a genuinely slow machine still fails instead of passing on a
-# flattering ratio. The measurement itself is unchanged, baseline and retry loop included.
+# ------------------------------------------------------------- near-cap discovery (CON-82)
+# docs/PLAN.md D-TL-75 (3): the near-cap case checks a repo near every cap against the
+# B10k discovery budget (4 s) and the 125% per-stage tolerance. D-TL-75 (3) first read
+# that as a flat wall clock (4 s x 125% = 5 s). That number measured the host, not the
+# code: discovery ran 5.44-6.21 s on a host whose same-run empty-ignore baseline was
+# 4.9 s (healthy hosts measure 2.8-3.6 s), while the ratio to that baseline stayed
+# 1.11-1.26, the healthy band. A flat ceiling therefore fails on host speed rather
+# than on superlinear behaviour, so the CON-93 amendment (PR #197; docs/PLAN.md) makes
+# the ceiling a ratio against the same-run baseline plus an absolute guard: a genuinely
+# slow machine still fails instead of passing on a flattering ratio. The measurement
+# itself is unchanged, baseline and retry loop included.
 # D-TL-73: only the stage time is asserted, never the match budget's internals.
 NEAR_CAP_RATIO_LIMIT = 1.60
-"""A-3 #7 ceiling: discovery may take at most 1.60x the same-run empty-ignore baseline."""
+"""docs/PLAN.md D-TL-75 (3) as amended by CON-93: at most 1.60x the same-run baseline."""
 NEAR_CAP_ABSOLUTE_GUARD_S = 10.0
 """The hard ceiling under the ratio: no host passes a discovery run slower than this."""
 
@@ -369,7 +433,8 @@ def discovery_ceiling_problem(run_seconds: float, baseline_median_s: float) -> s
     else:
         detail = (
             f"1.60x the same-run empty-ignore baseline of {baseline_median_s:.2f} s; "
-            "A-3 #7 allows 125% of the 4 s budget only on a host the baseline certifies"
+            "docs/PLAN.md D-TL-75 #3 allows 125% of the 4 s budget only on a host "
+            "the baseline certifies"
         )
     return f"discovery {run_seconds:.2f} s > {ceiling.limit_s:.2f} s ({detail})"
 
@@ -470,7 +535,7 @@ def write_near_cap_results(
         "limit_s": NEAR_CAP_ABSOLUTE_GUARD_S,
         "walk_entries": [r.stats.get("scan_walk_entries") for r in runs],
     }
-    if baseline:  # the same tree with both ignore files empty: recorded, not asserted
+    if baseline:  # the same tree with both ignore files empty sets the near-cap ceiling
         baseline_median = statistics.median(r.seconds for r in baseline)
         ceiling = discovery_ceiling(baseline_median)
         payload["baseline_no_patterns_s"] = [round(r.seconds, 3) for r in baseline]

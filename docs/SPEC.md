@@ -470,6 +470,7 @@ All F4 fixtures have full history (`fetch-depth: 0`) and ≥5 relevant sites unl
   - the job summary lists and counts all 500 (D-PM-05 #19)
   - annotations stop at GitHub's per-step cap, and the summary states how many findings were not annotated (AC-F6.13)
 - **AC-E.14** [REQ-9.11] (draft #11) **Given** `src/broken.py` with a syntax error plus valid files, **then** `src/broken.py` is listed under "Skipped files" in the summary, the other files are analyzed, and the step succeeds in every `fail-on` mode unless a verdict-based failure applies.
+  - **CON-83 contract note (compare mode):** "Skipped files" describes the analyzed head tree only. A file that could not be parsed only on the base (syntax error, parser cap exceeded, or undecodable bytes, whether skipped during discovery or analysis) is not added to that list: `SkippedFile` has no side field (I-11), so a base-only path would read as a file skipped in the analyzed tree. When base analysis skipped such a file that the head report does not already list, the summary and `--format text` add a note naming the base-side path(s) in UTF-8 byte order and saying before counts may be incomplete. Head-side skip reporting is unchanged.
 - **AC-E.15** [REQ-9.12] **Given** a Python file encoded in Latin-1 without an encoding declaration and containing bytes invalid in UTF-8, and an instruction file in UTF-16 with a byte-order mark, **then** both are skipped and listed with the reason "not decodable", and the run succeeds. A UTF-16 file without a byte-order mark contains NUL bytes and may be listed as binary instead (AC-E.16). A UTF-8 byte-order mark is allowed and ignored (SC-2.48). A Python file with a valid PEP 263 encoding declaration is analyzed.
 - **AC-E.16** [REQ-9.12] **Given** a binary file named `AGENTS.md` (containing NUL bytes) and a binary file named `x.py`, **then** both are skipped and listed as binary, and the run succeeds.
 - **AC-E.17** [REQ-9.13] Rule text with Markdown, HTML or `@mentions`: see AC-N3.10.
@@ -505,7 +506,7 @@ The criteria are in §5 (N1–N5). The numbers below are copied from the brief a
 | Accuracy | Stale precision ≥95% on the evaluation set (≥30 real repos + synthetic fixtures); Stale recall ≥70% on synthetic fixtures; published with method | AC-N1.1–N1.5 |
 | Performance | <60 s on a 10,000-file repo; <15 s on a 500-file repo; benchmarks in CI; >20% slowdown fails the build | AC-N2.1–N2.3 |
 | Security | See §9 | AC-N3.1–N3.12 |
-| Reliability | Deterministic; internal errors reported and exit 3 under every `fail-on`, including `none` (CON-78); findings never fail the PR with `fail-on: none` | AC-N4.1–N4.2 |
+| Reliability | Deterministic; internal errors reported and exit 3 under every `fail-on`, including `none` (CON-78; the Action always does, the CLI does by default, and a CLI run with `fail-on: none` can restore exit 0 with `--allow-internal-errors`); findings never fail the PR with `fail-on: none` | AC-N4.1–N4.2 |
 | Compatibility | See §6.1 | AC-N5.1–N5.2 |
 
 ### 6.1 Supported platforms
@@ -611,7 +612,7 @@ The exact flags and exit codes go in INTERFACES.md.
 | REQ-7.6.7 | Job summary full report | AC-F6.9 |
 | REQ-7.6.8 | SARIF 2.1.0 valid and uploadable | AC-F6.10, AC-F6.11 |
 | REQ-7.6.9 | CLI readable report; `--format json`, `--format sarif` | AC-F6.12 |
-| REQ-7.7.1 | `fail-on: none` default, never fails on findings; an internal error exits 3 (CON-78) | AC-F7.1, AC-F7.4 |
+| REQ-7.7.1 | `fail-on: none` default, never fails on findings; an internal error exits 3 (CON-78; the Action always does, the CLI does by default, and a CLI run can restore exit 0 with `--allow-internal-errors`) | AC-F7.1, AC-F7.4 |
 | REQ-7.7.2 | `fail-on: new-stale` | AC-F7.2, AC-F9.15 |
 | REQ-7.7.3 | `fail-on: any-stale` | AC-F7.3 |
 | REQ-7.8.1 | `suggest-precedence` prints sentence, attribution, placement | AC-F8.1 |
@@ -648,7 +649,7 @@ The exact flags and exit codes go in INTERFACES.md.
 | REQ-8.3.11 | Dependencies pinned; third-party actions pinned to SHAs | AC-N3.11 |
 | REQ-8.3.12 | Signed releases with build provenance | AC-N3.12 |
 | REQ-8.4.1 | Same input → same output | AC-N4.1, AC-F2.2 |
-| REQ-8.4.2 | Internal error reported and exits 3 under every `fail-on`, including `none` (CON-78); findings never fail the PR with `fail-on: none` | AC-N4.2, AC-F7.4, AC-N3.15 |
+| REQ-8.4.2 | Internal error reported and exits 3 under every `fail-on`, including `none` (CON-78; the Action always does, the CLI does by default, and a CLI run with `fail-on: none` can restore exit 0 with `--allow-internal-errors`); findings never fail the PR with `fail-on: none` | AC-N4.2, AC-F7.4, AC-N3.15 |
 | REQ-8.5.1 | Action runs on GitHub-hosted Linux runners | AC-N5.1 |
 | REQ-8.5.2 | CLI on supported Python versions, Linux/macOS/Windows | AC-N5.2 |
 | REQ-9.1 | No instruction file | AC-E.1 |

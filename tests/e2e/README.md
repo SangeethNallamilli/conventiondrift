@@ -1,15 +1,19 @@
 # Set T live sandbox drivers (T-054 / CON-56)
 
-**Current status (truthful, 2026-12-16):** T-038/CON-28 is **not provisioned**. The opt-in
-workflow `.github/workflows/e2e-sandbox.yml` exists in the tree but has **never been executed
-against a real sandbox**. All 29 live tests are **skip-guarded** offline with
-`Set T sandbox not configured; CON-28/T-038`, and the default CI workflow still ignores
-`tests/e2e` completely. No live-pass claim is made. Two product gaps exposed by these
-drivers remain open outside them: **CON-104** (AC-N3.5 requires a refusal message naming
-`pull_request_target` on stderr while outputs and summary stay empty; the product exits
-silently today) and **CON-105** (AC-N3.10 requires the job summary to show the causing path
-verbatim alongside the rule; the product summary omits the path today). The drivers keep the
-full AC assertions and will fail live until those product fixes land.
+**Current status (truthful, 2026-12-17):** T-038/CON-28 is **provisioned**, and the opt-in
+workflow `.github/workflows/e2e-sandbox.yml` executed successfully against the live sandbox
+on `main` at `6bc2a24` (official run `49951271027`, `workflow_dispatch`,
+2026-12-17T01:31-01:56Z): **29/29 passed**, 0 skipped, 0 failed, 0 errored, with JUnit
+artifact `e2e-sandbox-junit` (`junit-e2e-sandbox.xml`). All 29 live tests remain
+**skip-guarded** offline with `Set T sandbox not configured; CON-28/T-038` when live
+configuration is absent; default CI still ignores `tests/e2e`, and local live runs set
+`CD_E2E_REQUIRE_LIVE=1` so missing configuration fails instead of skipping. **CON-104**,
+**CON-105** and **CON-106** are fixed and live-verified in that run: the `pull_request_target`
+refusal names `pull_request_target` and "not supported" on stderr with exit 4 and zero
+writes; the summary shows the escaped hostile rule and causing path verbatim; and Appendix A
+passes GitHub's automatic `GITHUB_TOKEN` with no configured secrets. The drivers keep the
+full AC assertions. Fixtures were cleaned up after the run; setup facts and evidence are in
+`docs/RELEASE-LOG.md`.
 
 ## What each driver covers
 
@@ -23,6 +27,14 @@ full AC assertions and will fail live until those product fixes land.
 | `test_sandbox_bot.py` | 2 | AC-E.24 App-bot write-token PR; Dependabot read-only PR with summary and SARIF finding |
 | `test_sandbox_matrix.py` | 1 | AC-N5.1 four-runner matrix with byte-identical `report.json` and comment body |
 | **Total** | **29** | Every test is marked `e2e_live` |
+
+The same AC-F5.1 four-runner matrix (ubuntu-latest, ubuntu-24.04, ubuntu-26.04, ubuntu-22.04)
+also runs in the required CI workflow as `action-runner-matrix` plus
+`action-runner-matrix-verify` (T-035/CON-52): the shim selects Python with no setup-python
+step or download, the Action entry runs the canonical F5.1 fixture against an in-process fake
+GitHub API, and the verifier requires byte-identical `report.json` and comment body across the
+four runners. That job needs no sandbox secrets; this live driver remains the full sandbox
+proof.
 
 **AC-N3.5 fixture privacy:** `test_ac_n3_5_prt_workflow_refused` creates its fresh fixture
 repository with `private=True` (all other fresh fixture repos stay public). Since 2026-12-02
@@ -150,5 +162,6 @@ an explicit reason instead of skipping. Without it, the same resource gaps skip 
   JUnit check messages report total/passed/skipped/failed/error counts and require exactly
   29 passing testcases. Missing JUnit XML (for example after a preflight failure) also fails
   the check.
-- **Never live-verified:** the workflow and its contract tests are offline until T-038
-  exists; see `tests/unit/test_e2e_slice4.py` for the checked contract.
+- **Live evidence:** official run `49951271027` on `main` at `6bc2a24` passed 29/29 with
+  JUnit artifact `e2e-sandbox-junit`; setup facts and cleanup are recorded in
+  `docs/RELEASE-LOG.md`. See `tests/unit/test_e2e_slice4.py` for the checked contract.

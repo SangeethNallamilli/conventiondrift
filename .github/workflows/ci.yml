@@ -8,11 +8,12 @@ on:
   push:
     branches: [main, release/develop]
   schedule:
-    # The nightly full matrix now runs on the nightly promotion PR
-    # (nightly-promote.yml dispatches this workflow on nightly/promote at
-    # 07:00 UTC = 02:00 EST / 03:00 EDT); this workflow keeps only the
-    # weekly mutation schedule.
-    # Weekly mutation run (owner decision 2026-11-13): Mondays 07:41 UTC.
+    # The nightly full matrix runs on the nightly promotion PR; the
+    # nightly-promote.yml header is the source of truth for that schedule
+    # (09:00 UTC = 04:00 EST / 05:00 EDT; its counted `ci` run is fired by
+    # the standing DevOps close/reopen or a real push, never by a dispatch
+    # from this workflow). This workflow's own cron below keeps only the
+    # weekly mutation schedule (owner decision 2026-11-13): Mondays 07:41 UTC.
     # Only the mutation job keys on this cron; see its `if:`.
     - cron: '41 7 * * 1'
   workflow_dispatch:
@@ -35,10 +36,13 @@ env:
   UV_VERSION: "0.13.7"
 
 jobs:
+  # CON-95: fast-stage jobs keep a 15-minute job cap so a slow runner setup or
+  # dependency download cannot hit a 5-minute job timeout and cancel the push run;
+  # the 300 s budget itself is enforced on budgeted work steps only by fast-stage-budget.
   pin-lint:
     name: pin-lint
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -50,14 +54,8 @@ jobs:
           python-version: "3.11"
       - name: Lint action pins and forbidden triggers
         run: python3 scripts/ci/check_action_pins.py
-      - name: Lint the workflow files with actionlint
-        # Workflows with no pull_request trigger (nightly-promote.yml,
-        # nightly-property.yml) are never started by a PR, so a schema error in
-        # them stays invisible until the default branch runs them and they fail
-        # with zero jobs (PR #171: a workflow-level env used runner.temp, which
-        # is not an allowed context there). actionlint validates the files
-        # statically, offline, and this job runs on pull_request, so it gates
-        # that class of error before it can land.
+      - name: Download checksum-pinned actionlint
+        # CON-95: this is a tool download, excluded from the fast-stage work budget.
         env:
           ACTIONLINT_VERSION: "1.7.12"
           # sha256 of actionlint_1.7.12_linux_amd64.tar.gz from the release's
@@ -65,14 +63,41 @@ jobs:
           ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
         run: |
           url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL "${url}" -o "${RUNNER_TEMP}/actionlint.tar.gz"
+          curl -fsSL --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 2 "${url}" -o "${RUNNER_TEMP}/actionlint.tar.gz"
           echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/actionlint.tar.gz" | sha256sum -c -
           tar -xzf "${RUNNER_TEMP}/actionlint.tar.gz" -C "${RUNNER_TEMP}" actionlint
           "${RUNNER_TEMP}/actionlint" -version
-          # -shellcheck= : actionlint otherwise asks shellcheck to lint the
-          # run: blocks, and shellcheck is not installed here. The yaml and
-          # expression checks are what catch this class of error.
-          "${RUNNER_TEMP}/actionlint" -shellcheck= .github/workflows/*.yml
+      - name: Install checksum-pinned shellcheck
+        # CON-103: actionlint lints every workflow run: block only when
+        # shellcheck is available on PATH. The hash is of the official release
+        # tarball, measured from the asset at the pinned version.
+        env:
+          SHELLCHECK_VERSION: "0.12.0"
+          # sha256 of shellcheck-v0.12.0.linux.x86_64.tar.gz from the release asset.
+          SHELLCHECK_SHA256: "11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e"
+        run: |
+          url="https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.gz"
+          curl -fsSL --connect-timeout 20 --max-time 180 --retry 3 --retry-delay 2 "${url}" -o "${RUNNER_TEMP}/shellcheck.tar.gz"
+          echo "${SHELLCHECK_SHA256}  ${RUNNER_TEMP}/shellcheck.tar.gz" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/shellcheck.tar.gz" -C "${RUNNER_TEMP}"
+          shellcheck_dir="${RUNNER_TEMP}/shellcheck-v${SHELLCHECK_VERSION}"
+          "${shellcheck_dir}/shellcheck" --version
+          echo "${shellcheck_dir}" >> "${GITHUB_PATH}"
+      - name: Lint the workflow files with actionlint
+        # Workflows with no pull_request trigger (nightly-promote.yml,
+        # nightly-property.yml) are never started by a PR, so a schema error in
+        # them stays invisible until the default branch runs them and they fail
+        # with zero jobs (PR #171: a workflow-level env used runner.temp, which
+        # is not an allowed context there). actionlint validates the files
+        # statically, offline, and this job runs on pull_request, so it gates
+        # that class of error before it can land. CON-103: shellcheck is
+        # installed above, so actionlint also lints every run: block.
+        run: |
+          # CON-103: lint both workflow extensions; nullglob keeps a missing
+          # extension from becoming a literal path argument.
+          shopt -s nullglob
+          workflows=(.github/workflows/*.yml .github/workflows/*.yaml)
+          "${RUNNER_TEMP}/actionlint" "${workflows[@]}"
 
   dco:
     # Runs on pull_request, on workflow_dispatch when the ref is not
@@ -84,7 +109,7 @@ jobs:
     name: dco
     if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') || (github.event_name == 'push' && github.ref == 'refs/heads/release/develop')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -123,26 +148,28 @@ jobs:
           PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
           git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main refs/heads/release/develop:refs/remotes/origin/release/develop
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            printf '%s\n' "DCO_BASE_SHA=${PR_BASE_SHA}" >> "$GITHUB_ENV"
-            printf '%s\n' "DCO_HEAD_SHA=${PR_HEAD_SHA}" >> "$GITHUB_ENV"
-            printf '%s\n' "DCO_EXCLUDE_REFS=origin/main origin/release/develop" >> "$GITHUB_ENV"
-          else
-            base="${PUSH_BEFORE_SHA}"
-            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
-              # Not a push (workflow_dispatch): fall back to the merge base and exclude
-              # release/develop too, so the branch's own older history needs no trailer.
-              base="$(git merge-base origin/main HEAD)"
-              printf '%s\n' "DCO_EXCLUDE_REFS=origin/main origin/release/develop" >> "$GITHUB_ENV"
+          {
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              printf '%s\n' "DCO_BASE_SHA=${PR_BASE_SHA}"
+              printf '%s\n' "DCO_HEAD_SHA=${PR_HEAD_SHA}"
+              printf '%s\n' "DCO_EXCLUDE_REFS=origin/main origin/release/develop"
             else
-              # A push: release/develop is the pushed head, so excluding it would leave
-              # nothing to check. Only main is excluded; the range is this push's commits.
-              printf '%s\n' "DCO_EXCLUDE_REFS=origin/main" >> "$GITHUB_ENV"
+              base="${PUSH_BEFORE_SHA}"
+              if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+                # Not a push (workflow_dispatch): fall back to the merge base and exclude
+                # release/develop too, so the branch's own older history needs no trailer.
+                base="$(git merge-base origin/main HEAD)"
+                printf '%s\n' "DCO_EXCLUDE_REFS=origin/main origin/release/develop"
+              else
+                # A push: release/develop is the pushed head, so excluding it would leave
+                # nothing to check. Only main is excluded; the range is this push's commits.
+                printf '%s\n' "DCO_EXCLUDE_REFS=origin/main"
+              fi
+              head="$(git rev-parse HEAD)"
+              printf '%s\n' "DCO_BASE_SHA=${base}"
+              printf '%s\n' "DCO_HEAD_SHA=${head}"
             fi
-            head="$(git rev-parse HEAD)"
-            printf '%s\n' "DCO_BASE_SHA=${base}" >> "$GITHUB_ENV"
-            printf '%s\n' "DCO_HEAD_SHA=${head}" >> "$GITHUB_ENV"
-          fi
+          } >> "$GITHUB_ENV"
       - name: Check Signed-off-by on each commit in the range
         # EVENT_NAME lets check_dco.py apply its narrow GitHub-squash
         # exemption on the push path only (PRs into release/develop land
@@ -157,7 +184,7 @@ jobs:
   lockfile:
     name: lockfile
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -179,7 +206,7 @@ jobs:
     name: lint
     needs: [lockfile]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -193,6 +220,8 @@ jobs:
         run: |
           python3 scripts/ci/install_pinned_pip.py
           python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt -r requirements/dev.txt
+      - name: Install the package for test collection
+        run: python -m pip install --no-deps --no-build-isolation -e .
       - name: Confirm no PyPI PyYAML in this environment
         run: python3 scripts/ci/check_no_pypi_yaml.py
       - name: ruff format --check
@@ -201,8 +230,6 @@ jobs:
         run: ruff check src scripts/ci entry
         # ruff excludes src/conventiondrift/_vendor/, so S506 (unsafe YAML loaders)
         # covers only our own code, not the vendored tree.
-      - name: Install the package for test collection
-        run: python -m pip install --no-deps --no-build-isolation -e .
       - name: Check the CI shard manifest covers every test exactly once
         run: python scripts/ci/check_test_manifest.py --check
 
@@ -210,7 +237,7 @@ jobs:
     name: types
     needs: [lockfile]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -292,7 +319,7 @@ jobs:
           python -m venv .venv
           uv pip install --python .venv/Scripts/python.exe --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt -r requirements/dev.txt
           uv pip install --python .venv/Scripts/python.exe --no-deps --no-build-isolation -e .
-          echo "$(cygpath -w "${PWD}/.venv/Scripts")" >> "$GITHUB_PATH"
+          cygpath -w "${PWD}/.venv/Scripts" >> "$GITHUB_PATH"
           .venv/Scripts/conventiondrift --version
       - name: Install hashed locks with uv
         if: runner.os != 'Windows'
@@ -351,6 +378,12 @@ jobs:
               )
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "serial-${{ matrix.key }}-${{ matrix.python-version }}" \
+            --groups timing coverage-free traced-all \
+            --out "${RUNNER_TEMP}/collect-serial-${{ matrix.key }}-${{ matrix.python-version }}.json"
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
@@ -362,7 +395,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing
-          path: ${{ runner.temp }}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing.xml
+          path: |
+            ${{ runner.temp }}/junit-serial-${{ matrix.key }}-${{ matrix.python-version }}-timing.xml
+            ${{ runner.temp }}/collect-serial-${{ matrix.key }}-${{ matrix.python-version }}.json
           if-no-files-found: error
       - name: pytest with coverage (offline paths, fixed seed)
         env:
@@ -475,6 +510,12 @@ jobs:
               )
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "serial-macos-${{ matrix.python-version }}" \
+            --groups timing coverage-free traced-all \
+            --out "${RUNNER_TEMP}/collect-serial-macos-${{ matrix.python-version }}.json"
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
@@ -486,7 +527,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-serial-macos-${{ matrix.python-version }}-timing
-          path: ${{ runner.temp }}/junit-serial-macos-${{ matrix.python-version }}-timing.xml
+          path: |
+            ${{ runner.temp }}/junit-serial-macos-${{ matrix.python-version }}-timing.xml
+            ${{ runner.temp }}/collect-serial-macos-${{ matrix.python-version }}.json
           if-no-files-found: error
       - name: pytest with coverage (offline paths, fixed seed)
         env:
@@ -554,7 +597,7 @@ jobs:
           python -m venv .venv
           uv pip install --python .venv/Scripts/python.exe --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt -r requirements/dev.txt
           uv pip install --python .venv/Scripts/python.exe --no-deps --no-build-isolation -e .
-          echo "$(cygpath -w "${PWD}/.venv/Scripts")" >> "$GITHUB_PATH"
+          cygpath -w "${PWD}/.venv/Scripts" >> "$GITHUB_PATH"
           .venv/Scripts/conventiondrift --version
       - &pr_unix_install
         name: Install hashed locks and the package (Unix)
@@ -611,6 +654,11 @@ jobs:
               )
           print("TEMP:", os.environ.get("RUNNER_TEMP"))
           PY
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "${{ matrix.key }}" --groups timing \
+            --out "${RUNNER_TEMP}/collect-${{ matrix.key }}-timing.json"
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
@@ -622,7 +670,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-${{ matrix.key }}-timing
-          path: ${{ runner.temp }}/junit-${{ matrix.key }}-timing.xml
+          path: |
+            ${{ runner.temp }}/junit-${{ matrix.key }}-timing.xml
+            ${{ runner.temp }}/collect-${{ matrix.key }}-timing.json
           if-no-files-found: error
 
   test-macos-timing:
@@ -643,6 +693,11 @@ jobs:
       - *pr_unix_install
       - *pr_no_pypi
       - *pr_hardware
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg macos --groups timing \
+            --out "${RUNNER_TEMP}/collect-macos-timing.json"
       - name: pytest timing-marked tests without coverage (D-TL-59b)
         run: |
           unset COVERAGE_PROCESS_START
@@ -654,7 +709,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-macos-timing
-          path: ${{ runner.temp }}/junit-macos-timing.xml
+          path: |
+            ${{ runner.temp }}/junit-macos-timing.xml
+            ${{ runner.temp }}/collect-macos-timing.json
           if-no-files-found: error
 
   test-untraced:
@@ -683,11 +740,26 @@ jobs:
       - *pr_unix_install
       - *pr_no_pypi
       - *pr_hardware
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "${{ matrix.key }}" --groups coverage-free \
+            --out "${RUNNER_TEMP}/collect-${{ matrix.key }}-untraced.json"
       - name: pytest coverage-free files without coverage
         run: |
           unset COVERAGE_PROCESS_START
-          files=$(python scripts/ci/check_test_manifest.py --paths --group coverage-free)
-          python -m pytest $files --ignore=tests/e2e -m "not network and not timing" -rs \
+          # Assign first so a failing manifest exits nonzero under set -e.
+          files="$(python scripts/ci/check_test_manifest.py --paths --group coverage-free)"
+          if [ -z "${files}" ]; then
+            echo "::error::check_test_manifest.py returned no coverage-free files" >&2
+            exit 1
+          fi
+          # Split the space-separated paths without pathname expansion (POSIX-safe).
+          set -f
+          # shellcheck disable=SC2086 # manifest prints space-separated test paths
+          set -- ${files}
+          set +f
+          python -m pytest "$@" --ignore=tests/e2e -m "not network and not timing" -rs \
             --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 \
             --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-untraced.xml"
       - name: Upload JUnit XML
@@ -695,7 +767,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-${{ matrix.key }}-untraced
-          path: ${{ runner.temp }}/junit-${{ matrix.key }}-untraced.xml
+          path: |
+            ${{ runner.temp }}/junit-${{ matrix.key }}-untraced.xml
+            ${{ runner.temp }}/collect-${{ matrix.key }}-untraced.json
           if-no-files-found: error
 
   test-traced:
@@ -726,6 +800,11 @@ jobs:
       - *pr_unix_install
       - *pr_no_pypi
       - *pr_hardware
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "${{ matrix.key }}" --groups "traced-${{ matrix.group }}" \
+            --out "${RUNNER_TEMP}/collect-${{ matrix.key }}-traced-${{ matrix.group }}.json"
       - name: pytest with coverage (one fixed file group)
         env:
           CD_TEAM_DOCS: ${{ github.workspace }}/docs
@@ -735,8 +814,18 @@ jobs:
           # Tag the parallel data with this shard's group so the gate can prove that this
           # group, not a sibling, delivered its payload: .coverage.<group>.<host>.<pid>.<random>.
           export COVERAGE_FILE=".coverage.${{ matrix.group }}"
-          files=$(python scripts/ci/check_test_manifest.py --paths --group "traced-${{ matrix.group }}")
-          python -m coverage run --parallel-mode -m pytest $files --ignore=tests/e2e -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml"
+          # Assign first so a failing manifest exits nonzero under set -e.
+          files="$(python scripts/ci/check_test_manifest.py --paths --group "traced-${{ matrix.group }}")"
+          if [ -z "${files}" ]; then
+            echo "::error::check_test_manifest.py returned no traced-${{ matrix.group }} files" >&2
+            exit 1
+          fi
+          # Split the space-separated paths without pathname expansion (POSIX-safe).
+          set -f
+          # shellcheck disable=SC2086 # manifest prints space-separated test paths
+          set -- ${files}
+          set +f
+          python -m coverage run --parallel-mode -m pytest "$@" --ignore=tests/e2e -m "not network and not timing" -rs -W "error::pytest.PytestUnraisableExceptionWarning" --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml"
           python - <<'PY'
           import json, pathlib
           pathlib.Path("coverage-shard-${{ matrix.group }}.json").write_text(
@@ -758,7 +847,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: junit-${{ matrix.key }}-traced-${{ matrix.group }}
-          path: ${{ runner.temp }}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml
+          path: |
+            ${{ runner.temp }}/junit-${{ matrix.key }}-traced-${{ matrix.group }}.xml
+            ${{ runner.temp }}/collect-${{ matrix.key }}-traced-${{ matrix.group }}.json
           if-no-files-found: error
 
   coverage-gate:
@@ -846,7 +937,7 @@ jobs:
     name: build
     needs: [lockfile]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -867,7 +958,7 @@ jobs:
     name: vendor-network
     needs: [lockfile]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -893,7 +984,7 @@ jobs:
   secret-scan:
     name: secret-scan
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -905,13 +996,16 @@ jobs:
         with:
           # run_gitleaks.py extracts with tarfile filter='data' (PEP 706, 3.12+)
           python-version: "3.12"
-      - name: Run checksum-pinned gitleaks
-        run: python3 scripts/ci/run_gitleaks.py
+      - name: Download checksum-pinned gitleaks
+        # CON-95: the tool download is excluded from the fast-stage work budget.
+        run: python3 scripts/ci/run_gitleaks.py --download-only "${RUNNER_TEMP}/gitleaks-bin"
+      - name: Scan the repository with gitleaks
+        run: python3 scripts/ci/run_gitleaks.py --binary "${RUNNER_TEMP}/gitleaks-bin/gitleaks"
 
   dependency-scan:
     name: dependency-scan
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -984,16 +1078,42 @@ jobs:
       - name: Install the package (no deps, no build isolation)
         run: python -m pip install --no-deps --no-build-isolation -e .
       - *pr_hardware
+      - name: Record manifest collection counts for the skip ledger
+        run: |
+          python scripts/ci/check_test_manifest.py --collect \
+            --leg "${{ github.event_name == 'pull_request' && 'git-minimum' || 'git-minimum-all' }}" \
+            --groups "git-${{ matrix.half }}" \
+            --out "${RUNNER_TEMP}/collect-git-minimum-${{ matrix.half }}.json"
       - name: pytest against the minimum Git (one fixed half)
         run: |
-          files=$(python scripts/ci/check_test_manifest.py --paths --group "git-${{ matrix.half }}")
-          python -m pytest $files --ignore=tests/e2e --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-git-minimum-${{ matrix.half }}.xml"
+          # This container job runs under POSIX /bin/sh; keep the split POSIX-safe.
+          # Assign first so a failing manifest exits nonzero under set -e.
+          files="$(python scripts/ci/check_test_manifest.py --paths --group "git-${{ matrix.half }}")"
+          if [ -z "${files}" ]; then
+            echo "::error::check_test_manifest.py returned no git-${{ matrix.half }} files" >&2
+            exit 1
+          fi
+          set -f
+          # shellcheck disable=SC2086 # manifest prints space-separated test paths
+          set -- ${files}
+          set +f
+          python -m pytest "$@" --ignore=tests/e2e --hypothesis-seed="${HYPOTHESIS_SEED}" --durations=50 --junitxml="${RUNNER_TEMP}/junit-git-minimum-${{ matrix.half }}.xml"
       - name: Upload JUnit XML
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          # Keep the container job's upload paths as two separate single-path artifacts:
+          # upload-artifact v7 mis-roots a multiline path list here (least common ancestor
+          # "/"), nesting the JUnit XML and dropping the collect JSON.
           name: junit-git-minimum-${{ matrix.half }}
           path: ${{ runner.temp }}/junit-git-minimum-${{ matrix.half }}.xml
+          if-no-files-found: error
+      - name: Upload manifest collection counts for the skip ledger
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-git-minimum-${{ matrix.half }}-collect
+          path: ${{ runner.temp }}/collect-git-minimum-${{ matrix.half }}.json
           if-no-files-found: error
 
 
@@ -1059,7 +1179,7 @@ jobs:
     name: action-e2e (${{ matrix.os }})
     needs: [lockfile]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
+    timeout-minutes: 15
     # The two writing steps below need to create a PR comment and upload a SARIF report.
     # GitHub cannot scope permissions per step, so the whole job carries them on every
     # event it runs on. That is bounded: the two writing steps are pull_request-only AND
@@ -1575,17 +1695,103 @@ jobs:
           ASSERT
 
 
+  action-runner-matrix:
+    # T-035 / CON-52, AC-N5.1: prove the Action shim on every supported Linux runner image
+    # (SPEC §6.1) and run the AC-F5.1 fixture through the Action entry on each one.
+    #
+    # There is deliberately NO actions/setup-python step (and no pip/uv install) in this
+    # job: the first Python it uses is the interpreter printed by entry/pick-python.sh from
+    # the runner's existing tool cache or PATH, which proves the shim finds Python 3.11+
+    # with no download on all four images. The harness runs with that isolated interpreter
+    # (`-I`), reuses the canonical fixture builder and the testkit's in-process fake GitHub
+    # API, and makes no network or GitHub write; the job needs only contents: read.
+    name: action-runner-matrix (${{ matrix.runner }})
+    needs: [lockfile]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04, ubuntu-26.04, ubuntu-22.04]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Python with the Action shim (no setup action, no download)
+        id: shim
+        run: |
+          set -euo pipefail
+          python_path="$(bash entry/pick-python.sh)"
+          case "${python_path}" in
+            /*) ;;
+            *) echo "::error::picker returned a non-absolute path: ${python_path}"; exit 1 ;;
+          esac
+          "${python_path}" -I -c 'import sys; raise SystemExit(0 if sys.version_info[:2] >= (3, 11) else 1)'
+          version="$("${python_path}" -I -c 'import platform; print(platform.python_version())')"
+          echo "python_path=${python_path}" >> "$GITHUB_OUTPUT"
+          echo "ok: shim selected ${python_path} (Python ${version}) with no setup-python step"
+      - name: Run AC-F5.1 through the Action entry with the shim-selected Python
+        env:
+          SELECTED_PYTHON: ${{ steps.shim.outputs.python_path }}
+          MATRIX_RUNNER: ${{ matrix.runner }}
+        run: |
+          set -euo pipefail
+          "${SELECTED_PYTHON}" -I scripts/ci/run_action_runner_matrix.py \
+            --runner "${MATRIX_RUNNER}" \
+            --out-dir "${RUNNER_TEMP}/runner-matrix"
+      - name: Upload the runner's JSON report and comment body
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runner-matrix-${{ matrix.runner }}
+          path: ${{ runner.temp }}/runner-matrix/
+          if-no-files-found: error
+
+
+  action-runner-matrix-verify:
+    # T-035 / CON-52: the four legs upload report.json and comment.md; this job fails unless
+    # every runner produced the expected AC-F5.1 result and all four JSON reports and all
+    # four comment bodies are byte-identical (AC-N5.1).
+    name: action-runner-matrix-verify
+    needs: [action-runner-matrix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the four runner artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: runner-matrix-*
+          path: ${{ runner.temp }}/runner-matrix-artifacts
+          merge-multiple: false
+      - name: Require byte-identical AC-F5.1 JSON reports and comment bodies
+        run: |
+          python3 scripts/ci/check_runner_matrix.py \
+            --dir "$RUNNER_TEMP/runner-matrix-artifacts" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+
   fast-stage-budget:
     name: fast-stage-budget
     # CON-16: the fast stage is the first signal a PR gets.
     # GATES.md merge gate 5: the fast CI stage finishes in under 5 minutes.
-    # The budget covers both readings of that gate: every fast job's own wall-clock
-    # (started_at..completed_at, so queue time is excluded) and the stage span
-    # (max completed_at - min started_at) - the jobs run in parallel, so the stage
-    # finishing means the last one finishing. Slow lanes (test, test-macos,
+    # CON-95: the 300 s budget measures budgeted work steps only, using their
+    # started_at..completed_at timestamps from the jobs payload. Runner setup,
+    # tool/binary downloads and dependency installs are excluded (slow downloads
+    # may not fail the budget); fast jobs keep a 15-minute job cap for headroom.
+    # Per job: sum of budgeted step durations; stage span: wall-clock union of
+    # budgeted step intervals across the fast jobs. Slow lanes (test, test-macos,
     # git-minimum) are deliberately outside this budget.
     if: always() && !cancelled()
-    needs: [pin-lint, lockfile, lint, types, build, vendor-network, secret-scan, dependency-scan, dco, action-e2e]
+    needs: [pin-lint, lockfile, lint, types, build, vendor-network, secret-scan, dependency-scan, dco, action-e2e, action-runner-matrix, action-runner-matrix-verify]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1655,6 +1861,10 @@ jobs:
       # T-030: the e2e runs our own Action through `uses: ./` on a real runner (ubuntu and
       # windows) and fails the aggregate on a broken Action wiring or an AC-N3.5 regression.
       - action-e2e
+      # T-035: the runner matrix proves the shim finds Python >=3.11 with no download on
+      # all four supported Ubuntu images and AC-F5.1 is byte-identical across them.
+      - action-runner-matrix
+      - action-runner-matrix-verify
       # CON-16: the fast stage must stay under 5 minutes per job; no allowance here.
       - fast-stage-budget
       # CON-16 / GATES.md merge gate 6: SPEC ACs stay mapped to tests; no allowance here.

@@ -38,10 +38,11 @@ from conventiondrift.model import (
 )
 from conventiondrift.pipeline.args import ParsedArgs
 from conventiondrift.pipeline.assemble import Assembled
-from conventiondrift.pipeline.runner import _report_skipped
+from conventiondrift.pipeline.runner import _base_skipped_note, _report_skipped
 from conventiondrift.render.context import RenderContext
 from conventiondrift.render.strings import PRT_BODY
 from conventiondrift.render.summary import render_summary
+from conventiondrift.render.text import render_text
 from conventiondrift.rules.mapping import RuleExtractor
 
 SHA_BASE = "a" * 40
@@ -145,6 +146,7 @@ class HistoryDouble:
         sites: Mapping[Side, Mapping[str, frozenset[int]]],
         *,
         tips: Mapping[Side, str] = {},
+        scan_mode: bool = False,
         scan_files: Sequence[PyFile] = (),
         scan_tracked: Mapping[str, TrackedState] = {},
         max_file_bytes: int | None = None,
@@ -495,9 +497,56 @@ class BrokenHeadGit(TwoRevGit):
         self.files[SHA_HEAD]["src/broken.py"] = b"def f(:\n    pass\n"
 
 
+class BrokenBaseGit(TwoRevGit):
+    """The base tree has a file that does not parse; the head fixed it (CON-83)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.files[SHA_BASE]["src/broken.py"] = b"def f(:\n    pass\n"
+        self.files[SHA_HEAD]["src/broken.py"] = b"value = 1\n"
+
+    def changed_files(self, base: str, head: str) -> Sequence[ChangedFile]:
+        return (*super().changed_files(base, head), ("M", None, "src/broken.py"))
+
+
+class BrokenBothGit(TwoRevGit):
+    """Both trees have the same unparseable file (CON-83 no-duplicate control)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        broken = b"def f(:\n    pass\n"
+        self.files[SHA_BASE]["src/broken.py"] = broken
+        self.files[SHA_HEAD]["src/broken.py"] = broken
+
+
+class NonUtf8BaseGit(TwoRevGit):
+    """Base has invalid UTF-8 in a Python file that head fixes (CON-83)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.files[SHA_BASE]["src/broken.py"] = b"value = '\xff'\n"
+        self.files[SHA_HEAD]["src/broken.py"] = b"value = 1\n"
+
+    def changed_files(self, base: str, head: str) -> Sequence[ChangedFile]:
+        return (*super().changed_files(base, head), ("M", None, "src/broken.py"))
+
+
 def _summary_context() -> RenderContext:
     return RenderContext(
         mode="scan",
+        analyzed_sha=SHA_HEAD,
+        head_kind=None,
+        read_only_reason=None,
+        analyzer_python="3.11.7",
+        policy_source="head",
+        window_anchor=None,
+        python_files_found=True,
+    )
+
+
+def _compare_summary_context() -> RenderContext:
+    return RenderContext(
+        mode="compare",
         analyzed_sha=SHA_HEAD,
         head_kind=None,
         read_only_reason=None,
@@ -517,6 +566,123 @@ def test_a_file_that_fails_to_parse_is_listed_under_skipped_files() -> None:
     body = render_summary(renderer.result, _summary_context())
     assert body.count("## Skipped files") == 1
     assert "`src/broken.py`" in body
+
+
+def test_compare_reports_a_base_only_parse_failure_as_a_note_not_a_head_skip() -> None:
+    """CON-83: Skipped files stays head-only; the base gap is named in Notes."""
+    code, _client, _sinks, renderer = _run(fail_on="none", git=BrokenBaseGit())
+    assert code == 0
+    assert renderer.result is not None
+    note = (
+        "Base-side analysis skipped 1 file it could not parse (src/broken.py); "
+        "before counts may be incomplete."
+    )
+    assert renderer.result.skipped_files == ()
+    assert note in renderer.result.notes
+    context = _compare_summary_context()
+    body = render_summary(renderer.result, context)
+    assert "## Skipped files" not in body
+    assert "## Notes" in body
+    assert note in body
+    assert f"note {note}" in render_text(renderer.result, context)
+
+
+def test_compare_reports_a_base_only_not_decodable_file_as_a_note_not_a_head_skip() -> None:
+    """CON-83: discovery's base-side not-decoding skip reaches the Notes line."""
+    code, _client, _sinks, renderer = _run(fail_on="none", git=NonUtf8BaseGit())
+    assert code == 0
+    assert renderer.result is not None
+    note = (
+        "Base-side analysis skipped 1 file it could not parse (src/broken.py); "
+        "before counts may be incomplete."
+    )
+    assert renderer.result.skipped_files == ()
+    assert note in renderer.result.notes
+    context = _compare_summary_context()
+    body = render_summary(renderer.result, context)
+    assert "## Skipped files" not in body
+    assert "## Notes" in body
+    assert note in body
+    assert f"note {note}" in render_text(renderer.result, context)
+
+
+def test_compare_does_not_repeat_a_base_parse_failure_already_listed_from_head() -> None:
+    """CON-83: a path already in head Skipped files needs no base-side note."""
+    code, _client, _sinks, renderer = _run(fail_on="none", git=BrokenBothGit())
+    assert code == 0
+    assert renderer.result is not None
+    assert renderer.result.skipped_files == (SkippedFile("src/broken.py", "syntax error"),)
+    assert not any(note.startswith("Base-side analysis skipped") for note in renderer.result.notes)
+
+
+def _discovery_with_skipped(*skipped: SkippedFile) -> Discovery:
+    return Discovery(
+        instruction_files=(),
+        py_files=(),
+        manifest_files=(),
+        entry_points=frozenset(),
+        skipped=skipped,
+        notes=(),
+    )
+
+
+def test_base_skipped_note_names_each_base_only_path_once_in_sorted_order() -> None:
+    base = Analysis(
+        py_sites={},
+        manifest_sites={},
+        skipped=(
+            SkippedFile("src/z.py", "syntax error"),
+            SkippedFile("src/a.py", "syntax error"),
+            SkippedFile("src/listed.py", "syntax error"),
+        ),
+        failed=(),
+    )
+    reported = (SkippedFile("src/listed.py", "syntax error"),)
+    assert _base_skipped_note(_discovery_with_skipped(), base, reported) == (
+        "Base-side analysis skipped 2 files it could not parse (src/a.py, src/z.py); "
+        "before counts may be incomplete."
+    )
+
+
+def test_base_skipped_note_uses_utf8_byte_order_and_includes_parser_cap_skips() -> None:
+    # Raw 0x80 (surrogateescape U+DC80) is byte 0x80, before U+00E9's C3 A9 bytes,
+    # but after it in code-point order. Cap-exceeded parser skips are named too.
+    base = Analysis(
+        py_sites={},
+        manifest_sites={},
+        skipped=(
+            SkippedFile("src/é.py", "syntax error"),
+            SkippedFile("src/\udc80.py", "cap exceeded"),
+        ),
+        failed=(),
+    )
+    assert _base_skipped_note(_discovery_with_skipped(), base, ()) == (
+        "Base-side analysis skipped 2 files it could not parse "
+        "(src/\udc80.py, src/é.py); before counts may be incomplete."
+    )
+
+
+def test_base_skipped_note_includes_not_decodable_discovery_skips_once() -> None:
+    discovery = _discovery_with_skipped(
+        SkippedFile("src/z.py", "not decodable"),
+        SkippedFile("src/both.py", "not decodable"),
+        SkippedFile("src/binary.py", "binary"),
+        SkippedFile("src/listed.py", "not decodable"),
+    )
+    base = Analysis(
+        py_sites={},
+        manifest_sites={},
+        skipped=(
+            SkippedFile("src/both.py", "syntax error"),
+            SkippedFile("src/a.py", "syntax error"),
+        ),
+        failed=(),
+    )
+    reported = (SkippedFile("src/listed.py", "not decodable"),)
+    assert _base_skipped_note(discovery, base, reported) == (
+        "Base-side analysis skipped 3 files it could not parse "
+        "(src/a.py, src/both.py, src/z.py); before counts may be incomplete."
+    )
 
 
 def test_skipped_files_name_a_path_once_with_the_current_reason() -> None:
@@ -1008,3 +1174,51 @@ def test_a_cli_pipeline_run_without_a_repository_fails_closed() -> None:
         parsed_cli=ParsedArgs(repo=None, command="check"),
     )
     assert code == 2
+
+
+def test_a_real_refused_summary_write_warns_on_stderr_and_keeps_the_exit_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CON-102: a configured summary path that is a directory refuses the write; not silent."""
+    from conventiondrift.sinks import SUMMARY_INCOMPLETE, ActionSinks
+
+    for fail_on, expected in (("none", 0), ("new-stale", 1)):
+        case = tmp_path / fail_on
+        summary_dir = case / "summary-is-a-directory"
+        summary_dir.mkdir(parents=True)
+        runner_temp = case / "runner"
+        runner_temp.mkdir()
+        sinks = ActionSinks(
+            {
+                "GITHUB_STEP_SUMMARY": str(summary_dir),
+                "GITHUB_OUTPUT": str(case / "github-output"),
+                "RUNNER_TEMP": str(runner_temp),
+            },
+            Client(),
+        )
+        components = Components(
+            git_reader=lambda _root: TwoRevGit(),
+            checkers=registry(),
+            extractor=RuleExtractor(),
+            history=HistoryDouble(),
+            renderer=Renderer(),
+            github_client=lambda _url, _token: Client(),
+            sinks=sinks,
+        )
+        env = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_WORKSPACE": "/repo",
+            "GITHUB_BASE_SHA": SHA_BASE,
+            "GITHUB_HEAD_SHA": SHA_HEAD,
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_SHA": SHA_HEAD,
+            "GITHUB_REF": "refs/pull/1/merge",
+            "PR_NUMBER": "1",
+            "INPUT_FAIL_ON": fail_on,
+        }
+        assert run([], env, entry="action", components=components) == expected
+        captured = capsys.readouterr()
+        assert captured.err == SUMMARY_INCOMPLETE + "\n"
+        assert captured.out == ""
+        assert (runner_temp / "conventiondrift" / "report.json").is_file()
+        assert summary_dir.is_dir()  # the refused destination was never replaced
