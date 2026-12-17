@@ -14,11 +14,21 @@ caller drops that checker (I-11 C7, DESIGN §4). Other checkers carry on.
 import ast
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from conventiondrift.checkers.base import Checker
 from conventiondrift.errors import FileSkipped
 from conventiondrift.model import FileContext, Site, SkipReason
+
+_native_walk: Any = None
+try:  # optional CPython C-API accelerator; the pure-Python walker below is the fallback
+    from conventiondrift import _native_walk as _native_extension
+except ImportError:  # pragma: no cover - exercised where the extension is not built
+    pass
+else:
+    _native_walk = _native_extension
+
+NATIVE_WALK_AVAILABLE = _native_walk is not None
 
 Handler = Callable[[ast.AST, FileContext], Iterable[Site]]
 
@@ -330,90 +340,112 @@ class Walker:
         except FileSkipped as skip:
             return FileOutcome(job.path, skip.reason, (), 0)
         found: dict[str, set[Site]] = {cid: set() for cid in self._options}
-        files = frozenset((job.path,))
         nodes = 0
         try:
             ctx = file_context(
                 job.path, tree, is_test_file=job.is_test_file, is_script=job.is_script
             )
-            # An explicit stack, not recursion: hostile nesting can't overflow the walk (SEC-T09).
-            # Local bindings keep the per-node cost low: B10k has ~37 million AST nodes.
-            stack: list[ast.AST] = [tree]
-            pop = stack.pop
-            append_node = stack.append
-            handlers_for = self._handlers_for
-            failed = self.failed
-            options = self._options
-            leaf_types = _LEAF_AST_TYPES
-            info_cache: dict[
-                type[ast.AST], tuple[list[tuple[str, Handler]], tuple[str, ...] | None]
-            ] = {}
-            info_get = info_cache.get
-            shortcuts: dict[type[ast.AST], int] = {}
-            shortcuts_get = shortcuts.get
-            name_fast = self._name_fast
-            ast_type = ast.AST
-            site_type = Site
-            int_type = int
-            while stack:
-                node = pop()
-                nodes += 1
-                kind = type(node)
-                info = info_get(kind)
-                if info is None:
-                    info = (handlers_for(kind), tuple(reversed(node._fields)))
-                    info_cache[kind] = info
-                handlers, node_fields = info
-                if handlers:
-                    for cid, handler in handlers:
-                        if cid in failed:
+            if _native_walk is not None:
+                checkers_table = tuple(
+                    (cid, table, self._options[cid], found[cid])
+                    for cid, table in sorted(self._handlers.items())
+                )
+                nodes = _native_walk.walk(
+                    tree,
+                    ctx,
+                    job.path,
+                    checkers_table,
+                    self.failed,
+                    Site,
+                    ast.AST,
+                    ast.Name,
+                    self._name_fast,
+                )
+            else:
+                nodes = self._walk_python(tree, ctx, found, job.path)
+        except RecursionError:
+            # From the walk itself, not from a checker (those are isolated above).
+            return FileOutcome(job.path, "cap exceeded", (), 0)
+        sites = tuple(
+            (cid, tuple(sorted(found[cid], key=site_key)))
+            for cid in sorted(found)
+            if cid not in self.failed
+        )
+        return FileOutcome(job.path, None, sites, nodes)
+
+    def _walk_python(
+        self,
+        tree: ast.Module,
+        ctx: FileContext,
+        found: dict[str, set[Site]],
+        path: str,
+    ) -> int:
+        """Pure-Python pre-order walk over one parsed tree (the fallback path)."""
+        nodes = 0
+        files = frozenset((path,))
+        # An explicit stack, not recursion: hostile nesting can't overflow the walk (SEC-T09).
+        # Local bindings keep the per-node cost low: B10k has ~37 million AST nodes.
+        stack: list[ast.AST] = [tree]
+        pop = stack.pop
+        append_node = stack.append
+        handlers_for = self._handlers_for
+        failed = self.failed
+        options = self._options
+        leaf_types = _LEAF_AST_TYPES
+        info_cache: dict[
+            type[ast.AST], tuple[list[tuple[str, Handler]], tuple[str, ...] | None]
+        ] = {}
+        info_get = info_cache.get
+        shortcuts: dict[type[ast.AST], int] = {}
+        shortcuts_get = shortcuts.get
+        name_fast = self._name_fast
+        ast_type = ast.AST
+        site_type = Site
+        int_type = int
+        while stack:
+            node = pop()
+            nodes += 1
+            kind = type(node)
+            info = info_get(kind)
+            if info is None:
+                info = (handlers_for(kind), tuple(reversed(node._fields)))
+                info_cache[kind] = info
+            handlers, node_fields = info
+            if handlers:
+                for cid, handler in handlers:
+                    if cid in failed:
+                        continue
+                    try:
+                        opts = options[cid]
+                        target = found[cid]
+                        for site_value in handler(node, ctx):
+                            if not isinstance(site_value, site_type):
+                                raise CheckerFault("not a site")
+                            if site_value.file not in files:
+                                raise CheckerFault("wrong file")
+                            if site_value.option not in opts:
+                                raise CheckerFault("unknown option")
+                            if (
+                                type(site_value.line) is not int_type
+                                or type(site_value.col) is not int_type
+                                or site_value.line < 1
+                                or site_value.col < 0
+                            ):
+                                raise CheckerFault("bad position")
+                            target.add(site_value)
+                    except KeyboardInterrupt:
+                        raise
+                    except BaseException as exc:  # noqa: BLE001 -- I-11: failing checker isolated
+                        failed[cid] = type(exc).__name__
+            if node_fields is None:
+                continue
+            for field_name in node_fields:
+                field_value = getattr(node, field_name, None)
+                if type(field_value) is list:
+                    for child in reversed(field_value):
+                        if not isinstance(child, ast_type):
                             continue
-                        try:
-                            opts = options[cid]
-                            target = found[cid]
-                            for site_value in handler(node, ctx):
-                                if not isinstance(site_value, site_type):
-                                    raise CheckerFault("not a site")
-                                if site_value.file not in files:
-                                    raise CheckerFault("wrong file")
-                                if site_value.option not in opts:
-                                    raise CheckerFault("unknown option")
-                                if (
-                                    type(site_value.line) is not int_type
-                                    or type(site_value.col) is not int_type
-                                    or site_value.line < 1
-                                    or site_value.col < 0
-                                ):
-                                    raise CheckerFault("bad position")
-                                target.add(site_value)
-                        except KeyboardInterrupt:
-                            raise
-                        except BaseException as exc:  # noqa: BLE001 -- I-11: failing checker isolated
-                            failed[cid] = type(exc).__name__
-                if node_fields is None:
-                    continue
-                for field_name in node_fields:
-                    field_value = getattr(node, field_name, None)
-                    if type(field_value) is list:
-                        for child in reversed(field_value):
-                            if not isinstance(child, ast_type):
-                                continue
-                            child_kind = type(child)
-                            shortcut = shortcuts_get(child_kind)
-                            if shortcut is None:
-                                if child_kind is ast.Name and name_fast:
-                                    shortcut = 2
-                                elif child_kind in leaf_types:
-                                    shortcut = 0 if handlers_for(child_kind) else 1
-                                else:
-                                    shortcut = 0
-                                shortcuts[child_kind] = shortcut
-                            if shortcut:
-                                nodes += shortcut
-                            else:
-                                append_node(child)
-                    elif isinstance(field_value, ast_type):
-                        child_kind = type(field_value)
+                        child_kind = type(child)
                         shortcut = shortcuts_get(child_kind)
                         if shortcut is None:
                             if child_kind is ast.Name and name_fast:
@@ -426,13 +458,20 @@ class Walker:
                         if shortcut:
                             nodes += shortcut
                         else:
-                            append_node(field_value)
-        except RecursionError:
-            # From the walk itself, not from a checker (those are isolated above).
-            return FileOutcome(job.path, "cap exceeded", (), 0)
-        sites = tuple(
-            (cid, tuple(sorted(found[cid], key=site_key)))
-            for cid in sorted(found)
-            if cid not in self.failed
-        )
-        return FileOutcome(job.path, None, sites, nodes)
+                            append_node(child)
+                elif isinstance(field_value, ast_type):
+                    child_kind = type(field_value)
+                    shortcut = shortcuts_get(child_kind)
+                    if shortcut is None:
+                        if child_kind is ast.Name and name_fast:
+                            shortcut = 2
+                        elif child_kind in leaf_types:
+                            shortcut = 0 if handlers_for(child_kind) else 1
+                        else:
+                            shortcut = 0
+                        shortcuts[child_kind] = shortcut
+                    if shortcut:
+                        nodes += shortcut
+                    else:
+                        append_node(field_value)
+        return nodes

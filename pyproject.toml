@@ -39,6 +39,7 @@ where = ["src"]
 include = ["conventiondrift", "conventiondrift.*"]
 
 [tool.setuptools.package-data]
+"conventiondrift" = ["_native_walk.c", "_native_walk.pyi"]
 "conventiondrift._vendor" = ["MANIFEST", "LICENSE"]
 
 [tool.setuptools.dynamic]
