@@ -207,8 +207,23 @@ def _result(
     unlisted: int = 0,
     instructions: bool = True,
     head_only_reason: str | None = None,
+    recognized_rule_files: Sequence[str] | None = None,
 ) -> Result:
     files = (InstructionFile("AGENTS.md", b"# rules\n", "", False),) if instructions else ()
+    recognized: tuple[str, ...]
+    if recognized_rule_files is None:
+        recognized = tuple(
+            sorted(
+                {
+                    rule.file
+                    for entry in rule_results
+                    for rule in (entry.head_rule, entry.base_rule)
+                    if rule is not None
+                }
+            )
+        )
+    else:
+        recognized = tuple(recognized_rule_files)
     return Result(
         mode=mode,  # type: ignore[arg-type]
         base_sha=SHA,
@@ -232,6 +247,7 @@ def _result(
         ),
         notes=notes,
         analyzer_python="3.12.7",
+        recognized_rule_files=recognized,
     )
 
 
@@ -457,6 +473,25 @@ def test_zero_rules_line_not_shown_for_a_file_whose_rule_was_removed() -> None:
     removed = _item(_rule(), case="removed", omit_head=True)
     body = render_summary(_result([removed]), _ctx())
     assert "0 rules recognized" not in body
+
+
+def test_zero_rules_line_not_shown_for_a_file_whose_only_rule_has_a_disabled_checker() -> None:
+    """CON-85 follow-up: a rule dropped because its checker is off was still recognized."""
+    result = replace(
+        _result(
+            [],
+            policy=_policy(disabled=frozenset({"money"})),
+            recognized_rule_files=("AGENTS.md",),
+        ),
+        instruction_files=(
+            InstructionFile("AGENTS.md", b"- Store money as integer cents.\n", "", False),
+            InstructionFile("docs/CLAUDE.md", b"Just prose.\n", "", False),
+        ),
+    )
+    body = render_summary(result, _ctx())
+    assert "Checker money is experimental, off by default." in body
+    assert no_rules_recognized_line(md("AGENTS.md")) not in body
+    assert no_rules_recognized_line(md("docs/CLAUDE.md")) in body
 
 
 def test_head_only_summary_names_the_sha_and_omits_annotations() -> None:

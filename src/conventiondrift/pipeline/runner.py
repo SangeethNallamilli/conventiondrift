@@ -414,6 +414,11 @@ class _Run:
             policy=head.policy,
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
+            recognized_rule_files=tuple(
+                sorted(
+                    {rule.file for rule in (*head.base_extraction.rules, *head.extraction.rules)}
+                )
+            ),
             skipped=reported_skipped,
             markers=head.extraction.unattached_markers,
             conflicts=head.extraction.conflicts,
@@ -507,6 +512,7 @@ class _Run:
             policy=head.policy,
             rule_results=rows,
             instruction_files=head.discovery.instruction_files,
+            recognized_rule_files=tuple(sorted({rule.file for rule in head.extraction.rules})),
             skipped=_report_skipped(head.discovery, head.analysis),
             markers=head.extraction.unattached_markers,
             conflicts=head.extraction.conflicts,
@@ -642,6 +648,7 @@ class _Run:
                 head_conflicts=extraction.conflict_lookup,
             ),
             instruction_files=found.discovery.instruction_files,
+            recognized_rule_files=tuple(sorted({rule.file for rule in extraction.rules})),
             skipped=_report_skipped(found.discovery, analysis),
             markers=extraction.unattached_markers,
             conflicts=extraction.conflicts,

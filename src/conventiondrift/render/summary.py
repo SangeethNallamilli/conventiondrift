@@ -203,14 +203,10 @@ def _discovery_flags(result: Result, context: RenderContext) -> str:
 def _zero_rules_lines(result: Result) -> list[str]:
     """AC-E.2: one stable line for each instruction file with no recognized rules.
 
-    A rule recognized on either side counts for its file: a rule that exists only at base
-    is listed under Removed, so that file is not reported as having zero rules.
+    A rule recognized on either side counts for its file, including a rule that exists only
+    at base (listed under Removed) or whose checker is disabled (dropped before verdicts).
     """
-    with_rules: set[str] = set()
-    for item in result.rule_results:
-        for rule in (item.head_rule, item.base_rule):
-            if rule is not None:
-                with_rules.add(rule.file)
+    with_rules = set(result.recognized_rule_files)
     return [
         no_rules_recognized_line(md(item.path))
         for item in result.instruction_files

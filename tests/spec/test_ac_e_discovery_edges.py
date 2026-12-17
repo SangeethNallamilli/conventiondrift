@@ -155,6 +155,28 @@ def test_ac_e_2_prose_only_instruction_file(tmp_path: Path) -> None:
     assert "0 rules recognized" in summary, "AC-E.2: the summary says 0 rules were recognized"
 
 
+def test_ac_e_2_rule_with_a_disabled_checker_is_recognized_not_zero_rules(
+    tmp_path: Path,
+) -> None:
+    """CON-85 follow-up: money is off by default, but AGENTS.md still has a recognized rule.
+
+    The summary shows the disabled-money note and must not also claim 0 rules recognized.
+    """
+    repo = _repo(
+        tmp_path,
+        "e_2_disabled_checker",
+        {
+            "AGENTS.md": "- Store money as integer cents.\n",
+            "src/app.py": LOGGER_SITE,
+        },
+    )
+    code, doc, summary = _scan(repo, tmp_path)
+    assert code == 0
+    assert [rule["file"] for rule in doc.get("rules", [])] == ["AGENTS.md"]
+    assert "Checker money is experimental, off by default." in summary
+    assert "0 rules recognized" not in summary
+
+
 # --- AC-E.5: a monorepo PR touching only one folder ---------------------------------------------
 
 
