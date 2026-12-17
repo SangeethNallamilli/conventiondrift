@@ -980,6 +980,19 @@ def test_the_200_run_ending_exactly_at_the_cap_is_not_a_cap_hit() -> None:
     assert result.notes == ()
 
 
+def test_the_200_run_ending_exactly_at_the_cap_with_an_older_parent_notes_it() -> None:
+    # The 200th consecutive pre-window commit is the last one the commit cap returns,
+    # but an older parent exists past the cap, so the stop truncated the walk.
+    chain = long_chain(
+        COMMIT_CAP + 1,
+        lambda i: when(100 + i) if i >= COMMIT_CAP - 200 else when(1),
+    )
+    git = FakeGit(chain, [])
+    result = compute_recent(git, window(), {"head": {"a.py": lines(1)}}, tips={"head": HEAD})
+    assert git.chain_calls == [(HEAD, COMMIT_CAP), (chain[COMMIT_CAP - 1][0], 2)]
+    assert result.notes == (history.PRE_WINDOW_STOP_NOTE,)
+
+
 # ---------------------------------------------------------------- patch-byte cap (A-5)
 
 

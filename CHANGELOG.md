@@ -19,7 +19,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Fixed
 
-- History now notes when the S4 pre-window stop (200 consecutive commits dated before the window) ends the walk before older commits are read, so the summary says recent adherence may be incomplete (CON-98).
+- History now notes when the S4 pre-window stop (200 consecutive commits dated before the window) ends the walk before older commits are read, so the summary's Notes section and the text report say recent adherence may be incomplete; the JSON report intentionally omits `Result.notes` (CON-98).
 - When a new PR comment was posted but a concurrent run and a new push left an older comment in place, the run now reports that it posted the comment and keeps the head-moved note, including when the time limit runs out (CON-80).
 - Scan-mode discovery reuses a folder handle within one pass instead of reopening the folder chain for every file, and revalidates the handle on every read (no-follow lstat and an inode match; the containment check still refuses any path that leaves the root). On the 10k-file discovery fixture it is roughly 10 to 20 percent faster over five interleaved cycles (CON-77). File lists and bytes are unchanged for a static tree; a folder moved outside the root or replaced by a link is reopened or refused as before.
 
