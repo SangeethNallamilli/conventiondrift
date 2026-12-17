@@ -1054,8 +1054,10 @@ def _best_of_2(root: Path) -> tuple[float, ScanDiscovery]:
     return best, result
 
 
-# A second discovery can only be slower than the first by this factor, with a floor that
-# absorbs tiny-tree timing noise (and coverage instrumentation) on a loaded runner.
+# D-TL-76 checks wall-clock bounds only on the Linux reference runner. There a second
+# discovery on this small tree can only be slower than the first by this factor, with a
+# floor that absorbs tiny-tree timing noise on a loaded reference runner; off Linux the
+# cross-run equality is still checked, without a timing bound.
 _WARM_RUN_FACTOR = 5.0
 _WARM_RUN_FLOOR_SECONDS = 0.25
 
@@ -1094,7 +1096,8 @@ def test_second_discovery_matches_the_first_on_every_platform(warm_run_tree: Pat
     second run with the first on the whole ``Discovery`` (instruction files, Python
     files, manifests, entry points, skipped entries, notes), plus dedupe and the
     ``stats`` and ``scan_tracked`` mappings. It is well under a second on Windows and
-    macOS.
+    macOS; per D-TL-76 the wall-clock bound is asserted only on the Linux reference
+    runner, while the equality assertions run on every platform.
     """
     head = tracked(warm_run_tree, "src/app.py")
     first_started = time.perf_counter()
@@ -1104,20 +1107,19 @@ def test_second_discovery_matches_the_first_on_every_platform(warm_run_tree: Pat
     second = run(warm_run_tree, head)
     second_seconds = time.perf_counter() - second_started
 
-    first_paths = py_paths(first)
     second_paths = py_paths(second)
     assert second.discovery == first.discovery  # instruction files, manifests, entry points
-    assert second_paths == first_paths
     assert len(second_paths) == len(set(second_paths))  # no path is listed twice
-    assert second.discovery.skipped == first.discovery.skipped
     assert len({s.path for s in second.discovery.skipped}) == len(second.discovery.skipped)
-    assert second.discovery.notes == first.discovery.notes
     assert second.stats == first.stats
     assert second.scan_tracked == first.scan_tracked
     assert set(second.scan_tracked) == {"src/app.py"}  # the tracked scan is not empty
-    assert second_seconds <= max(first_seconds * _WARM_RUN_FACTOR, _WARM_RUN_FLOOR_SECONDS), (
-        f"first {first_seconds:.4f} s, second {second_seconds:.4f} s"
-    )
+    tracked_state = second.scan_tracked["src/app.py"]
+    assert tracked_state.unchanged is True, tracked_state
+    if _REFERENCE_RUNNER:
+        assert second_seconds <= max(first_seconds * _WARM_RUN_FACTOR, _WARM_RUN_FLOOR_SECONDS), (
+            f"first {first_seconds:.4f} s, second {second_seconds:.4f} s"
+        )
 
 
 @pytest.fixture(scope="module")
