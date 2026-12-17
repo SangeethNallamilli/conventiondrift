@@ -169,6 +169,23 @@ class Annotation:
     title: str
 
 
+_RUNNER_STEP_FAILURE: Final = re.compile(r"Process completed with exit code \d+\.?")
+
+
+def is_runner_step_failure_annotation(annotation: Annotation) -> bool:
+    """Whether GitHub's runner generated its generic failed-step exit-code annotation.
+
+    A step that exits non-zero makes GitHub attach a failure annotation at ``.github``
+    with the exit status. It is a runner artifact, not an Action annotation, so live
+    drivers filter it out and assert against product output only.
+    """
+    return (
+        annotation.level == "failure"
+        and annotation.path == ".github"
+        and _RUNNER_STEP_FAILURE.fullmatch(annotation.message) is not None
+    )
+
+
 def parse_annotations(payload: object) -> tuple[Annotation, ...]:
     if not isinstance(payload, list):
         raise DriverError("annotations payload must be a list")

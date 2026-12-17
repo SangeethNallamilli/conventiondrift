@@ -224,7 +224,30 @@ def test_sandbox_collects_comments_and_annotations_through_parsers() -> None:
                 "end_line": 9,
                 "annotation_level": "warning",
                 "message": "Use requests for HTTP calls",
-            }
+            },
+            {
+                "path": ".github",
+                "start_line": 25,
+                "end_line": 25,
+                "annotation_level": "failure",
+                "message": "Process completed with exit code 4.",
+                "title": "",
+            },
+            {
+                "path": "src/api/client.py",
+                "start_line": 2,
+                "end_line": 2,
+                "annotation_level": "failure",
+                "message": "Use httpx; **hostile** rule",
+                "title": "conventiondrift",
+            },
+            {
+                "path": ".github",
+                "start_line": 25,
+                "end_line": 25,
+                "annotation_level": "warning",
+                "message": "Process completed with exit code 4.",
+            },
         ]
     }
     client.comments = [
@@ -237,7 +260,12 @@ def test_sandbox_collects_comments_and_annotations_through_parsers() -> None:
     ]
     sandbox = _sandbox(client)
     notes = sandbox.annotations("acme/repo", 11)
-    assert len(notes) == 1 and notes[0].start_line == 9
+    assert [(note.path, note.level) for note in notes] == [
+        ("AGENTS.md", "warning"),
+        ("src/api/client.py", "failure"),
+        (".github", "warning"),
+    ]
+    assert notes[0].start_line == 9
     sticky = sandbox.sticky("acme/repo", 4)
     assert [item["id"] for item in sticky] == [5]
 
