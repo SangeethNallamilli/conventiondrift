@@ -21,7 +21,8 @@
 - Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-26.04), seed
   `20261112`, evidence supplied by the DevOps Engineer. Hosted confirmation is **not green**:
   B10k and E.12 failures on the recorded heads are listed below; the latest measured head
-  `d35b31f` failed B10k wall/head-analyze on slow-host jobs, and E.12 on `d35b31f` was held.
+  `bd1f071` failed B10k wall/head-analyze on 4/5 hosted jobs and E.12 wall/base-analyze on
+  5/5 hosted jobs. The pure-Python analysis floor and the resulting blocker are documented below.
 
 ## Hosted baseline before tuning (base `c82938f`)
 
@@ -93,6 +94,70 @@ tolerance (head-analyze 1.444-2.701 s, base-analyze 0.048-0.084 s) and valid rep
 **E.12 on `d35b31f` was not run** (held after the B10k failure), so hosted E.12 remains
 unmeasured on the retuned analysis.
 
+## Hosted retune on `bd1f071` (B10k run `49989209090`, 5 fresh jobs)
+
+Action ref `bd1f071`, workers=4, files_parsed=10050, ast_nodes=37300213; reports valid JSON,
+expected findings:
+
+| Job | Wall | Head-analyze | Stage sum | Gap | Result |
+|---|---:|---:|---:|---:|---|
+| 1 | **64.414 s** | **37.858 s** | 44.895 s | 19.519 s | Wall >60 s and head >31.25 s fail |
+| 2 | 46.825 s | 24.560 s | 30.150 s | 16.675 s | Pass |
+| 3 | 55.767 s | **32.119 s** | 38.011 s | 17.756 s | Head >31.25 s fails |
+| 4 | **63.785 s** | **44.006 s** | 51.093 s | 12.692 s | Wall >60 s and head >31.25 s fail |
+| 5 | **64.058 s** | **43.411 s** | 50.618 s | 13.440 s | Wall >60 s and head >31.25 s fail |
+
+Only run 2 is fully inside budget; 3/5 walls and 4/5 head-analyze budgets fail. Host variance
+is bimodal: normal hosts land at head ~24.6 s and wall ~47 s, slow hosts at head 38-44 s and
+wall 64 s.
+
+**Hosted E.12 on `bd1f071` (run `49991371714`)** also failed 5/5 walls (0/5 under 60 s);
+workers=4, files_parsed=15000, ast_nodes=55,374,637, all five reports valid JSON with the
+expected finding `("AGENTS.md:6", "made-stale-by-code")`:
+
+| Job | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report (text) | Gap | Result |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | **93.142 s** | 0.011 | **5.371** | **44.001** | **23.736** | 3.194 | 0.030 | 16.799 | Wall/head/base/discover fail |
+| 2 | **92.907 s** | 0.013 | **5.517** | **45.385** | **23.910** | 3.161 | 0.029 | 14.892 | Wall/head/base/discover fail |
+| 3 | **67.432 s** | 0.008 | 4.072 | 24.449 | **13.806** | 2.645 | 0.021 | 22.431 | Wall and base fail |
+| 4 | **91.147 s** | 0.010 | **5.235** | **37.842** | **20.953** | 3.380 | 0.032 | 23.695 | Wall/head/base/discover fail |
+| 5 | **80.577 s** | 0.009 | 4.810 | **33.896** | **18.398** | 2.991 | 0.024 | 20.449 | Wall/head/base fail |
+
+The measured base-analyze range (`13.806-23.910 s` on slow hosts, parse-only floor already
+exceeds 6.25 s) matches the profiling blocker below.
+
+## Pure-Python analysis floor (profiling evidence for the blocker)
+
+Local profiling on B10k files (Python 3.11.7, GC disabled, shared host):
+
+- 160 files / 692,462 AST nodes: streaming `ast.parse` 0.36-0.40 s single core; minimal
+  `ast.iter_child_nodes` traversal of the parsed trees 0.256 s; the full current walker
+  (handlers, sites, shortcuts) 0.30 s; parse + walk total 0.70 s. The unavoidable
+  parse + minimal-traversal floor is ~0.62-0.66 s, leaving <=~10-12% headroom in pure Python.
+- 1280 files / 4,790,897 nodes with the six benchmark AST checkers: 1 worker 4.469 s,
+  4 workers 1.529 s (2.92x efficiency, ~0.4 s spawn/IPC overhead), 8 workers 1.048 s on the
+  10-core local host. Pool/IPC overhead is not the dominant hosted cost.
+- Hosted slow-host ratio is ~1.74-1.87x on head-analyze (24.6 s normal vs 43-44 s slow).
+  Even at the pure-Python traversal floor (head ~0.88x current), slow-host head-analyze would
+  remain ~38-39 s, still above the 31.25 s tolerance; normal hosts are already under 25 s.
+- E.12 base-analyze budget math: 5,000 changed base files are ~18.1M AST nodes. Local
+  parse-only is ~11.3 CPU-s single core; on a slow hosted core (~4.4x slower than the local
+  M1 core by the observed head totals), parse-only alone is ~12.4 s wall across 4 workers,
+  already above the 6.25 s tolerance before any traversal/handler work. The 5 s base budget
+  for 5,000 changed files is therefore unreachable in pure Python on slow hosted hosts.
+- The Action wall gap (12.2-19.5 s on B10k; 2.7-7.1 s on B500) is dominated by Action step
+  overhead plus streaming the ~1.9 GB JSON artifact to the runner disk; it is not captured by
+  the text-format stage run, and threaded overlap removed serialization serialization cost but
+  not disk bandwidth.
+
+These measurements mean the remaining hosted failures are a hardware/host-variance and
+pure-Python parser/traversal ceiling problem, not a remaining algorithmic defect in the walk
+order or handler micro-costs. Options that require an explicit decision outside this task:
+(1) change the runner assumption (larger/faster runner or retry/report slow-host jobs),
+(2) allow a native/C-accelerated parser/walker or packaging change outside pure Python,
+or (3) revisit the E.12 per-stage budgets / absolute stage tolerances for slow hosted hosts.
+No thresholds or budgets were changed in this branch.
+
 ## Local baseline before tuning (base branch `c82938f`)
 
 | Case | Runs | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report |
@@ -161,10 +226,11 @@ local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.
 Local retune status: B10k, B500 and E.12 walls and all recorded stages are within
 budgets/tolerance in these local runs under a shared load average of ~14 (E.12 `base-analyze`
 5.154 s is within the 6.25 s tolerance; earlier local 8.040 s was on a different load). This
-does **not** establish hosted acceptance: hosted `d35b31f` B10k failed wall/head-analyze on
-3/5 slow jobs as recorded above, and hosted E.12 has not been measured on `d35b31f`. The
-remaining gate is a hosted rerun on a new retuned commit; host variance (~1.8x in the workflow
-notes) still threatens absolute stage and wall budgets.
+does **not** establish hosted acceptance: hosted `bd1f071` B10k failed wall/head-analyze on
+3/5 and 4/5 jobs respectively, and hosted E.12 on `bd1f071` failed wall/base on 5/5 jobs
+(base-analyze 13.806-23.910 s). The pure-Python analysis floor section above records why
+further in-language tuning cannot close the slow-host gap; a runner/requirements/native-
+accelerator decision is required.
 
 ## Correctness checks for the streaming/scope fixes
 
