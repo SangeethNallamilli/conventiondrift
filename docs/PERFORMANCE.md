@@ -158,6 +158,66 @@ order or handler micro-costs. Options that require an explicit decision outside 
 or (3) revisit the E.12 per-stage budgets / absolute stage tolerances for slow hosted hosts.
 No thresholds or budgets were changed in this branch.
 
+**Decision (2026-12-17):** the user chose the C-extension walker path (option 1). The
+implementation below keeps the pure-Python parser and the pure-Python walker as fallback and
+does not change any budget, tolerance, hard limit or threshold.
+
+## Native C-API walker (CON-59 option 1, implemented 2026-12-17)
+
+- **Scope:** `src/conventiondrift/_native_walk.c` is a small CPython C-API extension for the
+  generic pre-order AST walk, handler dispatch and `Site` validation only. Parsing stays in
+  Python (`ast.parse`); every checker handler and the per-file handler-table renewal stay in
+  Python. `conventiondrift.checkers.walk` imports the extension when present and otherwise
+  uses the unchanged pure-Python `_walk_python` loop. Behaviour is checked by differential
+  tests (`tests/unit/test_checkers_native_walk.py`) against the pure-Python backend: same
+  visit order, node counts (`ast.walk` parity), sites, handler failure isolation and `Site`
+  defect checks, including >64-bit positive/negative positions and a fresh-process import
+  fallback.
+- **Build/packaging:** `setup.py` declares `Extension("conventiondrift._native_walk", ...,
+  optional=True)`; `pyproject.toml` ships `_native_walk.c` and `_native_walk.pyi` as package
+  data (so the C source remains in the byte-identical `src/` payload of wheel, sdist and
+  Action archive). With a C compiler, `pip install .` / `pip install -e .` and wheels build
+  the platform-tagged extension (`cpXY-cpXY-<platform>`). If no compiler is available or
+  compilation fails, setuptools treats the extension as optional and the install still
+  succeeds with the pure-Python fallback; a wheel built without a compiler carries no
+  compiled `_native_walk` member. `.github/workflows/ci.yml` adds a `native-build` matrix for
+  Linux, macOS and Windows on Python 3.11-3.15 that compiles the extension, verifies native
+  vs fallback parity, and checks the compiler-unavailable wheel on Ubuntu 3.11. `bench.yml`
+  installs the package from source (`pip install -e .`), so its CLI benchmark exercises the
+  extension when the runner compiler is present. `scripts/ci/build_release.py` and the
+  release tests allowlist only `conventiondrift/_native_walk<extension-suffix>` as an
+  optional wheel binary; all other compiled/vendored files remain forbidden and the
+  vendored PyYAML stays pure-Python.
+- **Local measurements (same shared M1 Max host, Python 3.11.7; load varies, so pairs are
+  directional, not hosted evidence):**
+  - 160 B10k Python files (692,462 AST nodes, 60,212 sites, all non-experimental AST
+    checkers): full `Walker.walk` with parse was **0.600 / 0.605 s** (pure Python) vs
+    **0.468 / 0.474 s** (native), about 22% faster end to end. With trees pre-parsed, walk
+    only was **0.225 s** Python vs **0.097 s** native (2.3x); with no checkers, traversal was
+    **0.131 s** Python vs **0.025 s** native (5.2x).
+  - Seeded `b500` `bench-pr` CLI, 3 paired runs each (`--format text` to avoid report-write
+    noise; same stats stages): `head-analyze` median **0.529 s** native (0.510-0.533) vs
+    **0.587 s** pure (0.585-0.638); wall 1.262-1.324 s vs 1.326-1.457 s.
+  - Seeded `b10k` `bench-pr` CLI, 1 paired run each: `head-analyze` **5.163 s** native vs
+    **6.015 s** pure (-14.2%); `base-analyze` 1.228 vs 1.280 s; wall **14.670 s** vs
+    **15.536 s**.
+  - Seeded `b10k` `bench-pr-5000` (AC-E.12) CLI, 1 paired run each: `head-analyze`
+    **5.061 s** native vs **5.984 s** pure; `base-analyze` **4.061 s** vs **4.559 s**
+    (-10.9%); wall **20.278 s** vs **21.726 s**. All local stages are inside budget on this
+    loaded host, as before.
+- **What remains unchanged / hosted-only:** no hosted benchmark has run on this extension
+  yet; the latest hosted evidence is still the failed `bd1f071` B10k/E.12 data above, and
+  T-034 is still not performance-green. The walker cannot reduce the Python parser cost:
+  on the hosted slow host, E.12 `base-analyze` was already parse-bound and a C walker alone
+  is not expected to bring 13.806-23.910 s under the 6.25 s tolerance (a full native parser
+  would be required). Also, the composite GitHub Action downloads the action repository at
+  the pinned ref and `entry/cd_action.py` imports only `<action_path>/src`; T-030 forbids
+  `pip`/build/setup steps in `action.yml`, so a `uses:` Action run has no compiled extension
+  unless the Action/release packaging is redesigned, and uses the pure-Python fallback. The
+  hosted `bench.yml` and installed-CLI paths do compile and use the extension. This
+  limitation and the need for fresh hosted reruns are reported to Manager; no threshold,
+  tolerance, budget or retry rule was changed.
+
 ## Local baseline before tuning (base branch `c82938f`)
 
 | Case | Runs | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report |
@@ -206,6 +266,10 @@ local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.
   Python string, and accepts `load_report=False` so timing assertions do not parse the ~2 GB
   report. `tests/spec/test_edge_cases.py` (E.12 findings) keeps the parsed report. Budgets and
   limits unchanged.
+- **Native walker (user-selected option 1):** `_native_walk.c` implements the same walk,
+  dispatch and Site validation with the CPython C API, keeping the Python parser, checker
+  handlers and pure-Python fallback; optional source build plus CI native matrix and release
+  member allowlist are described in the section above.
 
 ## Local before/after (same host, shared load)
 
@@ -229,8 +293,10 @@ budgets/tolerance in these local runs under a shared load average of ~14 (E.12 `
 does **not** establish hosted acceptance: hosted `bd1f071` B10k failed wall/head-analyze on
 3/5 and 4/5 jobs respectively, and hosted E.12 on `bd1f071` failed wall/base on 5/5 jobs
 (base-analyze 13.806-23.910 s). The pure-Python analysis floor section above records why
-further in-language tuning cannot close the slow-host gap; a runner/requirements/native-
-accelerator decision is required.
+further in-language tuning cannot close the slow-host gap. The user selected the optional
+C-API walker (implemented above and measured locally); hosted confirmation on the new head
+has not been run, the Action `uses:` path still falls back to pure Python without a compiler
+step, and E.12 base-analyze remains parse-bound on slow hosted hosts.
 
 ## Correctness checks for the streaming/scope fixes
 
