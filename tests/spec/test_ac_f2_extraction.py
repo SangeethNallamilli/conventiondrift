@@ -73,18 +73,11 @@ F2_5_CHECKERS = (
 )
 MONEY_ON = "version: 1\ncheckers:\n  money:\n    enabled: true\n"
 
-# AC-F2.1: "no model or API-key environment variables are set". These names are the
-# common provider keys; any other *_API_KEY / *_TOKEN var is stripped in the child env too.
-MODEL_KEY_VARS = (
-    "OPENAI_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "GOOGLE_API_KEY",
-    "GEMINI_API_KEY",
-    "AZURE_OPENAI_API_KEY",
-    "MISTRAL_API_KEY",
-    "COHERE_API_KEY",
-    "API_KEY",
-)
+
+# AC-F2.1: "no model or API-key environment variables are set". Every variable matching
+# *_API_KEY / *_TOKEN is stripped, in both the subprocess and the in-process run.
+def _is_model_env(name: str) -> bool:
+    return "API_KEY" in name or name.endswith("_TOKEN")
 
 
 def _repo(root: Path, name: str, files: dict[str, str | bytes]) -> GitRepo:
@@ -98,8 +91,7 @@ def _clean_env(home: Path) -> dict[str, str]:
         k: v
         for k, v in os.environ.items()
         if not k.startswith(("PYTHON", "GIT_", "GITHUB_", "COVERAGE", "CONVENTIONDRIFT"))
-        and "API_KEY" not in k
-        and not k.endswith("_TOKEN")
+        and not _is_model_env(k)
     }
     # See test_ac_f4_window._clean_env: pin the checkout, not an installed copy.
     env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2] / "src")
@@ -107,6 +99,13 @@ def _clean_env(home: Path) -> dict[str, str]:
     env["HOME"] = str(home)
     env["PYTHONUTF8"] = "1"
     return env
+
+
+def _strip_model_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove every model/API-key variable from the in-process run, like the child env."""
+    for name in list(os.environ):
+        if _is_model_env(name):
+            monkeypatch.delenv(name, raising=False)
 
 
 def _scan_to(repo: GitRepo, tmp_path: Path, out_name: str = "report.json") -> tuple[int, Path]:
@@ -141,8 +140,8 @@ def _scan_json(repo: GitRepo, tmp_path: Path) -> dict[str, Any]:
     return json.loads(out.read_text(encoding="utf-8"))
 
 
-def _rules(doc: dict[str, Any]) -> list[tuple[int, str | None, str]]:
-    return [(r["line"], r["checker"], r["text"]) for r in doc["rules"]]
+def _rules(doc: dict[str, Any]) -> list[tuple[str, int, str | None, str]]:
+    return [(r["file"], r["line"], r["checker"], r["text"]) for r in doc["rules"]]
 
 
 # --- AC-F2.1: offline, model-free runs give the same results ------------------------------------
@@ -162,8 +161,21 @@ def test_ac_f2_1_blocked_network_zero_attempts_and_same_results(
             "app.py": HTTPX_SITE,
         },
     }
-    for name in MODEL_KEY_VARS:
-        monkeypatch.delenv(name, raising=False)
+    # Pin the wildcard filter with keys a fixed known-provider list would miss.
+    monkeypatch.setenv("FUTURE_PROVIDER_API_KEY", "probe")
+    monkeypatch.setenv("FUTURE_PROVIDER_TOKEN", "probe")
+    assert "FUTURE_PROVIDER_API_KEY" in os.environ
+    assert "FUTURE_PROVIDER_TOKEN" in os.environ
+
+    # Build the subprocess env while the probes are still present so the filter in
+    # _clean_env cannot silently pass because _strip_model_env removed them earlier.
+    clean_env = _clean_env(tmp_path / "home")
+    assert "FUTURE_PROVIDER_API_KEY" not in clean_env
+    assert "FUTURE_PROVIDER_TOKEN" not in clean_env
+
+    _strip_model_env(monkeypatch)
+    assert "FUTURE_PROVIDER_API_KEY" not in os.environ
+    assert "FUTURE_PROVIDER_TOKEN" not in os.environ
 
     for label, files in fixtures.items():
         repo = _repo(tmp_path, f"f2_1_{label}", files)
@@ -216,8 +228,8 @@ def test_ac_f2_3_five_shapes_cli(tmp_path: Path) -> None:
 
     got = _rules(doc)
     assert len(got) == 5, "AC-F2.3: exactly 5 rules are recognized"
-    assert [line for line, _, _ in got] == [1, 2, 3, 4, 5], "AC-F2.3: lines 1-5"
-    assert [checker for _, checker, _ in got] == list(F2_3_CHECKERS), (
+    assert [line for _, line, _, _ in got] == [1, 2, 3, 4, 5], "AC-F2.3: lines 1-5"
+    assert [checker for _, _, checker, _ in got] == list(F2_3_CHECKERS), (
         "AC-F2.3: mapped to the HTTP client, test framework, string formatting, logging "
         "and exception handling checkers respectively"
     )
@@ -238,7 +250,8 @@ def test_ac_f2_4_paragraph_cli(tmp_path: Path) -> None:
 
     got = _rules(doc)
     assert len(got) == 1, f"AC-F2.4: one rule is recognized, got {got}"
-    line, checker, _ = got[0]
+    file, line, checker, _ = got[0]
+    assert file == "AGENTS.md", "AC-F2.4: recognized in the instruction file"
     assert line == 3, "AC-F2.4: recognized at line 3"
     assert checker == "http-client", "AC-F2.4: mapped to the HTTP client checker"
 
@@ -256,8 +269,8 @@ def test_ac_f2_5_eight_rules_cli(tmp_path: Path) -> None:
 
     got = _rules(doc)
     assert len(got) == 8, "AC-F2.5: exactly 8 rules are recognized"
-    assert [line for line, _, _ in got] == [1, 2, 3, 4, 5, 6, 7, 8], "AC-F2.5: lines 1-8"
-    assert [checker for _, checker, _ in got] == list(F2_5_CHECKERS), (
+    assert [line for _, line, _, _ in got] == [1, 2, 3, 4, 5, 6, 7, 8], "AC-F2.5: lines 1-8"
+    assert [checker for _, _, checker, _ in got] == list(F2_5_CHECKERS), (
         "AC-F2.5: each rule is mapped to the checker in parentheses and to no other checker"
     )
 
@@ -266,11 +279,24 @@ def test_ac_f2_5_eight_rules_cli(tmp_path: Path) -> None:
 
 
 def test_ac_f2_6_ambiguous_no_warning(tmp_path: Path) -> None:
-    files: dict[str, str | bytes] = {
-        "AGENTS.md": "- Never use print or requests.\n",
-        "app.py": HTTPX_SITE,
-    }
-    repo = _repo(tmp_path, "f2_6", files)
+    base_code = (
+        "import logging\nimport httpx\n\nlogger = logging.getLogger(__name__)\n"
+        + "".join(f'logger.info("ok {k}")\n' for k in range(6))
+        + "".join(f'httpx.get("http://x/{k}")\n' for k in range(6))
+    )
+    head_code = (
+        "import requests\n\n"
+        + "".join(f'print("bad {k}")\n' for k in range(6))
+        + "".join(f'requests.get("http://x/{k}")\n' for k in range(6))
+    )
+    repo = _repo(
+        tmp_path,
+        "f2_6",
+        {"AGENTS.md": "- Never use print or requests.\n", "src/app.py": base_code},
+    )
+    # If mapping wrongly chose either tied checker, this code change would make the rule
+    # Stale and emit a warning; the rule stays Not verifiable and silent instead.
+    repo.commit_files("head", {"src/app.py": head_code}, date=HEAD_DATE)
     doc = _scan_json(repo, tmp_path)
 
     rules = doc["rules"]
@@ -280,29 +306,18 @@ def test_ac_f2_6_ambiguous_no_warning(tmp_path: Path) -> None:
     )
     assert rules[0]["checker"] is None, "AC-F2.6: no checker is guessed"
 
-    text = subprocess.run(  # noqa: S603 - argv list, no shell
-        [
-            sys.executable,
-            "-m",
-            "conventiondrift",
-            "scan",
-            "--repo",
-            str(repo.path),
-            "--format",
-            "text",
-        ],
-        cwd=tmp_path,
-        env=_clean_env(tmp_path / "home"),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=120,
-        check=False,
-    )
-    assert text.returncode == 0, text.stderr
-    assert "::warning" not in text.stdout and "::warning" not in text.stderr, (
-        "AC-F2.6: the ambiguous rule produces no warning"
-    )
+    fake = FakeGitHub()
+    stdout = io.BytesIO()
+    env = action_support.runner_env(tmp_path, repo.path, inputs={"sarif": "false"})
+    components = fake.components(env=env, stdout=stdout)
+    exit_code = action.main(env=env, components=components)
+    assert exit_code == 0, "AC-F2.6: the Action run succeeds"
+    output = stdout.getvalue().decode("utf-8", "replace")
+    assert "::warning" not in output, "AC-F2.6: the ambiguous rule produces no warning annotation"
+    assert fake.comment_bodies() == [], "AC-F2.6: the ambiguous rule produces no warning comment"
+    report = json.loads(action_support.artifacts(env)["report.json"])
+    assert report["rules"][0]["checker"] is None, "AC-F2.6: the report guesses no checker"
+    assert report["rules"][0]["head"]["verdict"] == "Not verifiable"
 
 
 # --- AC-F2.7: an unmappable rule is summary-only ------------------------------------------------
