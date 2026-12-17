@@ -19,8 +19,9 @@
   local numbers are noisy; before/after pairs were taken on the same host and the latest
   retune run is labelled with its load average (~14).
 - Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-26.04), seed
-  `20261112`, evidence supplied by the DevOps Engineer. Hosted post-tuning confirmation against
-  the latest CON-59 head is pending.
+  `20261112`, evidence supplied by the DevOps Engineer. Hosted confirmation is **not green**:
+  B10k and E.12 failures on the recorded heads are listed below; the latest measured head
+  `d35b31f` failed B10k wall/head-analyze on slow-host jobs, and E.12 on `d35b31f` was held.
 
 ## Hosted baseline before tuning (base `c82938f`)
 
@@ -56,12 +57,41 @@ both the JSON chunk corruption and the hidden verdict cost.
 | 4 | 54.296 s | 0.008 | 3.235 | **32.546** | 0.409 | 1.711 | 0.171 | Head >31.25 s fails |
 | 5 | **67.775 s** | 0.010 | 3.204 | **43.218** | 1.824 | 2.133 | 0.202 | Wall >60 s and head >31.25 s fail |
 
-The `d6848fe` JSON reports now parse cleanly (chunk corruption fixed), and B500 on `d6848fe`
-had 5/5 walls under 15 s (4.995, 6.802, 4.732, 5.482, 6.490 s) with all stages under tolerance
-(head-analyze 1.917-3.022 s, base-analyze 0.037-0.060 s). E.12 was held and is not measured on
-`d6848fe`. The B10k gap between Action wall and text-run stage sum is ~16-18 s, dominated by
-streaming/writing the ~1.9 GB `report.json` artifact on the hosted runner. This failed hosted
-run is recorded honestly: T-034 is **not** performance-green until a rerun passes.
+The `d6848fe` JSON reports parse cleanly (chunk corruption fixed), and B500 on `d6848fe` had
+5/5 walls under 15 s (4.995, 6.802, 4.732, 5.482, 6.490 s) with all stages under tolerance
+(head-analyze 1.917-3.022 s, base-analyze 0.037-0.060 s). The B10k gap between Action wall and
+text-run stage sum is ~16-18 s, dominated by streaming/writing the ~1.9 GB `report.json`
+artifact on the hosted runner.
+
+**E.12 on `d6848fe` (run `49983357844`) also failed, 5/5 walls >60 s:** walls 104.739, 101.201,
+91.539, 85.881, 103.578 s (median 101.201 s); per-run stages (startup/discover/head-analyze/
+base-analyze/history/report): run 1 0.011/5.390/**53.317**/**28.753**/3.205/0.028; run 2
+0.010/5.143/**46.452**/**23.710**/5.594/0.027; run 3 0.009/3.925/**41.766**/**20.884**/2.898/0.025;
+run 4 0.010/3.843/**39.138**/**20.242**/4.888/0.022; run 5
+0.011/5.475/**54.589**/**29.411**/3.168/0.028. All five reports were valid JSON with the expected
+finding `("AGENTS.md:6", "made-stale-by-code")`; `workers=4`, files_parsed=15000,
+ast_nodes=55,374,637. The wall gaps were ~10.9-22.0 s. This failed run is recorded honestly:
+T-034 is **not** performance-green.
+
+## Hosted retune on `d35b31f` (B10k run `49985908010`, B500 run `49987535146`)
+
+B10k 5 fresh sequential `ubuntu-latest` jobs, Action ref `d35b31f`, workers=4, files_parsed
+10050, ast_nodes 37300213, all reports valid JSON with the expected findings:
+
+| Job | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report (text) | Result |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | **63.275 s** | 0.012 | 4.233 | **43.988** | 0.503 | 2.156 | 0.182 | Wall >60 s and head >31.25 s fail |
+| 2 | 47.007 s | 0.008 | 3.195 | 24.695 | 0.340 | 1.739 | 0.183 | Pass |
+| 3 | 49.026 s | 0.009 | 3.238 | 24.905 | 0.362 | 1.792 | 0.195 | Pass |
+| 4 | 56.433 s | 0.010 | 3.190 | **32.112** | 0.418 | 2.202 | 0.197 | Head >31.25 s fails |
+| 5 | **68.290 s** | 0.010 | 4.078 | **46.250** | 0.558 | 2.299 | 0.239 | Wall >60 s and head >31.25 s fail |
+
+The slow-run host variance (head 24.7-46.3 s, wall 47.0-68.3 s; wall gap 12.2-18.5 s) still
+breaks AC-N2.1 on 2/5 walls and 3/5 head-analyze budgets. B500 on `d35b31f` passed 5/5 walls
+under 15 s (5.164, 6.716, 6.612, 6.986, 5.914 s; median 6.612 s) with all stages inside
+tolerance (head-analyze 1.444-2.701 s, base-analyze 0.048-0.084 s) and valid reports/findings.
+**E.12 on `d35b31f` was not run** (held after the B10k failure), so hosted E.12 remains
+unmeasured on the retuned analysis.
 
 ## Local baseline before tuning (base branch `c82938f`)
 
@@ -131,9 +161,10 @@ local E.12 wall >60. Baseline B10k also exceeded the 60 s hard limit (median 84.
 Local retune status: B10k, B500 and E.12 walls and all recorded stages are within
 budgets/tolerance in these local runs under a shared load average of ~14 (E.12 `base-analyze`
 5.154 s is within the 6.25 s tolerance; earlier local 8.040 s was on a different load). This
-does **not** establish hosted acceptance: the latest hosted run on `d6848fe` failed B10k wall
-and head-analyze as recorded above, and hosted E.12 has not been measured on this retune head.
-The remaining gate is a fresh hosted rerun on the retune commit.
+does **not** establish hosted acceptance: hosted `d35b31f` B10k failed wall/head-analyze on
+3/5 slow jobs as recorded above, and hosted E.12 has not been measured on `d35b31f`. The
+remaining gate is a hosted rerun on a new retuned commit; host variance (~1.8x in the workflow
+notes) still threatens absolute stage and wall budgets.
 
 ## Correctness checks for the streaming/scope fixes
 

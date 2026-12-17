@@ -699,3 +699,73 @@ def test_an_entry_point_flip_handled_as_changed_matches_a_full_base() -> None:
     )
     full = analyze(files, checkers=checkers, is_script=never, entry_points=base_ep)
     assert incremental_base(head, base_changed, flipped).py_sites == full.py_sites
+
+
+def test_analyze_batch_restores_gc_state_on_success_and_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The batch GC pause is always restored, including when a worker batch raises."""
+    import gc
+
+    from conventiondrift.checkers import pool
+    from conventiondrift.checkers.walk import Walker as RealWalker
+
+    real_walker = RealWalker
+    gc.enable()
+    try:
+        outcome = pool.analyze_batch((), ())
+        assert outcome.files == ()
+        assert gc.isenabled()
+
+        def broken_walker(checkers: object) -> object:
+            raise RuntimeError("walker failed")
+
+        monkeypatch.setattr("conventiondrift.checkers.pool.Walker", broken_walker)
+        with pytest.raises(RuntimeError, match="walker failed"):
+            pool.analyze_batch((), ())
+        assert gc.isenabled()
+    finally:
+        gc.enable()
+
+    gc.disable()
+    try:
+        monkeypatch.setattr("conventiondrift.checkers.pool.Walker", real_walker)
+        outcome = pool.analyze_batch((), ())
+        assert outcome.files == ()
+        assert not gc.isenabled()
+        monkeypatch.setattr("conventiondrift.checkers.pool.Walker", broken_walker)
+        with pytest.raises(RuntimeError, match="walker failed"):
+            pool.analyze_batch((), ())
+        assert not gc.isenabled()
+    finally:
+        gc.enable()
+        monkeypatch.setattr("conventiondrift.checkers.pool.Walker", real_walker)
+
+
+def test_analyze_restores_gc_state_when_the_pool_step_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The parent analysis GC pause is restored after pool failure or disablement."""
+    import gc
+
+    from conventiondrift.checkers import pool
+
+    def broken_pool(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("pool failed")
+
+    monkeypatch.setattr(pool, "_run_batches", broken_pool)
+    gc.enable()
+    try:
+        with pytest.raises(RuntimeError, match="pool failed"):
+            pool.analyze([], checkers={}, is_script=lambda _path: False)
+        assert gc.isenabled()
+    finally:
+        gc.enable()
+
+    gc.disable()
+    try:
+        with pytest.raises(RuntimeError, match="pool failed"):
+            pool.analyze([], checkers={}, is_script=lambda _path: False)
+        assert not gc.isenabled()
+    finally:
+        gc.enable()

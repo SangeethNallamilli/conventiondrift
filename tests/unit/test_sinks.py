@@ -30,6 +30,7 @@ from conventiondrift.sinks import (
     TEMP_ENV,
     ActionSinks,
     EnvSinks,
+    stream_json_chunks,
 )
 
 POSIX = os.name != "nt"
@@ -789,3 +790,61 @@ def test_the_sink_methods_never_raise_for_a_bad_destination(tmp_path: Path) -> N
     )
     for call in calls:  # each one reports, none raises
         assert call() in ("written", "refused", "unavailable", None)
+
+
+def test_stream_json_chunks_propagates_a_writer_failure_and_joins() -> None:
+    """A disk/write error in the writer thread reaches the producer without hanging."""
+
+    class BrokenTarget:
+        def write(self, data: bytes) -> int:
+            raise OSError("disk full")
+
+        def flush(self) -> None:
+            raise AssertionError("flush must not run after a write failure")
+
+    target = BrokenTarget()
+    emitted: list[bytes] = []
+
+    def produce(emit: Callable[[bytes], None]) -> None:
+        for chunk in (b"a" * 65536, b"b" * 65536, b"c" * 65536):
+            emitted.append(chunk)
+            emit(chunk)
+
+    with pytest.raises(OSError, match="disk full"):
+        stream_json_chunks(target, produce)  # type: ignore[arg-type]
+    assert emitted
+
+
+def test_stream_json_chunks_propagates_a_producer_failure_after_joining() -> None:
+    """A serializer exception propagates and the writer has flushed queued chunks."""
+    written: list[bytes] = []
+
+    class Target:
+        def write(self, data: bytes) -> int:
+            written.append(data)
+            return len(data)
+
+        def flush(self) -> None:
+            return None
+
+    def produce(emit: Callable[[bytes], None]) -> None:
+        emit(b"first")
+        raise ValueError("serializer failed")
+
+    with pytest.raises(ValueError, match="serializer failed"):
+        stream_json_chunks(Target(), produce)  # type: ignore[arg-type]
+    assert written == [b"first"]
+
+
+def test_stream_json_chunks_propagates_a_flush_failure() -> None:
+    """A flush error at end of stream is raised like a write error."""
+
+    class FlushFails:
+        def write(self, data: bytes) -> int:
+            return len(data)
+
+        def flush(self) -> None:
+            raise OSError("flush failed")
+
+    with pytest.raises(OSError, match="flush failed"):
+        stream_json_chunks(FlushFails(), lambda emit: emit(b"chunk"))  # type: ignore[arg-type]
