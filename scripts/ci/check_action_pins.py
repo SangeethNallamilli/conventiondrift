@@ -16,7 +16,7 @@ IMAGE_RE = re.compile(
     r"^(?P<indent>\s*)image:\s*[\'\"]?(?P<value>[^\'\"\s#]+)[\'\"]?\s*(?P<comment>#.*)?\s*$"
 )
 USES_RE = re.compile(
-    r"^(?P<indent>\s*)uses:\s*['\"]?(?P<value>[^'\"\s#]+)['\"]?\s*(?P<comment>#.*)?\s*$"
+    r"^(?P<indent>\s*)(?:-\s*)?uses:\s*['\"]?(?P<value>[^'\"\s#]+)['\"]?\s*(?P<comment>#.*)?\s*$"
 )
 BANNED_TRIGGERS = ("pull_request_target", "workflow_run")
 

@@ -57,6 +57,14 @@ pending the T-N2.3/CON-60 slowdown branch; `--apply --benchmark-branch <branch>`
 when that branch exists. Expected check outcomes are to be recorded on each PR's exact head
 (and run IDs added here) before the demo evidence is marked complete.
 
+**Gate bug found by the action-pin demo:** PR #233's first `pin-lint` run passed because
+`scripts/ci/check_action_pins.py` matched `uses:` only at the start of a line and skipped the
+standard `- uses:` step form. This branch fixes the regex and adds 5 regression tests in
+`tests/release/test_check_action_pins.py`; once the fix lands on `release/develop`, PR #233
+must be re-run on its exact head and is expected to fail `pin-lint` while control PR #234
+stays green. The other demo results are still pending their first CI runs; no expected result
+is claimed as observed until its run ID is recorded here.
+
 ### What to check after creation
 
 For each pair, confirm the named job result on the PR's exact head and record the run IDs in
