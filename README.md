@@ -111,3 +111,11 @@ On a `pull_request` event, GitHub runs the workflow file from the pull request's
 - Use `fail-on: new-stale` or `fail-on: any-stale` only together with those branch-protection controls.
 
 `SECURITY.md` and `THREAT-MODEL.md` describe the security design in more detail.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, local checks and the pull request workflow. The [Code of Conduct](CODE_OF_CONDUCT.md) describes how to participate in the project.
+
+Every commit needs a `Signed-off-by:` line (DCO). For your first contribution, look for issues labeled `good first issue`.
+
+Report security problems privately as described in [SECURITY.md](SECURITY.md). Never report a vulnerability in a public issue.
