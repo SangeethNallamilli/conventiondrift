@@ -880,6 +880,23 @@ def test_side_result_does_not_scan_recent_lines_linearly() -> None:
     assert r.verdict is M
 
 
+def test_side_result_sparse_recent_lookup_hits_and_misses() -> None:
+    # Wider spans with few recent lines take the per-line binary-search path.
+    # Two present lines hit both first-hit and later-hit branches; an absent line
+    # in another wide file exercises the no-hit branch without scanning sites.
+    hits = [site("src/a.py", line, "httpx") for line in range(1, 21)]
+    misses = [site("src/b.py", line, "httpx") for line in range(1, 40, 2)]
+    recent = frozenset({("src/a.py", 2), ("src/a.py", 15), ("src/b.py", 2)})
+    r = build(hits + misses, recent)
+    assert r.recent == Counts(2, 0, 2)
+    by_key = {(s.site.file, s.site.line): s.recent for s in r.sites}
+    assert [key for key, is_recent in by_key.items() if is_recent] == [
+        ("src/a.py", 2),
+        ("src/a.py", 15),
+    ]
+    assert not any(by_key[("src/b.py", line)] for line in range(1, 40, 2))
+
+
 def test_side_result_min_sites_boundary() -> None:
     # AC-F4.7 / AC-E.19 through the builder.
     four = build(FIVE_REQUESTS[:4], frozenset(("src/a.py", i) for i in range(1, 6)))

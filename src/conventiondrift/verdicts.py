@@ -28,7 +28,7 @@ ranges) is C5's job. ``decide()`` still guards ``min_sites >= 1``,
 """
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from typing import Literal
 
@@ -39,7 +39,6 @@ from conventiondrift.model import (
     RuleMatch,
     SideResult,
     Site,
-    SiteResult,
     Thresholds,
     Verdict,
 )
@@ -119,13 +118,6 @@ def decide(
     ):
         return Verdict.MIGRATING
     return Verdict.CONTESTED
-
-
-def _count(results: Sequence[SiteResult]) -> Counts:
-    following = sum(1 for r in results if r.follows)
-    return Counts(
-        following=following, contradicting=len(results) - following, relevant=len(results)
-    )
 
 
 def _match_is_valid(match: RuleMatch, options: AbstractSet[str]) -> bool:
