@@ -459,7 +459,12 @@ def test_the_worker_backstop_also_refuses_the_repo_root(
         return
     with pytest.raises(ComponentError) as info:
         analyze(_many(65), checkers=reg(PRINT), is_script=never, max_workers=2, repo_root=root)
-    assert info.value.message == "process pool failed: BrokenProcessPool"
+    assert info.value.component == "checkers"
+    # Windows may surface OSError when the worker initializer refuses the repo root.
+    assert info.value.message in (
+        "process pool failed: BrokenProcessPool",
+        "process pool failed: OSError",
+    )
 
 
 @pytest.mark.parametrize("value", ["0", "", "true", " 1", "1 "])
