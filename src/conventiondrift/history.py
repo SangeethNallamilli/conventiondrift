@@ -82,6 +82,10 @@ PATCH_CAP_NOTE: Final = (
     f"History reading stopped at {PATCH_MAX_BYTES // 2**20} MiB of patch text, "
     "so recent adherence may be incomplete."
 )
+PRE_WINDOW_STOP_NOTE: Final = (
+    f"History reading stopped after {PRE_WINDOW_RUN} consecutive commits dated before the "
+    "window, so recent adherence may be incomplete."
+)
 SCAN_LINE_LIMIT_NOTE: Final = (
     f"Changed files over {SCAN_LINE_LIMIT:,} lines were treated as entirely recent "
     "without a line diff, so recent adherence may be approximate."
@@ -373,18 +377,21 @@ def _since(end: datetime, days: int) -> datetime:
         return datetime.min.replace(tzinfo=UTC)
 
 
-def _segment(chain: Sequence[tuple[str, datetime]], start: datetime) -> tuple[int, bool]:
-    """How many chain commits to keep (S4), and whether the chain may have been cut at the cap.
+def _segment(chain: Sequence[tuple[str, datetime]], start: datetime) -> tuple[int, bool, bool]:
+    """How many chain commits to keep (S4), whether the chain may have been cut at the
+    cap, and whether the pre-window run stopped the walk.
 
-    The flag is only a candidate: a chain of exactly ``COMMIT_CAP`` commits is cut
-    short only if its oldest commit has a parent (see ``_has_parent``).
+    The cap flag is only a candidate: a chain of exactly ``COMMIT_CAP`` commits is cut
+    short only if its oldest commit has a parent (see ``_has_parent``). The pre-window
+    flag says the run reached ``PRE_WINDOW_RUN``; ``_walk`` decides whether that cut off
+    older commits and left lines undated before it emits ``PRE_WINDOW_STOP_NOTE``.
     """
     run = 0
     for position, (_, when) in enumerate(chain):
         run = run + 1 if when < start else 0
         if run >= PRE_WINDOW_RUN:
-            return position + 1, False
-    return len(chain), len(chain) >= COMMIT_CAP
+            return position + 1, False, True
+    return len(chain), len(chain) >= COMMIT_CAP, False
 
 
 def _has_parent(git: GitReaderProtocol, sha: str) -> bool:
@@ -406,11 +413,11 @@ def _walk(
 ) -> tuple[set[tuple[str, int]], list[str], set[str]]:
     """Date ``wanted`` (file -> tip lines) over the S4 segment ending at ``tip``.
 
-    Returns the recent (file, line) pairs, the cap notes and the files in which a bare
-    carriage return was read.
+    Returns the recent (file, line) pairs, the truncation notes and the files in which a
+    bare carriage return was read.
     """
     chain = git.first_parent_chain(tip, COMMIT_CAP)
-    keep, commit_capped = _segment(chain, start)
+    keep, commit_capped, pre_window_stopped = _segment(chain, start)
     notes: list[str] = []
     if not chain:
         return set(), notes, set()
@@ -447,6 +454,12 @@ def _walk(
         notes.append(PATCH_CAP_NOTE)
     if commit_capped and replay.undated and _has_parent(git, chain[-1][0]):
         notes.append(COMMIT_CAP_NOTE)
+    if (
+        pre_window_stopped
+        and replay.undated
+        and (keep < len(chain) or (len(chain) == COMMIT_CAP and _has_parent(git, chain[-1][0])))
+    ):
+        notes.append(PRE_WINDOW_STOP_NOTE)
     return replay.recent, notes, replay.bare_cr
 
 

@@ -14,6 +14,7 @@ from typing import get_args
 from conventiondrift.compare import compare
 from conventiondrift.core import FailOn, RunContext
 from conventiondrift.fallback import WITHHELD
+from conventiondrift.history import PRE_WINDOW_STOP_NOTE
 from conventiondrift.model import (
     Case,
     CausingFile,
@@ -701,6 +702,13 @@ def test_notes_from_other_components_are_escaped_but_not_rewritten() -> None:
     body = render_summary(_result(notes=(note,)), _ctx())
     assert md(note) in body
     assert "see <img>" not in body.replace(md(note), "")
+
+
+def test_the_history_pre_window_stop_note_appears_in_the_summary() -> None:
+    body = render_summary(_result(notes=(PRE_WINDOW_STOP_NOTE,)), _ctx())
+    assert "## Notes" in body
+    assert md(PRE_WINDOW_STOP_NOTE) in body
+    assert "so recent adherence may be incomplete." in body
 
 
 def test_text_report_covers_the_same_sections_as_the_summary() -> None:

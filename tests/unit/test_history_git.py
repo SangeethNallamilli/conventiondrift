@@ -204,7 +204,7 @@ def test_the_walk_stops_after_the_pre_window_run_and_still_matches(
         tips={"head": git_tip},
     )
     assert {(p, n) for _, p, n in result.recent} == {("a.py", 8)}
-    assert result.notes == ()
+    assert result.notes == (history.PRE_WINDOW_STOP_NOTE,)
 
 
 def test_a_file_without_a_trailing_newline_matches(repo: GitRepo, reader: GitReader) -> None:

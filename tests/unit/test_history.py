@@ -90,6 +90,10 @@ def test_the_notes_use_the_pm_approved_wording() -> None:
     assert history.PATCH_CAP_NOTE == (
         "History reading stopped at 256 MiB of patch text, so recent adherence may be incomplete."
     )
+    assert history.PRE_WINDOW_STOP_NOTE == (
+        "History reading stopped after 200 consecutive commits dated before the window, "
+        "so recent adherence may be incomplete."
+    )
     assert history.SCAN_LINE_LIMIT_NOTE == (
         "Changed files over 5,000 lines were treated as entirely recent without a line diff, "
         "so recent adherence may be approximate."
@@ -806,7 +810,7 @@ def test_the_walk_stops_after_200_consecutive_pre_window_commits() -> None:
     result = compute_recent(git, window(), {"head": {"a.py": lines(1)}}, tips={"head": HEAD})
     # Commit 0 is in the window; commits 1..200 are the 200 consecutive old ones.
     assert git.patch_calls == [(chain[201][0], HEAD)]
-    assert result.notes == ()
+    assert result.notes == (history.PRE_WINDOW_STOP_NOTE,)
 
 
 def test_an_in_window_or_future_commit_resets_the_run() -> None:
@@ -853,7 +857,56 @@ def test_the_run_counts_from_the_tip_and_a_run_stop_is_not_a_cap_hit(
     # The tip itself is the first of the run, so the segment is the tip and its parent.
     assert git.patch_calls == [(chain[2][0], HEAD)]
     assert git.chain_calls == [(HEAD, COMMIT_CAP)]  # no probe past the chain
+    assert result.notes == (history.PRE_WINDOW_STOP_NOTE,)
+
+
+def test_no_pre_window_note_when_every_line_was_dated() -> None:
+    chain = long_chain(300, lambda i: when(0 if i == 0 else 100 + i))
+    patches = [marker(HEAD) + file_diff(b"a.py", hunk(1, 0, 1, 1))]
+    git = FakeGit(chain, patches)
+    result = compute_recent(git, window(), {"head": {"a.py": lines(1)}}, tips={"head": HEAD})
+    assert result.recent == {("head", "a.py", 1)}
     assert result.notes == ()
+
+
+def test_a_pre_window_stop_at_the_root_emits_no_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(history, "PRE_WINDOW_RUN", 2)
+    chain = long_chain(2, lambda i: when(100 + i))  # two old commits and no older parent
+    git = FakeGit(chain, [])
+    result = compute_recent(git, window(), {"head": {"a.py": lines(1)}}, tips={"head": HEAD})
+    assert git.patch_calls == [(None, HEAD)]
+    assert result.notes == ()
+
+
+def test_the_pre_window_stop_never_adds_recent_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # One-way property: cutting the walk short can only lose recent lines, never gain one.
+    # The oldest commit is forged into the window behind the two pre-window commits.
+    chain = [
+        (sha(1), when(1)),  # newest: changes a.py line 2 (in the window)
+        (sha(2), when(100)),  # pre-window: changes a.py line 3
+        (sha(3), when(101)),  # pre-window: changes b.py
+        (sha(4), when(2)),  # forged in-window oldest commit: changes a.py line 1
+    ]
+    patches = [
+        marker(sha(1)) + file_diff(b"a.py", hunk(2, 1, 2, 1)),
+        marker(sha(2)) + file_diff(b"a.py", hunk(3, 1, 3, 1)),
+        marker(sha(3)) + file_diff(b"b.py", hunk(1, 0, 1, 1)),
+        marker(sha(4)) + file_diff(b"a.py", hunk(1, 1, 1, 1)),
+    ]
+    sites: Sites = {"head": {"a.py": lines(1, 2, 3)}}
+
+    monkeypatch.setattr(history, "PRE_WINDOW_RUN", 2)
+    truncated = compute_recent(FakeGit(chain, patches[:3]), window(), sites, tips={"head": HEAD})
+    monkeypatch.setattr(history, "PRE_WINDOW_RUN", 10)
+    full = compute_recent(FakeGit(chain, patches), window(), sites, tips={"head": HEAD})
+
+    assert truncated.recent == {("head", "a.py", 2)}
+    assert truncated.recent <= full.recent
+    assert full.recent - truncated.recent == {("head", "a.py", 1)}
+    assert truncated.notes == (history.PRE_WINDOW_STOP_NOTE,)
+    assert full.notes == ()
 
 
 def sites_a() -> Sites:
@@ -925,6 +978,19 @@ def test_the_200_run_ending_exactly_at_the_cap_is_not_a_cap_hit() -> None:
     git = FakeGit(chain, [])
     result = compute_recent(git, window(), {"head": {"a.py": lines(1)}}, tips={"head": HEAD})
     assert result.notes == ()
+
+
+def test_the_200_run_ending_exactly_at_the_cap_with_an_older_parent_notes_it() -> None:
+    # The 200th consecutive pre-window commit is the last one the commit cap returns,
+    # but an older parent exists past the cap, so the stop truncated the walk.
+    chain = long_chain(
+        COMMIT_CAP + 1,
+        lambda i: when(100 + i) if i >= COMMIT_CAP - 200 else when(1),
+    )
+    git = FakeGit(chain, [])
+    result = compute_recent(git, window(), {"head": {"a.py": lines(1)}}, tips={"head": HEAD})
+    assert git.chain_calls == [(HEAD, COMMIT_CAP), (chain[COMMIT_CAP - 1][0], 2)]
+    assert result.notes == (history.PRE_WINDOW_STOP_NOTE,)
 
 
 # ---------------------------------------------------------------- patch-byte cap (A-5)
