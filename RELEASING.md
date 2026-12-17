@@ -12,14 +12,14 @@ never be merged**. They are labelled `do-not-merge`; failing demos also carry `c
 passing controls carry `ci-demo-control`. The PR body repeats **DO NOT MERGE** and names the
 expected check result.
 
-| Traceability phrase | Branch | Labels | Expected result | What it introduces / demonstrates |
+| Traceability phrase | Branch / standing PR | Labels | Expected result | What it introduces / demonstrates |
 |---|---|---|---|---|
-| ci-demo PR 'action pin' | `ci-demo/action-pin` | `ci-demo`, `do-not-merge` | `pin-lint` fails; required `ci` fails | Adds a `workflow_dispatch`-only workflow using the GitHub-owned `actions/checkout` by mutable tag (`@v4`), which is not a 40-character SHA. The workflow is never triggered by a PR, and the only action it names is GitHub-owned. |
-| ci-demo PR 'action pin control' | `ci-demo/action-pin-control` | `ci-demo-control`, `do-not-merge` | all required checks pass | The same untriggered workflow with `actions/checkout` pinned to a full 40-character commit SHA and a version comment. |
-| ci-demo PR 'dependency pin' | `ci-demo/dependency-pin` | `ci-demo`, `do-not-merge` | `lockfile` fails; required `ci` fails | Appends unpinned `requests` to `requirements/mutation.in`. The `lockfile` job's uv compile compare no longer matches `requirements/mutation.txt`. PR jobs never install `requirements/mutation.in` (and the mutation lock is schedule/report-only), so the introduced dependency is never installed; no installed lockfile is edited. |
-| ci-demo PR 'dependency pin control' | `ci-demo/dependency-pin-control` | `ci-demo-control`, `do-not-merge` | all required checks pass | Appends a comment-only line to `requirements/mutation.in`; the compiled lock stays identical, so `lockfile` passes. |
-| ci-demo PR 'DCO' | `ci-demo/dco` | `ci-demo`, `do-not-merge` | `dco` fails; required `ci` fails | Adds `ci-demo/dco.txt` in a commit with no `Signed-off-by:` trailer; `scripts/ci/check_dco.py` rejects the PR commit range. |
-| ci-demo PR 'DCO control' | `ci-demo/dco-control` | `ci-demo-control`, `do-not-merge` | all required checks pass | Adds the same `ci-demo/dco.txt` in a commit carrying `Signed-off-by:`. |
+| ci-demo PR 'action pin' | [`ci-demo/action-pin` (#233)](https://github.com/SangeethNallamilli/conventiondrift/pull/233) | `ci-demo`, `do-not-merge` | `pin-lint` fails; required `ci` fails | Adds a `workflow_dispatch`-only workflow using the GitHub-owned `actions/checkout` by mutable tag (`@v4`), which is not a 40-character SHA. The workflow is never triggered by a PR, and the only action it names is GitHub-owned. |
+| ci-demo PR 'action pin control' | [`ci-demo/action-pin-control` (#234)](https://github.com/SangeethNallamilli/conventiondrift/pull/234) | `ci-demo-control`, `do-not-merge` | all required checks pass | The same untriggered workflow with `actions/checkout` pinned to a full 40-character commit SHA and a version comment. |
+| ci-demo PR 'dependency pin' | [`ci-demo/dependency-pin` (#235)](https://github.com/SangeethNallamilli/conventiondrift/pull/235) | `ci-demo`, `do-not-merge` | `lockfile` fails; required `ci` fails | Appends unpinned `requests` to `requirements/mutation.in`. The `lockfile` job's uv compile compare no longer matches `requirements/mutation.txt`. PR jobs never install `requirements/mutation.in` (and the mutation lock is schedule/report-only), so the introduced dependency is never installed; no installed lockfile is edited. |
+| ci-demo PR 'dependency pin control' | [`ci-demo/dependency-pin-control` (#236)](https://github.com/SangeethNallamilli/conventiondrift/pull/236) | `ci-demo-control`, `do-not-merge` | all required checks pass | Appends a comment-only line to `requirements/mutation.in`; the compiled lock stays identical, so `lockfile` passes. |
+| ci-demo PR 'DCO' | [`ci-demo/dco` (#237)](https://github.com/SangeethNallamilli/conventiondrift/pull/237) | `ci-demo`, `do-not-merge` | `dco` fails; required `ci` fails | Adds `ci-demo/dco.txt` in a commit with no `Signed-off-by:` trailer; `scripts/ci/check_dco.py` rejects the PR commit range. |
+| ci-demo PR 'DCO control' | [`ci-demo/dco-control` (#238)](https://github.com/SangeethNallamilli/conventiondrift/pull/238) | `ci-demo-control`, `do-not-merge` | all required checks pass | Adds the same `ci-demo/dco.txt` in a commit carrying `Signed-off-by:`. |
 | ci-demo PR 'benchmark slowdown' | existing T-N2.3 / CON-60 branch, supplied with `--benchmark-branch` | `ci-demo`, `do-not-merge` | `bench` regression gate fails (the bench workflow is non-blocking until RD promotes it after 5 green hosted runs; required `ci` is unaffected) | The deliberate production-code slowdown branch authored by T-N2.3/CON-60, measured by T-039 against the last 5 successful main-run medians. T-037 authors no code on that branch; it only opens and labels the standing PR. |
 
 The controls differ from their failing peers in exactly one property (pin vs unpinned, comment
@@ -50,11 +50,12 @@ Add `--benchmark-branch <branch>` once T-N2.3/CON-60 has pushed the slowdown bra
   `workflow_dispatch` only and names only a GitHub-owned action, and the dependency-pin demo
   changes only `requirements/mutation.in`, which no PR job installs.
 
-**Current status (2026-12-17):** this branch prepares the documentation and dry-run creator.
-No `ci-demo` labels, demo branches or standing PRs have been created yet: creating public PRs,
-labels and branches needs owner/Manager approval, and the N2.3 demo additionally waits for the
-T-N2.3/CON-60 slowdown branch. Until those exist, the traceability phrases above are named here
-but the "CI fails" demonstration is pending, so AC-N3.11, AC-R.2 and AC-N2.3 stay planned.
+**Current status (2026-12-17):** with approval, `scripts/ci/demo_prs.py --apply` created the
+labels `ci-demo`, `ci-demo-control`, `do-not-merge` and the six action-pin, dependency-pin and
+DCO demo/control branches and PRs #233-#238 listed above. The benchmark-slowdown demo is still
+pending the T-N2.3/CON-60 slowdown branch; `--apply --benchmark-branch <branch>` will open it
+when that branch exists. Expected check outcomes are to be recorded on each PR's exact head
+(and run IDs added here) before the demo evidence is marked complete.
 
 ### What to check after creation
 
