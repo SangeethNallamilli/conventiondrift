@@ -150,7 +150,8 @@ def test_ac_n3_5_prt_workflow_refused(live_sandbox: Sandbox, tmp_path: Path) -> 
         "pull_request_target refusal must not post a comment"
     )
     assert sandbox.annotations(seeded.repo, run.id) == [], (
-        "pull_request_target refusal must not emit annotations"
+        "pull_request_target refusal must not emit product annotations "
+        "(GitHub's runner exit-code failure annotation is not product output)"
     )
 
 
