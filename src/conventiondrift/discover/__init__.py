@@ -4,13 +4,15 @@ commit's tree.
 
 The path and file-read primitives live in :mod:`conventiondrift.discover.safefs` and the
 gitignore-style matcher in :mod:`conventiondrift.discover.globmatch`. :func:`discover_tree`
-lists a commit through C3 (``tree`` then ``blob``), so no working-tree path is touched
-and ``.git/`` is never read (SEC-T10, SC-2.43). Problems with a file are
+lists a commit through C3 (``tree`` then batched ``blob_many`` when available, with a
+per-blob ``blob`` fallback), so no working-tree path is touched and ``.git/`` is never
+read (SEC-T10, SC-2.43). Problems with a file are
 :class:`~conventiondrift.model.SkippedFile` entries, never errors (I-11).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Protocol
@@ -37,7 +39,7 @@ from conventiondrift.discover.safefs import (
     size_limit,
     validate_relpath,
 )
-from conventiondrift.errors import FileSkipped
+from conventiondrift.errors import ComponentError, FileSkipped
 from conventiondrift.model import InstructionFile, ManifestFile, PyFile, SkippedFile, SkipReason
 
 if TYPE_CHECKING:
@@ -83,6 +85,8 @@ _OWN_FOLDER: Final = tuple(
 )
 _GENERATED_LINES: Final = 5
 _REGULAR_MODES: Final = frozenset({"100644", "100755", "100664"})
+#: Every line boundary ``str.splitlines`` recognises, in its longest-first form for CRLF.
+_LINE_BREAK: Final = re.compile(r"\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
 
 
 def instruction_scope(path: str) -> str | None:
@@ -98,9 +102,15 @@ def is_generated(text: str) -> bool:
     """True if the first 5 lines hold both "generated" and "do not edit", ignoring case (S6).
 
     ``text`` is the whole decoded blob, which C4 has already read up to the size limit
-    (1 MiB); only its first 5 lines are inspected.
+    (1 MiB); only its first 5 lines are inspected. Locate the fifth boundary instead of
+    splitting the whole file, matching every ``str.splitlines`` line separator.
     """
-    head = "\n".join(text.splitlines()[:_GENERATED_LINES]).casefold()
+    end = len(text)
+    for count, boundary in enumerate(_LINE_BREAK.finditer(text), start=1):
+        if count == _GENERATED_LINES:
+            end = boundary.start()
+            break
+    head = "\n".join(text[:end].splitlines()[:_GENERATED_LINES]).casefold()
     return "generated" in head and "do not edit" in head
 
 
@@ -183,6 +193,51 @@ class _Reader:
         except FileSkipped as exc:
             return exc.reason
         return data, text
+
+    def read_many(
+        self, items: Sequence[tuple[TreeEntry, FileKind]]
+    ) -> list[tuple[bytes, str] | SkipReason]:
+        """Read entries in order, batching blob reads when the reader supports it.
+
+        ``GitReader.blob_many`` is optional; other ``TreeReader`` implementations keep
+        the per-blob ``read`` path with identical skip reasons and error behavior.
+        """
+        if not items:
+            return []
+        batch = getattr(self._git, "blob_many", None)
+        if not callable(batch):
+            return [self.read(entry, kind) for entry, kind in items]
+        results: list[tuple[bytes, str] | SkipReason] = [(b"", "")] * len(items)
+        requests: list[tuple[int, str, int, FileKind]] = []
+        for index, (entry, kind) in enumerate(items):
+            mode, oid, size, _ = entry
+            if mode == "120000":
+                results[index] = "symlink"
+                continue
+            if mode not in _REGULAR_MODES or size is None:
+                results[index] = "special file"
+                continue
+            try:
+                check_size(size, kind, self._max)
+            except FileSkipped as exc:
+                results[index] = exc.reason
+                continue
+            requests.append((index, oid, size_limit(kind, self._max), kind))
+        if requests:
+            read = batch([(oid, limit) for _index, oid, limit, _kind in requests])
+            if len(read) != len(requests):
+                raise ComponentError("gitread", "unexpected git output")
+            for (index, _oid, _limit, kind), data in zip(requests, read, strict=True):
+                if data is None:
+                    results[index] = "size limit"
+                    continue
+                try:
+                    text = decode_text(data, "python" if kind == "python" else "instruction")
+                except FileSkipped as exc:
+                    results[index] = exc.reason
+                else:
+                    results[index] = (data, text)
+        return results
 
 
 def discover_tree(
@@ -305,18 +360,23 @@ def discover_tree(
             if instruction_scope(path) is not None and deep_wanted(path):
                 skip(escape_unsupported_path(path), REASON_WALK_LIMIT)
     instructions: list[InstructionFile] = []
+    instruction_reads: list[tuple[str, TreeEntry]] = []
     reads = 0  # the R2.6 cap bounds blob reads, so a file dropped later still uses a slot
     for path in instruction_candidates:
         if reads >= MAX_INSTRUCTION_FILES:
             skip(path, "cap exceeded")
         elif path in named or usable(path):
             reads += 1
-            got = reader.read(by_path[path], "instruction")
-            if isinstance(got, tuple):
-                scope = named[path] if path in named else instruction_scope(path) or ""
-                instructions.append(InstructionFile(path, got[0], scope, path in named))
-            else:
-                skip(path, got)
+            instruction_reads.append((path, by_path[path]))
+    instruction_results = reader.read_many(
+        [(entry, "instruction") for _path, entry in instruction_reads]
+    )
+    for (path, _entry), got in zip(instruction_reads, instruction_results, strict=True):
+        if isinstance(got, tuple):
+            scope = named[path] if path in named else instruction_scope(path) or ""
+            instructions.append(InstructionFile(path, got[0], scope, path in named))
+        else:
+            skip(path, got)
 
     scopes = frozenset(f.scope_dir for f in instructions)
     for path in deep:
@@ -328,6 +388,7 @@ def discover_tree(
             if deep_wanted(path):
                 skip(escape_unsupported_path(path), REASON_WALK_LIMIT)
     pys: list[PyFile] = []
+    py_reads: list[tuple[str, TreeEntry]] = []
     reads = 0
     for path in by_path:
         if (
@@ -341,11 +402,13 @@ def discover_tree(
             skip(path, "cap exceeded")
         elif usable(path):
             reads += 1
-            got = reader.read(by_path[path], "python")
-            if not isinstance(got, tuple):
-                skip(path, got)
-            elif not is_generated(got[1]):
-                pys.append(PyFile(path, got[0]))
+            py_reads.append((path, by_path[path]))
+    py_results = reader.read_many([(entry, "python") for _path, entry in py_reads])
+    for (path, _entry), got in zip(py_reads, py_results, strict=True):
+        if not isinstance(got, tuple):
+            skip(path, got)
+        elif not is_generated(got[1]):
+            pys.append(PyFile(path, got[0]))
     manifests, entry_points = _manifests(
         by_path, scopes, wanted, usable, reader, skip, frozenset(p.path for p in pys)
     )
@@ -371,12 +434,15 @@ def _manifests(
     """Kept manifests in path-byte order, plus console-script paths from well-formed TOML."""
     manifests: list[ManifestFile] = []
     points: set[str] = set()
+    manifest_paths: list[str] = []
     for path in by_path:
         if not is_manifest_name(path) or not _in_scope(path, scopes) or not wanted(path):
             continue
         if not usable(path):
             continue
-        got = reader.read(by_path[path], manifest_kind(path))
+        manifest_paths.append(path)
+    results = reader.read_many([(by_path[path], manifest_kind(path)) for path in manifest_paths])
+    for path, got in zip(manifest_paths, results, strict=True):
         if not isinstance(got, tuple):
             skip(path, got)
             continue
