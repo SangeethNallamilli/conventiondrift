@@ -470,11 +470,15 @@ def test_live_sandbox_readme_and_test_strategy_document_contract_and_gaps() -> N
     required = {
         "T-038",
         "CON-28",
-        "never been executed",
+        "provisioned",
+        "6bc2a24",
+        "49951271027",
+        "29/29 passed",
         "29",
         "skip-guarded",
         "CON-104",
         "CON-105",
+        "CON-106",
         "workflow_dispatch",
         "gh workflow run e2e-sandbox.yml",
         "e2e-sandbox-junit",
@@ -493,12 +497,21 @@ def test_live_sandbox_readme_and_test_strategy_document_contract_and_gaps() -> N
     }
     missing = sorted(item for item in required if item not in readme)
     assert missing == [], f"tests/e2e/README.md is missing required wording: {missing}"
+    for stale in ("not provisioned", "never been executed", "product summary omits"):
+        assert stale not in readme, f"tests/e2e/README.md keeps stale claim: {stale!r}"
     strategy = STRATEGY.read_text(encoding="utf-8")
     assert "tests/e2e/README.md" in strategy
     assert ".github/workflows/e2e-sandbox.yml" in strategy
     trace = TRACEABILITY.read_text(encoding="utf-8")
     assert ".github/workflows/e2e-sandbox.yml" in trace
-    assert "has never run live" in trace
+    assert "49951271027" in trace and "29/29" in trace
+    for stale in (
+        "has never run live",
+        "no live run has executed",
+        "product exits silently",
+        "product summary omits",
+    ):
+        assert stale not in trace, f"docs/TRACEABILITY.md keeps stale claim: {stale!r}"
 
 
 def test_expected_live_test_count_matches_driver_functions() -> None:
