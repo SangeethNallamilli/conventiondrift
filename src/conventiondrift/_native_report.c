@@ -9,6 +9,9 @@
  * hand-built rows never reach here; jsonreport.py keeps the defensive Python path.
  */
 #define PY_SSIZE_T_CLEAN
+#ifndef Py_LIMITED_API
+#define Py_LIMITED_API 0x030B0000
+#endif
 #include <Python.h>
 
 #include <stddef.h>
@@ -72,7 +75,7 @@ typedef struct {
     size_t out_len;
 } Writer;
 
-static PyTypeObject WriterType;
+static PyTypeObject *WriterType = NULL;
 
 static int append_bytes(Writer *w, const char *data, size_t len) {
     if (len == 0) {
@@ -152,7 +155,12 @@ static int intern_string(Writer *w, PyObject *value, Py_ssize_t *out_id) {
     if (PyErr_Occurred()) {
         return -1;
     }
-    PyObject *encoded = PyObject_CallOneArg(w->string_bytes, value);
+    PyObject *call_args = PyTuple_Pack(1, value);
+    if (call_args == NULL) {
+        return -1;
+    }
+    PyObject *encoded = PyObject_CallObject(w->string_bytes, call_args);
+    Py_DECREF(call_args);
     if (encoded == NULL) {
         return -1;
     }
@@ -442,9 +450,20 @@ done:
     return rc;
 }
 
+/* PySequence_Fast_GET_* expand to macros outside the 3.11 limited API; these
+ * helpers keep the same borrowed-reference fast path over a list or tuple. */
+static Py_ssize_t seq_fast_size(PyObject *seq) {
+    return PyList_Check(seq) ? PyList_Size(seq) : PyTuple_Size(seq);
+}
+
+static PyObject *seq_fast_item(PyObject *seq, Py_ssize_t index) {
+    return PyList_Check(seq) ? PyList_GetItem(seq, index)
+                             : PyTuple_GetItem(seq, index);
+}
+
 static int pack_batch(Writer *w, Py_ssize_t count) {
     for (Py_ssize_t i = 0; i < count; i++) {
-        PyObject *item = PySequence_Fast_GET_ITEM(w->sites, w->pos + i);
+        PyObject *item = seq_fast_item(w->sites, w->pos + i);
         int rc = w->mode == 0 ? pack_compact_row(w, item, &w->rows[i])
                               : pack_trusted_row(w, item, &w->rows[i]);
         if (rc < 0) {
@@ -612,6 +631,7 @@ static int parse_template(Writer *w, PyObject *template) {
 }
 
 static void writer_dealloc(Writer *w) {
+    PyTypeObject *type = Py_TYPE((PyObject *)w);
     for (int i = 0; i < 7; i++) {
         free(w->seg[i]);
     }
@@ -643,6 +663,7 @@ static void writer_dealloc(Writer *w) {
     free(w->rows);
     free(w->out);
     PyObject_Del(w);
+    Py_DECREF(type);
 }
 
 static PyObject *key_name(const char *name) {
@@ -682,11 +703,12 @@ static PyObject *native_iter_sites(PyObject *module, PyObject *args) {
     if (fast == NULL) {
         return NULL;
     }
-    Writer *w = PyObject_New(Writer, &WriterType);
-    if (w == NULL) {
+    PyObject *writer_obj = PyObject_CallNoArgs((PyObject *)WriterType);
+    if (writer_obj == NULL) {
         Py_DECREF(fast);
         return NULL;
     }
+    Writer *w = (Writer *)writer_obj;
     memset((char *)w + offsetof(Writer, mode), 0,
            sizeof(Writer) - offsetof(Writer, mode));
     w->mode = mode;
@@ -697,7 +719,7 @@ static PyObject *native_iter_sites(PyObject *module, PyObject *args) {
     Py_INCREF(w->recent_by_file);
     w->string_bytes = string_bytes;
     Py_INCREF(string_bytes);
-    w->total = PySequence_Fast_GET_SIZE(fast);
+    w->total = seq_fast_size(fast);
     w->intern = PyDict_New();
     if (w->intern == NULL) {
         Py_DECREF(w);
@@ -744,15 +766,33 @@ static struct PyModuleDef moduledef = {
     .m_methods = module_methods,
 };
 
+static PyType_Slot Writer_slots[] = {
+    {Py_tp_new, PyType_GenericNew},
+    {Py_tp_dealloc, writer_dealloc},
+    {Py_tp_iter, PyObject_SelfIter},
+    {Py_tp_iternext, writer_iternext},
+    {0, NULL},
+};
+
+static PyType_Spec Writer_spec = {
+    .name = "conventiondrift._native_report.SiteWriter",
+    .basicsize = sizeof(Writer),
+    .itemsize = 0,
+    .flags = Py_TPFLAGS_DEFAULT,
+    .slots = Writer_slots,
+};
+
 PyMODINIT_FUNC PyInit__native_report(void) {
-    WriterType.tp_name = "conventiondrift._native_report.SiteWriter";
-    WriterType.tp_basicsize = sizeof(Writer);
-    WriterType.tp_dealloc = (destructor)writer_dealloc;
-    WriterType.tp_flags = Py_TPFLAGS_DEFAULT;
-    WriterType.tp_iter = PyObject_SelfIter;
-    WriterType.tp_iternext = (iternextfunc)writer_iternext;
-    if (PyType_Ready(&WriterType) < 0) {
+    if (WriterType == NULL) {
+        WriterType = (PyTypeObject *)PyType_FromSpec(&Writer_spec);
+        if (WriterType == NULL) {
+            return NULL;
+        }
+    }
+    PyObject *module = PyModule_Create(&moduledef);
+    if (module == NULL) {
+        Py_CLEAR(WriterType);
         return NULL;
     }
-    return PyModule_Create(&moduledef);
+    return module;
 }

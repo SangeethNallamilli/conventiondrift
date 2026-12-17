@@ -4,11 +4,17 @@
 Subcommands:
   check-tag --root . --tag v0.1.0
       Verify the release tag exactly matches ``src/conventiondrift/__init__.py``.
-  build --root . --out dist --tag v0.1.0 [--commit SHA] [--repository OWNER/REPO]
+  stage-native --root . --out native --platform linux-x86_64
+      Build the current host's stable-ABI (abi3) extensions and stage them under
+      ``<out>/<platform-tag>/`` for the Action archive native matrix.
+  build --root . --out dist --native-dir native --tag v0.1.0 [--commit SHA]
+        [--repository OWNER/REPO]
       Build the wheel, sdist and Action archive offline from a temp copy of the
-      checkout, prove all three carry byte-identical ``src/`` payloads, scan
-      them for shipped test code or fault-injection/testkit identifiers, and
-      write ``release-manifest.json`` and ``SHA256SUMS``.
+      checkout, inject the staged ``native/<platform-tag>/`` binaries into the
+      Action archive outside ``src/``, prove all three carry byte-identical
+      ``src/`` payloads, verify the complete native-member allowlist, scan them
+      for shipped test code or fault-injection/testkit identifiers, and write
+      ``release-manifest.json`` and ``SHA256SUMS``.
 
 The release workflow runs this on a protected tag, then attests the three
 artifacts with actions/attest-build-provenance and keeps a draft GitHub release.
@@ -25,7 +31,9 @@ import hashlib
 import io
 import json
 import os
+import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -37,6 +45,20 @@ from pathlib import Path, PurePosixPath
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ACTION_ENTRIES = ("action.yml", "entry", "src")
+ACTION_NATIVE_ROOT = "native"
+ACTION_ARCHIVE_ENTRIES = (*ACTION_ENTRIES, ACTION_NATIVE_ROOT)
+ACTION_NATIVE_PLATFORMS = (
+    "linux-aarch64",
+    "linux-x86_64",
+    "macos-arm64",
+    "macos-x86_64",
+    "windows-arm64",
+    "windows-x86_64",
+)
+ACTION_NATIVE_MODULES = ("_native_walk", "_native_report")
+ACTION_NATIVE_UNIX_SUFFIX = ".abi3.so"
+ACTION_NATIVE_WINDOWS_SUFFIX = ".pyd"
+REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 TESTKIT_PACKAGE = "conventiondrift_testkit"
 SEAM_SYMBOLS = frozenset(
     {
@@ -175,8 +197,109 @@ def source_tree(root: Path) -> dict[str, bytes]:
     return files
 
 
-def action_tree(root: Path) -> dict[str, bytes]:
-    """The tagged Action contents (`action.yml`, `entry/`, `src/`), with their paths."""
+def detect_action_platform() -> str | None:
+    """The Action archive's native platform tag for this 64-bit interpreter, or None."""
+    if sys.maxsize <= 2**32:
+        return None
+    machine = platform.machine().lower()
+    if sys.platform.startswith("linux"):
+        if machine in {"x86_64", "amd64"}:
+            return "linux-x86_64"
+        if machine in {"aarch64", "arm64"}:
+            return "linux-aarch64"
+        return None
+    if sys.platform == "darwin":
+        if machine == "arm64":
+            return "macos-arm64"
+        if machine in {"x86_64", "amd64"}:
+            return "macos-x86_64"
+        return None
+    if sys.platform == "win32":
+        if machine in {"amd64", "x86_64"}:
+            return "windows-x86_64"
+        if machine in {"arm64", "aarch64"}:
+            return "windows-arm64"
+        return None
+    return None
+
+
+def action_native_filename(module: str, platform_tag: str) -> str:
+    """The Action native filename for one module on a platform tag."""
+    suffix = (
+        ACTION_NATIVE_WINDOWS_SUFFIX
+        if platform_tag.startswith("windows-")
+        else ACTION_NATIVE_UNIX_SUFFIX
+    )
+    return f"{module}{suffix}"
+
+
+def expected_action_native_members() -> set[str]:
+    """Every native member an Action archive may carry, keyed under native/."""
+    return {
+        f"{ACTION_NATIVE_ROOT}/{tag}/{action_native_filename(module, tag)}"
+        for tag in ACTION_NATIVE_PLATFORMS
+        for module in ACTION_NATIVE_MODULES
+    }
+
+
+def _is_link_like(path: Path) -> bool:
+    """True for symlinks, Windows junctions/reparse points, or unreadable paths."""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if callable(is_junction) and is_junction():
+        return True
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return True
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & REPARSE_POINT
+    )
+
+
+def action_native_tree(native_dir: Path) -> dict[str, bytes]:
+    """Read and validate one staged native platform tree per supported platform."""
+    if _is_link_like(native_dir) or not native_dir.is_dir():
+        raise ReleaseError(f"Action native directory is missing or a symlink: {native_dir}")
+    root = native_dir.resolve()
+    actual_platforms = {entry.name for entry in root.iterdir()}
+    unknown = sorted(actual_platforms - set(ACTION_NATIVE_PLATFORMS))
+    if unknown:
+        raise ReleaseError(f"Action native directory has unexpected platforms: {unknown}")
+    missing = sorted(set(ACTION_NATIVE_PLATFORMS) - actual_platforms)
+    if missing:
+        raise ReleaseError(f"Action native directory is missing platforms: {missing}")
+    files: dict[str, bytes] = {}
+    for tag in ACTION_NATIVE_PLATFORMS:
+        raw_platform = root / tag
+        if _is_link_like(raw_platform) or not raw_platform.is_dir():
+            raise ReleaseError(f"Action native platform {tag} is not a real directory")
+        platform_dir = raw_platform.resolve(strict=True)
+        if platform_dir != raw_platform or not platform_dir.is_relative_to(root):
+            raise ReleaseError(f"Action native platform {tag} escapes the native directory")
+        expected = {action_native_filename(module, tag) for module in ACTION_NATIVE_MODULES}
+        entries = list(platform_dir.iterdir())
+        actual = {entry.name for entry in entries}
+        if actual != expected:
+            raise ReleaseError(
+                f"Action native platform {tag} has {sorted(actual)}, expected {sorted(expected)}"
+            )
+        for entry in entries:
+            if _is_link_like(entry) or not entry.is_file():
+                raise ReleaseError(f"Action native member is not a real file: {tag}/{entry.name}")
+            resolved = entry.resolve(strict=True)
+            if resolved != entry or not resolved.is_relative_to(platform_dir):
+                raise ReleaseError(f"Action native member escapes the platform directory: {entry}")
+            data = entry.read_bytes()
+            if not data:
+                raise ReleaseError(f"Action native member is empty: {tag}/{entry.name}")
+            files[f"{ACTION_NATIVE_ROOT}/{tag}/{entry.name}"] = data
+    return files
+
+
+def action_tree(root: Path, native_dir: Path | None = None) -> dict[str, bytes]:
+    """The tagged Action contents (`action.yml`, `entry/`, `src/`, optional `native/`)."""
     files: dict[str, bytes] = {}
     for entry in ACTION_ENTRIES:
         path = root / entry
@@ -192,6 +315,12 @@ def action_tree(root: Path) -> dict[str, bytes]:
             if _is_generated_member(rel_parts, file.suffix):
                 continue
             files[file.relative_to(root).as_posix()] = file.read_bytes()
+    if native_dir is not None:
+        native_files = action_native_tree(native_dir)
+        collisions = sorted(set(files) & set(native_files))
+        if collisions:
+            raise ReleaseError(f"Action native members collide with source entries: {collisions}")
+        files.update(native_files)
     return files
 
 
@@ -313,13 +442,21 @@ def wheel_version_and_tag(path: Path) -> tuple[str, str]:
 
 
 def _allowed_wheel_tag(tag: str) -> bool:
-    """Universal pure wheel, or the current CPython native tag (cpXY/abi3)."""
+    """Universal pure wheel, stable-ABI cp311+ abi3 wheel, or the current CPython tag."""
     if tag == "py3-none-any":
         return True
+    parts = tag.split("-")
+    if len(parts) != 3 or not all(parts):
+        return False
+    impl, abi, plat = parts
     major, minor = sys.version_info[:2]
     cp = f"cp{major}{minor}"
-    parts = tag.split("-")
-    return len(parts) == 3 and parts[0] == cp and parts[1] in {cp, "abi3"} and bool(parts[2])
+    if abi == "abi3":
+        if not impl.startswith("cp") or not impl[2:].isdigit():
+            return False
+        digits = impl[2:]
+        return len(digits) >= 2 and digits[0] == "3" and int(digits[1:]) >= 11
+    return impl == cp and abi == cp and bool(plat)
 
 
 def _version_from_name(path: Path, *, prefix: str, suffix: str) -> str:
@@ -432,6 +569,25 @@ def compare_source_trees(
     )
 
 
+def validate_action_native_members(files: Mapping[str, bytes]) -> None:
+    """Allow only complete, non-empty stable-ABI Action native members."""
+    allowed = expected_action_native_members()
+    actual = {
+        name
+        for name in files
+        if name == ACTION_NATIVE_ROOT or name.startswith(f"{ACTION_NATIVE_ROOT}/")
+    }
+    unexpected = sorted(actual - allowed)
+    if unexpected:
+        raise ReleaseError(f"Action archive carries unexpected native members: {unexpected[:5]}")
+    if actual and actual != allowed:
+        missing = sorted(allowed - actual)
+        raise ReleaseError(f"Action archive native set is incomplete: missing={missing[:5]}")
+    for name in sorted(actual):
+        if not files[name]:
+            raise ReleaseError(f"Action archive native member is empty: {name}")
+
+
 def verify_artifacts(
     wheel: Path,
     sdist: Path,
@@ -443,6 +599,7 @@ def verify_artifacts(
     w_files = wheel_files(wheel)
     s_files = sdist_files(sdist)
     a_files = wheel_files(action_archive)
+    validate_action_native_members(a_files)
 
     if len(w_files) <= 20 or "conventiondrift/__init__.py" not in w_files:
         raise ReleaseError(f"wheel {wheel.name} does not carry the product (non-vacuity)")
@@ -542,16 +699,19 @@ def _run(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], what: str) -
         raise ReleaseError(f"offline {what} failed:\n{completed.stdout}\n{completed.stderr}")
 
 
-def write_action_archive(root: Path, version: str, destination: Path) -> Path:
-    """Write a deterministic zip of the tagged Action tree."""
+def write_action_archive(root: Path, version: str, destination: Path, *, native_dir: Path) -> Path:
+    """Write a deterministic zip of the tagged Action tree plus staged native binaries."""
     path = destination / f"conventiondrift-action-{version}.zip"
-    files = action_tree(root)
+    files = action_tree(root, native_dir)
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for rel in sorted(files):
             info = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
-            mode = 0o755 if (root / rel).stat().st_mode & 0o111 else 0o644
+            if rel.startswith(f"{ACTION_NATIVE_ROOT}/"):
+                mode = 0o644
+            else:
+                mode = 0o755 if (root / rel).stat().st_mode & 0o111 else 0o644
             info.external_attr = (0o100000 | mode) << 16
             archive.writestr(info, files[rel])
     return path
@@ -561,6 +721,7 @@ def build_release(
     root: Path = REPO_ROOT,
     out: Path = Path("dist"),
     *,
+    native_dir: Path,
     tag: str | None = None,
     commit: str | None = None,
     repository: str | None = None,
@@ -578,7 +739,8 @@ def build_release(
             raise ReleaseError(f"output directory is not empty: {out}")
 
     expected_source = source_tree(root)
-    expected_action = action_tree(root)
+    native_files = action_native_tree(native_dir)
+    expected_action = action_tree(root, native_dir)
     with tempfile.TemporaryDirectory(prefix="cd-release-") as tmp:
         tmp_path = Path(tmp)
         project = tmp_path / "project"
@@ -630,7 +792,7 @@ def build_release(
             raise ReleaseError(f"unexpected wheel name: {wheel_built.name}")
         if sdist_built.name != f"conventiondrift-{version}.tar.gz":
             raise ReleaseError(f"unexpected sdist name: {sdist_built.name}")
-        action_built = write_action_archive(root, version, build_dir)
+        action_built = write_action_archive(root, version, build_dir, native_dir=native_dir)
 
         out.mkdir(parents=True, exist_ok=True)
         wheel = out / wheel_built.name
@@ -660,11 +822,20 @@ def build_release(
         "repository": repository,
         "source_tree_sha256": source_hash,
         "artifacts": artifacts,
+        "action_native": [
+            {
+                "path": name,
+                "sha256": _sha256_bytes(data),
+                "size": len(data),
+            }
+            for name, data in sorted(native_files.items())
+        ],
         "packaging_checks": {
             "source_hash_match": True,
             "tests_code_absent": True,
             "testkit_and_fault_seam_absent": True,
             "member_allowlist_verified": True,
+            "action_native_binaries_verified": True,
         },
     }
     manifest_path = out / "release-manifest.json"
@@ -675,6 +846,80 @@ def build_release(
     lines = [f"{sha256_file(path)}  {path.name}\n" for path in sums]
     (out / "SHA256SUMS").write_text("".join(lines), encoding="utf-8")
     return manifest
+
+
+def stage_action_native(
+    root: Path = REPO_ROOT, out: Path = Path("native"), *, platform_tag: str | None = None
+) -> list[Path]:
+    """Build the current host's stable-ABI extensions and stage them under ``out/<tag>/``."""
+    root = root.resolve()
+    out = out.resolve()
+    detected = detect_action_platform()
+    if detected is None:
+        raise ReleaseError("unsupported host platform for Action native binaries")
+    tag = detected if platform_tag is None else platform_tag
+    if tag not in ACTION_NATIVE_PLATFORMS:
+        raise ReleaseError(f"unknown Action native platform: {tag!r}")
+    if tag != detected:
+        raise ReleaseError(f"platform {tag!r} does not match this host ({detected!r})")
+
+    with tempfile.TemporaryDirectory(prefix="cd-native-") as tmp:
+        tmp_path = Path(tmp)
+        project = tmp_path / "project"
+        _copy_project(root, project)
+        build_dir = tmp_path / "wheel"
+        build_dir.mkdir()
+        _run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "wheel",
+                "--no-deps",
+                "--no-build-isolation",
+                "--no-index",
+                "--wheel-dir",
+                str(build_dir),
+                str(project),
+            ],
+            cwd=tmp_path,
+            env=_build_env(),
+            what="native wheel build",
+        )
+        wheels = sorted(build_dir.glob("conventiondrift-*.whl"))
+        if len(wheels) != 1:
+            raise ReleaseError(f"expected one native wheel, got {wheels!r}")
+        wheel = wheels[0]
+        _version, wheel_tag = wheel_version_and_tag(wheel)
+        if (
+            wheel_tag == "py3-none-any"
+            or "abi3" not in wheel_tag.split("-")
+            or not _allowed_wheel_tag(wheel_tag)
+        ):
+            raise ReleaseError(f"native wheel for {tag} is not stable-ABI abi3: {wheel.name}")
+        wheel_members = wheel_files(wheel)
+        expected_members = {
+            f"conventiondrift/{action_native_filename(module, tag)}"
+            for module in ACTION_NATIVE_MODULES
+        }
+        actual_members = {
+            name: data for name, data in wheel_members.items() if name in expected_members
+        }
+        if set(actual_members) != expected_members:
+            raise ReleaseError(
+                f"native wheel for {tag} has {sorted(actual_members)}, "
+                f"expected {sorted(expected_members)}"
+            )
+        platform_dir = out / tag
+        platform_dir.mkdir(parents=True, exist_ok=True)
+        paths: list[Path] = []
+        for name, data in sorted(actual_members.items()):
+            if not data:
+                raise ReleaseError(f"native wheel member is empty: {name}")
+            destination = platform_dir / PurePosixPath(name).name
+            destination.write_bytes(data)
+            paths.append(destination)
+        return paths
 
 
 def _print_build_summary(manifest: Mapping[str, object], out: Path) -> None:
@@ -696,9 +941,16 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser("check-tag", help="verify a tag matches the package version")
     check.add_argument("--root", type=Path, default=REPO_ROOT)
     check.add_argument("--tag", required=True)
+    stage = sub.add_parser(
+        "stage-native", help="build and stage this host's stable-ABI Action native binaries"
+    )
+    stage.add_argument("--root", type=Path, default=REPO_ROOT)
+    stage.add_argument("--out", type=Path, required=True)
+    stage.add_argument("--platform", default=None)
     build = sub.add_parser("build", help="build and verify the release artifacts")
     build.add_argument("--root", type=Path, default=REPO_ROOT)
     build.add_argument("--out", type=Path, default=Path("dist"))
+    build.add_argument("--native-dir", type=Path, required=True)
     build.add_argument("--tag", default=None)
     build.add_argument("--commit", default=None)
     build.add_argument("--repository", default=None)
@@ -708,13 +960,25 @@ def main(argv: list[str] | None = None) -> int:
             version = check_tag(args.root.resolve(), args.tag)
             print(f"release-tag: {args.tag} matches version {version}")
             return 0
+        if args.command == "stage-native":
+            out = args.out
+            if not out.is_absolute():
+                out = Path.cwd() / out
+            paths = stage_action_native(args.root, out, platform_tag=args.platform)
+            for path in paths:
+                print(f"native-action: {path}")
+            return 0
         if args.command == "build":
             out = args.out
             if not out.is_absolute():
                 out = Path.cwd() / out
+            native_dir = args.native_dir
+            if not native_dir.is_absolute():
+                native_dir = Path.cwd() / native_dir
             manifest = build_release(
                 args.root,
                 out,
+                native_dir=native_dir,
                 tag=args.tag,
                 commit=args.commit,
                 repository=args.repository,
