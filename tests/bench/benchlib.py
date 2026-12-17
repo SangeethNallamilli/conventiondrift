@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import math
 import os
 import statistics
 import subprocess
@@ -130,6 +131,61 @@ def regression_verdict(pr_runs: list[float], main_runs: list[float]) -> tuple[bo
     ratio = pr / base if base > 0 else float("inf")
     ok = ratio <= REGRESSION_LIMIT
     return ok, f"PR median {pr:.3f}s vs main median {base:.3f}s: {ratio:.3f}x (limit 1.20x)"
+
+
+BASELINE_SCHEMA = "conventiondrift-bench-baseline/1"
+
+
+class BaselineError(ValueError):
+    """The T-039 main-branch baseline is missing, not ready, or malformed."""
+
+
+def baseline_medians(doc: object, profile: str) -> list[float]:
+    """Return the >=5 positive main-run medians for `profile` from a baseline JSON doc.
+
+    Accepts the T-039 document written by scripts/ci/bench_baseline.py (schema
+    ``conventiondrift-bench-baseline/1``) and the original minimal hook shape
+    ``{"b10k": [5 main medians], "b500": [...]}``.
+    """
+    if not isinstance(doc, dict):
+        raise BaselineError("main-branch baseline is not a JSON object")
+    if doc.get("schema") == BASELINE_SCHEMA and doc.get("status") != "ready":
+        provenance = doc.get("provenance")
+        reason = provenance.get("reason") if isinstance(provenance, dict) else None
+        raise BaselineError(
+            f"main-branch baseline is not ready: {reason or doc.get('status') or 'no status'}"
+        )
+    raw = doc.get(profile)
+    if not isinstance(raw, list) or len(raw) < RUNS:
+        raise BaselineError(
+            f"baseline profile {profile!r} must hold at least {RUNS} main-run medians"
+        )
+    values: list[float] = []
+    for value in raw:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+            or float(value) <= 0
+        ):
+            raise BaselineError(
+                f"baseline profile {profile!r} medians must be positive finite numbers"
+            )
+        values.append(float(value))
+    return values
+
+
+def load_baseline(path: Path, profile: str) -> list[float]:
+    """Read and validate a baseline file for `profile` (fail closed with BaselineError)."""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BaselineError(f"cannot read main-branch baseline {path}: {exc}") from exc
+    try:
+        doc = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise BaselineError(f"main-branch baseline {path} is not valid JSON: {exc}") from exc
+    return baseline_medians(doc, profile)
 
 
 # ---------------------------------------------------------------------- repo provisioning

@@ -45,6 +45,7 @@ class _RunBench(Protocol):
     DEFAULT_TARGETS: tuple[str, ...]
     MARKERS: str
     SET_TEST: str
+    REGRESSION_TEST: str
     subprocess: Any
 
     def Case(self, nodeid: str, name: str, outcome: str, message: str = "") -> _Case: ...
@@ -323,7 +324,7 @@ def test_workdir_is_created_and_default_target_is_used(
     assert run_main(work) == 0
     assert work.is_dir()
     assert len(calls) == 1
-    assert_pytest_cmd(calls[0].cmd, targets=[DEFAULT_TARGET], junit=work / "junit-1.xml")
+    assert_pytest_cmd(calls[0].cmd, targets=list(rb.DEFAULT_TARGETS), junit=work / "junit-1.xml")
     assert calls[0].results == work / "results-1"
     assert calls[0].env["CD_BENCH"] == "1"
     assert calls[0].env["CD_BENCH_REQUIRE"] == "1"
@@ -384,7 +385,7 @@ def test_xfail_strict_is_passed_on_initial_run_and_rerun(
     )
     assert run_main(work) == 0
     assert len(calls) == 2
-    assert_pytest_cmd(calls[0].cmd, targets=[DEFAULT_TARGET], junit=work / "junit-1.xml")
+    assert_pytest_cmd(calls[0].cmd, targets=list(rb.DEFAULT_TARGETS), junit=work / "junit-1.xml")
     assert_pytest_cmd(calls[1].cmd, targets=[node], junit=work / "junit-rerun-1.xml")
     assert calls[1].env["CD_BENCH_RESULTS"] == str(work / "results-rerun-1")
     assert calls[1].env["CD_BENCH"] == "1"
@@ -1341,6 +1342,27 @@ def test_failure_before_per_run_checks_is_not_rerun(
 
 
 def test_default_targets_constant_matches_the_near_cap_module() -> None:
-    assert rb.DEFAULT_TARGETS == (DEFAULT_TARGET,)
+    assert rb.DEFAULT_TARGETS == (DEFAULT_TARGET, "tests/bench/test_benchmarks.py")
     assert rb.SET_TEST == SET_TEST
+    assert rb.REGRESSION_TEST == "test_ac_n2_3_regression_gate"
     assert rb.MARKERS == MARKERS
+
+
+def test_record_only_excludes_the_regression_gate_from_pytest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """T-039: non-PR baseline-capture runs record artifacts, without a baseline."""
+    work = tmp_path / "work"
+    monkeypatch.setenv("CD_BENCH_RECORD_ONLY", "1")
+    calls = install_fake(
+        monkeypatch,
+        [PlannedPytest(rc=0, cases=passed("te"), results={"te": all_under_results()})],
+    )
+    assert run_main(work) == 0
+    assert len(calls) == 1
+    cmd = calls[0].cmd
+    assert cmd[-2:] == ["-k", "not test_ac_n2_3_regression_gate"]
+    assert calls[0].env["CD_BENCH_RECORD_ONLY"] == "1"
+    assert "bench: ok" in capsys.readouterr().out
