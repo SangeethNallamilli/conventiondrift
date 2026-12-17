@@ -288,13 +288,16 @@ def sdist_files(sdist: Path) -> dict[str, bytes]:
         raise ReleaseError(f"cannot read sdist {sdist}: {exc}") from exc
 
 
-NATIVE_MODULE = "conventiondrift/_native_walk"
-"""Optional CPython-API walker; the only compiled module a wheel may carry."""
+NATIVE_MODULES = (
+    "conventiondrift/_native_walk",
+    "conventiondrift/_native_report",
+)
+"""Optional CPython-API extensions; the only compiled modules a wheel may carry."""
 
 
 def native_wheel_members() -> set[str]:
-    """Compiled native-walker filenames valid for this interpreter (wheel allowlist)."""
-    return {f"{NATIVE_MODULE}{suffix}" for suffix in EXTENSION_SUFFIXES}
+    """Compiled native extension filenames valid for this interpreter (wheel allowlist)."""
+    return {f"{module}{suffix}" for module in NATIVE_MODULES for suffix in EXTENSION_SUFFIXES}
 
 
 def wheel_version_and_tag(path: Path) -> tuple[str, str]:

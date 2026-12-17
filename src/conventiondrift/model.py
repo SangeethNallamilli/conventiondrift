@@ -440,6 +440,10 @@ class SiteResult:
     recent: bool
 
 
+_MIN_I64 = -(1 << 63)
+_MAX_I64 = (1 << 63) - 1
+
+
 class TrustedSiteResults(tuple):  # type: ignore[type-arg]
     """Site rows a caller marks as validated for the JSON writer's fast path.
 
@@ -482,6 +486,8 @@ class CompactSiteResults(Sequence[SiteResult]):
         self._fast_json = all(
             type(site.col) is int
             and type(site.line) is int
+            and _MIN_I64 <= site.col <= _MAX_I64
+            and _MIN_I64 <= site.line <= _MAX_I64
             and isinstance(site.file, str)
             and (site.option is None or isinstance(site.option, str))
             for site in sites

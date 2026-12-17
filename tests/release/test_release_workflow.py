@@ -225,6 +225,15 @@ def test_wheel_tags_allow_pure_or_current_cpython_native_only() -> None:
         br.wheel_version_and_tag(Path("conventiondrift.whl"))
 
 
+def test_native_wheel_allowlist_covers_walker_and_report_modules() -> None:
+    members = br.native_wheel_members()
+    walker = {m for m in members if m.startswith("conventiondrift/_native_walk")}
+    report = {m for m in members if m.startswith("conventiondrift/_native_report")}
+    assert walker and report
+    assert len(walker) == len(report)
+    assert "conventiondrift/_native_report.c" not in members
+
+
 def test_compare_source_trees_reports_missing_extra_and_changed_files() -> None:
     expected = {"conventiondrift/a.py": b"a", "conventiondrift/b.py": b"b"}
     assert br.compare_source_trees("wheel", expected, dict(expected)) == br.tree_hash(expected)

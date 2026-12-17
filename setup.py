@@ -1,9 +1,10 @@
-"""Build configuration for the optional native AST walker (CON-59 / T-034).
+"""Build configuration for the optional native walker and report writer (CON-59).
 
-The extension is intentionally optional: if no C compiler is available (or
+Both extensions are intentionally optional: if no C compiler is available (or
 compilation fails), setuptools logs the failure and builds/installs the
-pure-Python package, which runs the fallback walker in
-``conventiondrift.checkers.walk``. Parsing always stays in Python.
+pure-Python package, which runs the fallback walker/report writer in
+``conventiondrift.checkers.walk`` and ``conventiondrift.render.jsonreport``.
+Parsing always stays in Python.
 """
 
 from setuptools import Extension, setup
@@ -14,6 +15,11 @@ setup(
             "conventiondrift._native_walk",
             sources=["src/conventiondrift/_native_walk.c"],
             optional=True,
-        )
+        ),
+        Extension(
+            "conventiondrift._native_report",
+            sources=["src/conventiondrift/_native_report.c"],
+            optional=True,
+        ),
     ]
 )

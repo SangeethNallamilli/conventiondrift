@@ -18,12 +18,12 @@ monkeypatch to simulate a platform without ``O_NOFOLLOW``.
 from __future__ import annotations
 
 import os
-import queue
 import re
 import stat
 import sys
 import tempfile
 import threading
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, Final, cast
@@ -181,44 +181,50 @@ def stream_json_chunks(
     writer errors, and joins the thread before returning so the caller's temp-file/rename
     path still only sees complete output.
     """
-    chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=8)
+    queued: deque[bytes] = deque()
+    room = threading.Condition()
+    max_chunks = 4  # bounded queue: at most four large chunks in flight
+    done = False
     failure: list[BaseException] = []
     writer_target = write_target or (lambda stream, data: stream.write(data))
 
     def writer() -> None:
+        nonlocal done
         try:
             while True:
-                chunk = chunks.get()
-                if chunk is None:
-                    break
+                with room:
+                    while not queued and not done:
+                        room.wait()
+                    if not queued and done:
+                        break
+                    chunk = queued.popleft()
+                    room.notify_all()
                 writer_target(target, chunk)
             target.flush()
         except BaseException as exc:  # noqa: BLE001 -- re-raised to the producer/caller
-            failure.append(exc)
+            with room:
+                failure.append(exc)
+                done = True
+                room.notify_all()
 
     thread = threading.Thread(target=writer, name="conventiondrift-json-writer", daemon=True)
     thread.start()
 
     def emit(chunk: bytes) -> None:
-        while True:
+        with room:
+            while len(queued) >= max_chunks and not failure:
+                room.wait()
             if failure:
                 raise failure[0]
-            try:
-                chunks.put(chunk, timeout=0.05)
-                return
-            except queue.Full:
-                continue
+            queued.append(chunk)
+            room.notify_all()
 
     try:
         produce(emit)
     finally:
-        while thread.is_alive():
-            try:
-                chunks.put(None, timeout=0.05)
-                break
-            except queue.Full:
-                if failure:
-                    break
+        with room:
+            done = True
+            room.notify_all()
         thread.join()
     if failure:
         raise failure[0]

@@ -836,6 +836,27 @@ def test_stream_json_chunks_propagates_a_producer_failure_after_joining() -> Non
     assert written == [b"first"]
 
 
+def test_stream_json_chunks_writes_each_chunk_once_in_order() -> None:
+    written: list[bytes] = []
+
+    class Target:
+        def write(self, data: bytes) -> int:
+            written.append(data)
+            return len(data)
+
+        def flush(self) -> None:
+            return None
+
+    chunks = [f"chunk-{index}".encode() * 100 for index in range(12)]
+
+    def produce(emit: Callable[[bytes], None]) -> None:
+        for chunk in chunks:
+            emit(chunk)
+
+    stream_json_chunks(Target(), produce)  # type: ignore[arg-type]
+    assert written == chunks
+
+
 def test_stream_json_chunks_propagates_a_flush_failure() -> None:
     """A flush error at end of stream is raised like a write error."""
 

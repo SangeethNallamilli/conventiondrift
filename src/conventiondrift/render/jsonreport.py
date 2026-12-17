@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from typing import Final, TypeAlias
+from typing import Any, Final, TypeAlias
 
 from conventiondrift import __version__
 from conventiondrift.checkers import REGISTRY
@@ -44,8 +44,21 @@ from conventiondrift.model import (
 )
 from conventiondrift.render.display import display_rule
 
+_native_report: Any = None
+try:  # optional CPython C-API site-row writer; pure-Python writer below is the fallback
+    from conventiondrift import _native_report as _native_report_extension
+except ImportError:  # pragma: no cover - exercised where the extension is not built
+    pass
+else:
+    _native_report = _native_report_extension
+
+NATIVE_REPORT_AVAILABLE = _native_report is not None
+_MIN_I64 = -(1 << 63)
+_MAX_I64 = (1 << 63) - 1
+
 __all__ = [
     "EXPERIMENTAL_CHECKERS",
+    "NATIVE_REPORT_AVAILABLE",
     "REPORT_SCHEMA",
     "dump_json",
     "ordered_rule_results",
@@ -354,6 +367,68 @@ def _iter_sequence(value: Iterable[object], level: int) -> Iterator[bytes]:
     yield b"]"
 
 
+def _trusted_rows_are_fast(sites: Sequence[SiteResult]) -> bool:
+    """True when every trusted row has the exact scalar types the fast writers expect."""
+    for item in sites:
+        site = item.site
+        if not (
+            type(site.col) is int
+            and _MIN_I64 <= site.col <= _MAX_I64
+            and type(site.line) is int
+            and _MIN_I64 <= site.line <= _MAX_I64
+            and isinstance(site.file, str)
+            and (site.option is None or isinstance(site.option, str))
+            and type(item.follows) is bool
+            and type(item.recent) is bool
+        ):
+            return False
+    return True
+
+
+def _native_site_chunks(
+    sites: object,
+    template6: bytes,
+    inner: bytes,
+    separating: bytes,
+    closing: bytes,
+) -> Iterator[bytes] | None:
+    """Native chunk iterator for validated compact/trusted rows, or None for fallback."""
+    native = _native_report
+    if native is None:
+        return None
+    if isinstance(sites, CompactSiteResults) and sites.fast_json:
+        follow_map = sites.follow_map
+        recent_by_file = sites.recent_by_file
+        if type(sites.sites) is tuple and type(follow_map) is dict and type(recent_by_file) is dict:
+            chunks: Iterator[bytes] = native.iter_sites(
+                0,
+                sites.sites,
+                follow_map,
+                recent_by_file,
+                template6,
+                inner,
+                separating,
+                closing,
+                _string_bytes,
+            )
+            return chunks
+        return None
+    if type(sites) is TrustedSiteResults and _trusted_rows_are_fast(sites):
+        chunks = native.iter_sites(
+            1,
+            sites,
+            {},
+            {},
+            template6,
+            inner,
+            separating,
+            closing,
+            _string_bytes,
+        )
+        return chunks
+    return None
+
+
 def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
     sites = rows.sites
     if not sites:
@@ -371,6 +446,15 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
     template6 = _SITE_TEMPLATES.get(item_level)
     if template6 is None:
         template6 = _SITE_TEMPLATES[item_level] = _site_template(item_level)
+    native_chunks = _native_site_chunks(sites, template6, inner, separating, closing)
+    if native_chunks is not None:
+        for chunk in native_chunks:
+            if output is not None:
+                output.append(chunk)
+            yield chunk
+        if output is not None and rows.cache_key is not None:
+            _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
+        return
     type_ = type
     int_type = int
     str_type = str
@@ -433,7 +517,7 @@ def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
         if output is not None and rows.cache_key is not None:
             _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
         return
-    if type_(sites) is TrustedSiteResults:
+    if type_(sites) is TrustedSiteResults and _trusted_rows_are_fast(sites):
         # Rows from the tuple marker have validated int/str/bool fields: format 4096
         # rows per list comprehension and join in C, avoiding per-row checks/caches.
         int_table = _INT_TABLE
@@ -543,26 +627,35 @@ def write_report_json(result: Result, write: Callable[[bytes], None]) -> None:
     """Stream the I-9 report to ``write`` in bounded chunks, byte-identical to ``render_json``.
 
     The document is never materialised as one ``str`` or one ``bytes``: containers are
-    walked, a side's sites are emitted in about 1 MiB chunks, and large chunks pass straight
-    through without a second join/copy.
+    walked, native compact/trusted site chunks are about 4 MiB, and >=1 MiB chunks pass
+    straight through without a join/copy; small structural pieces are joined once.
     """
     threshold = 1 << 20
-    pending = bytearray()
+    pending: list[bytes] = []
+    pending_size = 0
+
+    def flush() -> None:
+        nonlocal pending_size
+        if pending:
+            write(b"".join(pending))
+            pending.clear()
+            pending_size = 0
+
     _SIDE_CHUNK_CACHE.clear()
     try:
         for chunk in _iter_json(_report_document(result), 0):
+            if not chunk:
+                continue
             if len(chunk) >= threshold:
-                if pending:
-                    write(bytes(pending))
-                    pending.clear()
+                flush()
                 write(chunk)
                 continue
-            pending.extend(chunk)
-            if len(pending) >= threshold:
-                write(bytes(pending))
-                pending.clear()
-        pending.extend(b"\n")
-        write(bytes(pending))
+            pending.append(chunk)
+            pending_size += len(chunk)
+            if pending_size >= threshold:
+                flush()
+        pending.append(b"\n")
+        flush()
     finally:
         _SIDE_CHUNK_CACHE.clear()
 

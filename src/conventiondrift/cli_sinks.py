@@ -129,8 +129,12 @@ class CliSinks:
         place only after the last chunk, so a serializer error never leaves a truncated
         output file (CON-87 review B2). The exception still propagates and the CLI fails.
         """
+        stdout_buffer = getattr(self._stdout, "buffer", None)
         if output_path is None:
-            json_writer(self._write_stdout_chunk)  # type: ignore[operator]
+            if stdout_buffer is not None:
+                stream_json_chunks(stdout_buffer, json_writer)  # type: ignore[arg-type]
+            else:
+                json_writer(self._write_stdout_chunk)  # type: ignore[operator]
             return
         target_path = Path(output_path)
         fd, temp_name = tempfile.mkstemp(
@@ -140,10 +144,12 @@ class CliSinks:
         temporary = Path(temp_name)
         try:
             with temporary.open("wb") as target:
+                write_stdout = self._write_stdout_chunk
+                write_file = target.write
 
-                def both(stream: object, chunk: bytes) -> None:
-                    self._write_stdout_chunk(chunk)
-                    target.write(chunk)
+                def both(_stream: object, chunk: bytes) -> None:
+                    write_stdout(chunk)
+                    write_file(chunk)
 
                 stream_json_chunks(
                     target,

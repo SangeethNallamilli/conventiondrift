@@ -53,6 +53,28 @@ def test_json_report_streams_the_same_bytes_to_stdout_and_output(tmp_path: Path)
     assert json.loads(output.read_bytes())["schema"] == "conventiondrift-report/1"
 
 
+def test_json_report_streams_to_a_binary_stdout_buffer_and_output(tmp_path: Path) -> None:
+    from io import BytesIO
+    from typing import cast
+
+    res = _result()
+    output = tmp_path / "report.json"
+
+    class BinaryStdout:
+        def __init__(self) -> None:
+            self.buffer = BytesIO()
+
+    stdout = BinaryStdout()
+    sink = CliSinks(
+        ParsedArgs(command="check", format="json", output=str(output)),
+        stdout=cast("object", stdout),  # type: ignore[arg-type]
+    )
+    sink.report(_rendered(res), json_writer=lambda write: write_report_json(res, write))
+    expected = render_json(res)
+    assert stdout.buffer.getvalue().decode("ascii") == expected
+    assert output.read_text(encoding="ascii") == expected
+
+
 def test_a_serializer_error_leaves_no_output_file_and_no_temporary(tmp_path: Path) -> None:
     """CON-87 review B2: ``--output`` is written atomically and the error propagates."""
     res = _result()

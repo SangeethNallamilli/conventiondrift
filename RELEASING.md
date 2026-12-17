@@ -100,8 +100,9 @@ matching the tagged checkout, and that none contains a `tests/` path,
 
 The complete member list of the wheel and sdist is also allowlisted, not just the
 `conventiondrift/` payload. A wheel may contain only the `conventiondrift/` package
-files, the optional compiled native walker `conventiondrift/_native_walk<extension-
-suffix>` (built from the shipped `_native_walk.c` by `setup.py`), plus
+files, the optional compiled native modules `conventiondrift/_native_walk<extension-
+suffix>` and `conventiondrift/_native_report<extension-suffix>` (built from the
+shipped `_native_walk.c` / `_native_report.c` by `setup.py`), plus
 `conventiondrift-<version>.dist-info/{METADATA,WHEEL,entry_points.txt,
 top_level.txt,RECORD,licenses/LICENSE,licenses/src/conventiondrift/_vendor/LICENSE}`.
 With a compiler the wheel is tagged for the current CPython/platform; if no compiler
@@ -110,7 +111,7 @@ fallback. An sdist may contain only `conventiondrift-<version>/{LICENSE,PKG-INFO
 README.md,pyproject.toml,setup.cfg,setup.py}`, `conventiondrift-<version>/src/
 conventiondrift.egg-info/{PKG-INFO,SOURCES.txt,dependency_links.txt,entry_points.txt,
 top_level.txt}` and `conventiondrift-<version>/src/conventiondrift/...` (including
-`_native_walk.c` and `.pyi`). Any other file (for example a top-level
+`_native_walk.c`/`.pyi` and `_native_report.c`/`.pyi`). Any other file (for example a top-level
 `sitecustomize.py`, an extra module, or a second top-level directory) is rejected
 before anything is signed or released.
 
