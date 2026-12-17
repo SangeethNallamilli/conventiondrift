@@ -8,9 +8,10 @@ guard; see ``benchlib.discovery_ceiling`` and docs/PLAN.md. The seeded B10k chec
 (10,000 tracked `.py`
 files) gets the `gen_bench_repo --near-cap` overlay: 10,000 untracked `.py` files six
 deep, a deep tree at depth 62 with paths of
-about 12k characters, and 2,000 patterns (the A-3 #4 cap) that the rule index can't
-narrow, in `.git/info/exclude` and `.gitignore`. Sets: TE `[q]N`, CR `[x]*N*q/`, SR
-seven `**` segments, CR's deep-path set (2,000 x `[x]/[y]*`), SR's L-76-1 set (1,999 x
+about 12k characters, and 2,000 patterns (the pattern cap, docs/PLAN.md D-TL-75 #3)
+that the rule index can't narrow, in `.git/info/exclude` and `.gitignore`.
+Sets: TE `[q]N`, CR `[x]*N*q/`, SR seven `**` segments, CR's deep-path set
+(2,000 x `[x]/[y]*`), SR's L-76-1 set (1,999 x
 `[q]N`, then `!*`), and (D-TL-74/75) 90, 100 and 150 x `[x]*N*q`, mid-size sets near the
 per-path allowance: with the allowance at 256 the B10k worst case is a plateau at k of
 about 75-100 that never runs the budget out, and k=150 is past it. None of them ignores

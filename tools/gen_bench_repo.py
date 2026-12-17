@@ -844,7 +844,7 @@ def script_sha256() -> str:
 # so the commit SHAs, the composition and the manifest stay those of the seeded repo.
 NEAR_CAP_DIR = "near_cap"  # every overlay file is under this folder (plus the two below)
 NEAR_CAP_IGNORE_FILES = (".gitignore", ".git/info/exclude")
-NEAR_CAP_PATTERNS = 2_000  # A-3 #4 pattern cap, split 1,000 / 1,000 over the two files
+NEAR_CAP_PATTERNS = 2_000  # pattern cap (docs/PLAN.md D-TL-75 #3), 1,000 / 1,000 over the two files
 # Hostile sets: none of them matches an overlay or B10k name, so every file stays in.
 NEAR_CAP_SETS = {
     "te": "[q]{i}",  # TE: a bracket first character, so the index can't narrow it
@@ -867,7 +867,7 @@ NEAR_CAP_PYTHON = "python"  # GitHub's stock Python.gitignore near the 500k walk
 PYTHON_GITIGNORE = Path(__file__).resolve().parent / "bench_data" / "Python.gitignore"
 UNTRACKED_PY = 10_000  # the B10k figure again, untracked: every one is matched
 UNTRACKED_FOLDERS = 100  # six deep, as in the #76 unit test
-DEEP_LEVELS = 60  # near_cap/deep/ + 60 folders: depth 62, inside the 64 cap (A-3 #3)
+DEEP_LEVELS = 60  # near_cap/deep/ + 60 folders: depth 62, inside the 64 walk depth cap
 DEEP_NAME_LEN = 200  # 60 x 201 characters: paths of about 12k characters
 DEEP_FILES_PER_LEVEL = 3
 PY_WALK_TARGET = 480_000  # listed walk entries for the Python case (cap 500,000)

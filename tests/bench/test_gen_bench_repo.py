@@ -417,7 +417,7 @@ def test_near_cap_overlay_writes_2000_patterns_in_two_files(
 
 def test_near_cap_bench_keeps_the_deep_tree_at_depth_62() -> None:
     gen = benchlib.load_generator()
-    assert gen.DEEP_LEVELS == 60  # + near_cap/deep/: depth 62, inside the 64 cap (A-3 #3)
+    assert gen.DEEP_LEVELS == 60  # + near_cap/deep/: depth 62, inside the 64 walk depth cap
     assert gen.DEEP_LEVELS * (gen.DEEP_NAME_LEN + 1) > 12_000  # paths of about 12k characters
 
 

@@ -433,7 +433,8 @@ def discovery_ceiling_problem(run_seconds: float, baseline_median_s: float) -> s
     else:
         detail = (
             f"1.60x the same-run empty-ignore baseline of {baseline_median_s:.2f} s; "
-            "A-3 #7 allows 125% of the 4 s budget only on a host the baseline certifies"
+            "docs/PLAN.md D-TL-75 #3 allows 125% of the 4 s budget only on a host "
+            "the baseline certifies"
         )
     return f"discovery {run_seconds:.2f} s > {ceiling.limit_s:.2f} s ({detail})"
 

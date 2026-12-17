@@ -399,9 +399,13 @@ pins; the method is TEST-STRATEGY.md §4. `TOTAL_BUDGET_S` is informational.
   256 it never ran out at any depth the walk allows, so the allowance is 256
   (`GITIGNORE_MATCH_ALLOWANCE = 256` with `GITIGNORE_MATCH_BUDGET = 3_000_000`; commit
   `03520df`, #76). D-TL-76 later added the per-character allowance.
-- **Mid-size near-cap sets:** with the allowance at 256, the B10k worst case is a plateau at
-  k of about 75-100 that never runs the budget out, and k=150 is past it; the sets
-  `cr-k90`, `cr-k100` and `cr-k150` cover that range (commit `ab72443`, #77).
+- **Near-cap overlay and mid-size sets:** `tools/gen_bench_repo.py` writes the near-cap
+  overlay: 2,000 patterns (`NEAR_CAP_PATTERNS = 2_000`, split 1,000 / 1,000 over
+  `.git/info/exclude` and `.gitignore`), 10,000 untracked `.py` files six deep, and a deep
+  tree at depth 62 with paths of about 12k characters. With the allowance at 256, the B10k
+  worst case is a plateau at k of about 75-100 that never runs the budget out, and k=150 is
+  past it; the sets `cr-k90`, `cr-k100` and `cr-k150` cover that range (commit `ab72443`,
+  #77).
 - **Near-cap limit (3):** apply the B10k discovery budget and the 125% per-stage tolerance
   to the near-cap case as written: `STAGE_BUDGET_S["b10k"]["discover"] * STAGE_TOLERANCE` =
   4 s × 1.25 = 5 s, with every one of the 5 runs at or under the limit.
