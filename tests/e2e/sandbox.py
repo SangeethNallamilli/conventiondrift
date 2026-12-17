@@ -24,6 +24,7 @@ from e2e.parsers import (
     JobSummary,
     RunSummary,
     clean_log_lines,
+    is_runner_step_failure_annotation,
     marker_block,
     parse_annotations,
     parse_comments,
@@ -395,10 +396,15 @@ class Sandbox:
         return [(job, self.client.get_job_log(repo, job.id)) for job in self.jobs(repo, run_id)]
 
     def annotations(self, repo: str, run_id: int) -> list[Annotation]:
+        """Product/action annotations only, excluding GitHub's runner exit-code annotation."""
         found: list[Annotation] = []
         for job in self.jobs(repo, run_id):
             raw = self.client.list_check_run_annotations(repo, job.id)
-            found.extend(parse_annotations(raw))
+            found.extend(
+                note
+                for note in parse_annotations(raw)
+                if not is_runner_step_failure_annotation(note)
+            )
         return found
 
     def sticky(self, repo: str, number: int) -> list[dict[str, Any]]:
