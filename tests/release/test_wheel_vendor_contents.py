@@ -1,9 +1,9 @@
 """T-004 release check: the built wheel ships the vendored PyYAML pure-Python.
 
-CON-59 adds one optional CPython-API extension (``conventiondrift._native_walk``)
-outside the vendored tree. The vendored PyYAML package must still ship no compiled
-or C-extension files; the only compiled artifact the wheel may carry is that
-specific native-walker module.
+CON-59 adds optional CPython-API extensions (``conventiondrift._native_walk`` and
+``conventiondrift._native_report``) outside the vendored tree. The vendored PyYAML
+package must still ship no compiled or C-extension files; the only compiled artifacts
+the wheel may carry are those specific native modules.
 
 Traceability: SEC-T16, AC-N3.11 (vendor manifest), PLAN T-004 / T-055.
 
@@ -33,12 +33,22 @@ VENDOR_DIR = REPO_ROOT / "src" / "conventiondrift" / "_vendor"
 WHEEL_VENDOR = "conventiondrift/_vendor"
 TIMEOUT_S = 300
 FORBIDDEN_SUFFIXES = (".so", ".pyd", ".pyc", ".pyo", ".pyx", ".pxd", ".c", ".h")
-NATIVE_SOURCE = frozenset({"conventiondrift/_native_walk.c", "conventiondrift/_native_walk.pyi"})
+NATIVE_SOURCE = frozenset(
+    {
+        "conventiondrift/_native_walk.c",
+        "conventiondrift/_native_walk.pyi",
+        "conventiondrift/_native_report.c",
+        "conventiondrift/_native_report.pyi",
+    }
+)
+NATIVE_MODULES = ("conventiondrift/_native_walk", "conventiondrift/_native_report")
 
 
-def _is_native_walker_binary(name: str) -> bool:
-    """Only ``conventiondrift/_native_walk<extension suffix>`` may be compiled."""
-    return name.startswith("conventiondrift/_native_walk.") and name.endswith((".so", ".pyd"))
+def _is_native_binary(name: str) -> bool:
+    """Only the allowlisted native modules' compiled binaries may ship."""
+    return name.endswith((".so", ".pyd")) and any(
+        name.startswith(f"{module}.") for module in NATIVE_MODULES
+    )
 
 
 def _manifest_paths() -> list[str]:
@@ -113,7 +123,7 @@ def test_wheel_vendor_contents(tmp_path: Path) -> None:
             or (parts and parts[-1].startswith("_yaml."))
         ):
             forbidden.append(name)
-        elif name in NATIVE_SOURCE or _is_native_walker_binary(name):
+        elif name in NATIVE_SOURCE or _is_native_binary(name):
             continue
         elif name.endswith(FORBIDDEN_SUFFIXES):
             forbidden.append(name)

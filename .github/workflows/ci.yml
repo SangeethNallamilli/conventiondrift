@@ -991,7 +991,12 @@ jobs:
           wheels = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "fallback-dist", "conventiondrift-*.whl"))
           assert len(wheels) == 1, wheels
           names = zipfile.ZipFile(wheels[0]).namelist()
-          compiled = [n for n in names if "_native_walk." in n and n.endswith((".so", ".pyd"))]
+          compiled = [
+              n
+              for n in names
+              if ("_native_walk." in n or "_native_report." in n)
+              and n.endswith((".so", ".pyd"))
+          ]
           assert not compiled, f"compiler-less wheel carried a binary: {compiled}"
           with tempfile.TemporaryDirectory() as extracted:
               with zipfile.ZipFile(wheels[0]) as archive:
@@ -1000,6 +1005,8 @@ jobs:
                   "import sys; sys.path.insert(0, sys.argv[1]); "
                   "from conventiondrift.checkers import walk; "
                   "assert walk.NATIVE_WALK_AVAILABLE is False; "
+                  "from conventiondrift.render import jsonreport; "
+                  "assert jsonreport.NATIVE_REPORT_AVAILABLE is False; "
                   "from conventiondrift.checkers.walk import FileJob, Walker; "
                   "outcome = Walker([]).walk(FileJob('a.py', b'x = 1\\n', False, False)); "
                   "assert outcome.nodes == 5, outcome; print('fallback import ok')"
@@ -1029,6 +1036,29 @@ jobs:
           walk._native_walk = saved
           assert native == pure, (native, pure)
           print("native walker ok:", native.nodes, "nodes")
+          PY
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "tests/unit")
+          from conventiondrift.model import TrustedSiteResults
+          from conventiondrift.render import jsonreport
+          from render_support import item, result, side, site
+          assert jsonreport.NATIVE_REPORT_AVAILABLE, "native report extension did not build"
+          rows = TrustedSiteResults([site("src/a.py", 1, 0, "requests", follows=True)])
+          res = result([item(head=side(1, 1, sites=rows))])
+          chunks: list[bytes] = []
+          jsonreport.write_report_json(res, chunks.append)
+          expected = jsonreport.render_json(res).encode("utf-8")
+          assert b"".join(chunks) == expected, "native report bytes differ from render_json"
+          saved = jsonreport._native_report
+          jsonreport._native_report = None
+          fallback: list[bytes] = []
+          try:
+              jsonreport.write_report_json(res, fallback.append)
+          finally:
+              jsonreport._native_report = saved
+          assert b"".join(fallback) == expected, "pure-Python fallback bytes differ"
+          print("native report ok:", len(expected), "bytes")
           PY
 
   vendor-network:

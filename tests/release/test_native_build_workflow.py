@@ -38,7 +38,9 @@ def test_native_build_compiles_on_all_supported_os_and_python_versions() -> None
     run_text = "\n".join(str(step.get("run", "")) for step in steps)
     assert "python -m pip install --no-deps --no-build-isolation -e ." in run_text
     assert "NATIVE_WALK_AVAILABLE" in run_text
+    assert "NATIVE_REPORT_AVAILABLE" in run_text
     assert "walk._native_walk = None" in run_text
+    assert "native report ok" in run_text
     assert "native-build" in jobs["ci"]["needs"]
     assert "native-build" in jobs["fast-stage-budget"]["needs"]
 
@@ -56,6 +58,7 @@ def test_native_build_checks_compiler_unavailable_fallback() -> None:
     assert "CC=/nonexistent/cc" in run_text
     assert "conventiondrift-*.whl" in run_text
     assert '"_native_walk." in n' in run_text
+    assert '"_native_report." in n' in run_text
     assert "fallback wheel has no native binary" in run_text
 
 
