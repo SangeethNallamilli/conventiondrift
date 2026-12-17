@@ -31,8 +31,8 @@ each reader runs ``git --version`` and anything older or unparsable raises
 
 Part 1 (T-007): the runner, ``resolve``, ``is_shallow``, ``has_object``,
 ``merge_base`` and ``commit_date``. Part 2 (T-008): ``tree``, ``blob``,
-``changed_files``, ``first_parent_chain`` and ``patches``, through the same
-bounded runner, each with its own stdout cap. ``blob`` reads the
+``blob_many``, ``changed_files``, ``first_parent_chain`` and ``patches``, through the
+same bounded runner, each with its own stdout cap. ``blob`` and ``blob_many`` read the
 ``cat-file --batch-check`` header first, so an oversized body is never read.
 Signatures follow INTERFACES I-14 ``GitReaderProtocol``.
 """
@@ -138,6 +138,8 @@ MAX_COUNT_CAP: int = 10_000
 _clock = time.monotonic
 #: Largest chunk ``patches`` yields (I-14 item 9). C8 counts patch bytes, not C3.
 PATCH_CHUNK_BYTES: int = 1024 * 1024
+#: Most blob requests sent in one pipelined chunk by ``GitReader.blob_many``.
+BLOB_BATCH_SIZE: int = 256
 #: Most stdout chunks held between a long-lived git and its reader (back-pressure).
 _QUEUE_CHUNKS = 16
 #: Stdout cap for the ``ls-tree`` and ``diff-tree`` listings (I-14 bounds; T-008).
@@ -1378,6 +1380,28 @@ def _start_batch(
     return _BatchProcess(proc, label, _assign_job(proc))
 
 
+def _send_async(
+    process: _BatchProcess, payload: bytes
+) -> tuple[threading.Thread, list[ComponentError]]:
+    """Send one pipelined chunk in the background so stdin and stdout cannot deadlock.
+
+    A full stdin pipe while git waits on a full stdout pipe would block a direct
+    ``send``. The caller reads the chunk's responses in this thread; any send
+    failure is saved for the caller to raise only after its reads finish or fail.
+    """
+    errors: list[ComponentError] = []
+
+    def write() -> None:
+        try:
+            process.send(payload)
+        except ComponentError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=write, daemon=True)
+    thread.start()
+    return thread, errors
+
+
 class GitReader:
     """Read-only, hardened access to the git repository at ``repo_dir`` (I-11 C3).
 
@@ -1658,6 +1682,115 @@ class GitReader:
             self._stop_batch()
             raise
         return body[:-1]
+
+    def blob_many(self, requests: Sequence[tuple[str, int]]) -> tuple[bytes | None, ...]:
+        """Read several blobs through the long-lived cat-file processes in chunks.
+
+        Each request is ``(oid, max_bytes)``, with the same validation and errors as
+        :meth:`blob`. A blob over its limit is returned as ``None`` (``blob`` would raise
+        ``FileSkipped("size limit")``) and is never sent to ``--batch``, so the other
+        requests still run. A missing object or non-blob raises the same fixed
+        ``ComponentError`` and leaves both processes in step. Protocol failures and
+        timeouts raise the same fixed ``ComponentError`` and stop both processes.
+
+        Requests travel in chunks of at most :data:`BLOB_BATCH_SIZE`; a background writer
+        prevents a full stdin pipe from deadlocking against a full stdout pipe. Each
+        check and batch phase of a chunk has one :data:`GIT_TIMEOUT_SECONDS` deadline.
+        """
+        if not requests:
+            return ()
+        encoded: list[tuple[bytes, str, int]] = []
+        for oid, max_bytes in requests:
+            request = _require_sha(oid).encode("ascii") + b"\n"
+            if max_bytes < 0:
+                raise ComponentError(_COMPONENT, "invalid size limit")
+            if self._batch_failed:
+                raise ComponentError(_COMPONENT, "git cat-file stopped after an error")
+            encoded.append((request, oid, max_bytes))
+        results: list[bytes | None] = [None] * len(encoded)
+        for start in range(0, len(encoded), BLOB_BATCH_SIZE):
+            chunk = encoded[start : start + BLOB_BATCH_SIZE]
+            payload = b"".join(request for request, _oid, _limit in chunk)
+            headers: list[tuple[bytes, bytes, int] | None] = []
+            thread: threading.Thread | None = None
+            send_errors: list[ComponentError] = []
+            try:
+                check = self._batch_process("--batch-check")
+                thread, send_errors = _send_async(check, payload)
+                deadline = _clock() + GIT_TIMEOUT_SECONDS
+                for request, _oid, _limit in chunk:
+                    header = check.read_line(SMALL_OUTPUT_MAX_BYTES, deadline)
+                    m = _BATCH_HEADER.fullmatch(header)
+                    missing = header == request[:-1] + b" missing\n"
+                    if missing:
+                        headers.append(None)
+                    elif m is None or m[1] + b"\n" != request:
+                        raise _bad_output()
+                    else:
+                        headers.append((header, m[2], int(m[3])))
+                thread.join()
+                thread = None
+                if send_errors:
+                    raise send_errors[0]
+            except ComponentError:
+                failed_sends = list(send_errors) if thread is not None else []
+                self._stop_batch()
+                if thread is not None:
+                    thread.join()
+                if failed_sends:
+                    raise failed_sends[0] from None
+                raise
+
+            error: ComponentError | None = None
+            batch_requests: list[tuple[int, bytes, bytes, int]] = []
+            for offset, (request, _oid, max_bytes) in enumerate(chunk):
+                parsed = headers[offset]
+                if parsed is None:
+                    if error is None:
+                        error = ComponentError(_COMPONENT, "object not found")
+                    continue
+                header, kind, size = parsed
+                if kind != b"blob":
+                    if error is None:
+                        error = ComponentError(_COMPONENT, "object is not a blob")
+                    continue
+                if size > max_bytes:
+                    results[start + offset] = None
+                    continue
+                batch_requests.append((offset, header, request, size))
+            if error is not None:
+                raise error
+            if not batch_requests:
+                continue
+
+            payload = b"".join(request for _offset, _header, request, _size in batch_requests)
+            thread = None
+            send_errors = []
+            try:
+                batch = self._batch_process("--batch")
+                thread, send_errors = _send_async(batch, payload)
+                deadline = _clock() + GIT_TIMEOUT_SECONDS
+                for offset, expected, _request, size in batch_requests:
+                    header = batch.read_line(SMALL_OUTPUT_MAX_BYTES, deadline)
+                    if header != expected:
+                        raise _bad_output()
+                    body = batch.read_exact(size + 1, deadline)
+                    if not body.endswith(b"\n"):
+                        raise _bad_output()
+                    results[start + offset] = body[:-1]
+                thread.join()
+                thread = None
+                if send_errors:
+                    raise send_errors[0]
+            except ComponentError:
+                failed_sends = list(send_errors) if thread is not None else []
+                self._stop_batch()
+                if thread is not None:
+                    thread.join()
+                if failed_sends:
+                    raise failed_sends[0] from None
+                raise
+        return tuple(results)
 
     def changed_files(self, base: str, head: str) -> Sequence[ChangedFile]:
         """Files changed from ``base`` to ``head``, renames detected (-M, ADR-0004).

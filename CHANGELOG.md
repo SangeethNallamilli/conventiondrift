@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Changed
 
+- Compare-mode discovery reads git blobs in bounded pipelined chunks through the long-lived `cat-file` processes, shares one read across paths with the same blob ID, streams results so large or duplicate generated files stay memory-bounded, and checks generated-file headers without splitting each whole file. File lists, skip reasons, reports and limits are unchanged; on the E.12 benchmark layout local discovery fell from 4.04 s to 2.29 s (CON-59).
 - The I-9 JSON report is streamed in bounded chunks instead of being built as one string and then a second byte copy (CON-87). The bytes are unchanged (same size and SHA-256 on the benchmark report). On the 10k-file benchmark repo the report stage fell from 49.9 s to 11.2 s (medians of five runs) and peak memory from 12.3 GB to 2.1 GB. `--output` still echoes the JSON to stdout, as AC-F6.12 requires.
 - **Breaking (behavior change, CON-78):** an internal error now exits 3 under every `fail-on`, including `none`. `fail-on` turns off gating on findings, never on whether the run worked; previously a run with `fail-on: none` exited 0 even when a component failed and the report was incomplete. The error is still reported in the job summary's Internal error section (or stderr). To keep the old exit 0 for a best-effort run, pass `--allow-internal-errors` (CLI only).
 

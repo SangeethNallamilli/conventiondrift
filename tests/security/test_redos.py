@@ -72,6 +72,9 @@ REVIEWED_MODULES: dict[str, str] = {
     "conventiondrift/checkers/string_format/match.py": ("one literal str.format spelling"),
     "conventiondrift/compare.py": ("built from re.escape'd rule tokens"),
     "conventiondrift/core.py": ("the component-id validator literal"),
+    "conventiondrift/discover/__init__.py": (
+        "literal str.splitlines boundary set; tests/unit/test_discover_tree.py"
+    ),
     "conventiondrift/fallback.py": ("built from re.escape'd literals"),
     "conventiondrift/github.py": ("API identifier literals"),
     "conventiondrift/gitread.py": ("literal git plumbing formats; tests/unit/test_gitread_pins.py"),
@@ -127,6 +130,11 @@ REVIEWED_SOURCES: dict[str, frozenset[str]] = {
     "conventiondrift/core.py": frozenset(
         {
             "'[a-z][a-z0-9_]*(:[a-z0-9_-]+)?'",
+        }
+    ),
+    "conventiondrift/discover/__init__.py": frozenset(
+        {
+            "'\\\\r\\\\n|[\\\\n\\\\r\\\\v\\\\f\\\\x1c\\\\x1d\\\\x1e\\\\x85\\\\u2028\\\\u2029]'",
         }
     ),
     "conventiondrift/fallback.py": frozenset(
