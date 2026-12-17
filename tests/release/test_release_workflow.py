@@ -10,9 +10,11 @@ trusted publishing only after a manual post-release-gate dispatch).
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import re
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -240,6 +242,7 @@ def test_manifest_writes_checksums_and_manifest(tmp_path: Path) -> None:
         "source_hash_match": True,
         "tests_code_absent": True,
         "testkit_and_fault_seam_absent": True,
+        "member_allowlist_verified": True,
     }
     artifacts = manifest["artifacts"]
     assert isinstance(artifacts, list)
@@ -268,24 +271,154 @@ def test_manifest_writes_checksums_and_manifest(tmp_path: Path) -> None:
     assert manifest_on_disk == manifest
 
 
-def test_build_release_detects_a_tampered_artifact_source(tmp_path: Path) -> None:
-    out = tmp_path / "dist"
+@pytest.fixture(scope="module")
+def built_dist(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
+    out = tmp_path_factory.mktemp("release-dist")
     version = br.read_version(REPO_ROOT)
     br.build_release(REPO_ROOT, out, tag=f"v{version}")
-    wheel = out / f"conventiondrift-{version}-py3-none-any.whl"
-    sdist = out / f"conventiondrift-{version}.tar.gz"
-    action = out / f"conventiondrift-action-{version}.zip"
-    tampered = tmp_path / "tampered.whl"
-    with zipfile.ZipFile(wheel) as source, zipfile.ZipFile(tampered, "w") as dest:
-        for info in source.infolist():
-            data = source.read(info)
-            if info.filename == "conventiondrift/core.py":
-                data += b"\n# tampered\n"
-            dest.writestr(info, data)
+    return out, version
+
+
+def _artifact_paths(out: Path, version: str) -> tuple[Path, Path, Path]:
+    return (
+        out / f"conventiondrift-{version}-py3-none-any.whl",
+        out / f"conventiondrift-{version}.tar.gz",
+        out / f"conventiondrift-action-{version}.zip",
+    )
+
+
+def _rewrite_zip(
+    source: Path,
+    dest: Path,
+    *,
+    extra: dict[str, bytes] | None = None,
+    changes: dict[str, bytes] | None = None,
+) -> None:
+    with zipfile.ZipFile(source) as src, zipfile.ZipFile(dest, "w") as out:
+        for info in src.infolist():
+            data = (changes or {}).get(info.filename, src.read(info))
+            out.writestr(info, data)
+        for name, data in (extra or {}).items():
+            out.writestr(name, data)
+
+
+def _rewrite_sdist(
+    source: Path,
+    dest: Path,
+    *,
+    extra: dict[str, bytes] | None = None,
+    changes: dict[str, bytes] | None = None,
+) -> None:
+    with tarfile.open(source) as src, tarfile.open(dest, "w:gz") as out:
+        for member in src.getmembers():
+            if not member.isfile():
+                continue
+            handle = src.extractfile(member)
+            assert handle is not None
+            data = (changes or {}).get(member.name, handle.read())
+            info = tarfile.TarInfo(member.name)
+            info.size = len(data)
+            info.mode = member.mode
+            out.addfile(info, io.BytesIO(data))
+        for name, data in (extra or {}).items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            out.addfile(info, io.BytesIO(data))
+
+
+def test_build_release_detects_a_tampered_artifact_source(
+    built_dist: tuple[Path, str], tmp_path: Path
+) -> None:
+    out, version = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    variant = tmp_path / "tampered-wheel"
+    variant.mkdir()
+    tampered = variant / wheel.name
+    _rewrite_zip(
+        wheel,
+        tampered,
+        changes={"conventiondrift/core.py": b"# tampered\n"},
+    )
     with pytest.raises(ValueError, match="src payload does not match"):
         br.verify_artifacts(
             tampered, sdist, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
         )
+
+
+@pytest.mark.parametrize("extra_name", ["sitecustomize.py", "evil_extra.py"])
+def test_build_release_rejects_extra_top_level_wheel_files(
+    built_dist: tuple[Path, str], tmp_path: Path, extra_name: str
+) -> None:
+    out, version = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    variant = tmp_path / f"extra-wheel-{extra_name}"
+    variant.mkdir()
+    tampered = variant / wheel.name
+    _rewrite_zip(wheel, tampered, extra={extra_name: b"raise SystemExit(1)\n"})
+    with pytest.raises(ValueError, match="unexpected files"):
+        br.verify_artifacts(
+            tampered, sdist, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+        )
+
+
+def test_build_release_rejects_extra_sdist_files(
+    built_dist: tuple[Path, str], tmp_path: Path
+) -> None:
+    out, version = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    root = f"conventiondrift-{version}"
+    for index, extra_name in enumerate(
+        ("sitecustomize.py", f"{root}/sitecustomize.py", f"{root}/src/sitecustomize.py")
+    ):
+        variant = tmp_path / f"extra-sdist-{index}"
+        variant.mkdir()
+        tampered = variant / sdist.name
+        _rewrite_sdist(sdist, tampered, extra={extra_name: b"print('unexpected')\n"})
+        with pytest.raises(ValueError, match="unexpected files"):
+            br.verify_artifacts(
+                wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+            )
+
+
+def test_build_release_rejects_tampered_sdist_source(
+    built_dist: tuple[Path, str], tmp_path: Path
+) -> None:
+    out, version = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    variant = tmp_path / "tampered-sdist"
+    variant.mkdir()
+    tampered = variant / sdist.name
+    _rewrite_sdist(
+        sdist,
+        tampered,
+        changes={f"conventiondrift-{version}/src/conventiondrift/core.py": b"# tampered\n"},
+    )
+    with pytest.raises(ValueError, match="sdist src payload does not match"):
+        br.verify_artifacts(
+            wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+        )
+
+
+def test_build_release_rejects_extra_and_tampered_action_archive(
+    built_dist: tuple[Path, str], tmp_path: Path
+) -> None:
+    out, version = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    cases = [
+        ("extra-root.zip", {"sitecustomize.py": b"print('unexpected')\n"}, None),
+        ("extra-src.zip", {"src/sitecustomize.py": b"print('unexpected')\n"}, None),
+        ("tampered-src.zip", None, {"src/conventiondrift/core.py": b"# tampered\n"}),
+        ("tampered-action.zip", None, {"action.yml": b"name: evil\n"}),
+    ]
+    for name, extra, changes in cases:
+        variant = tmp_path / name
+        variant.mkdir()
+        tampered = variant / action.name
+        _rewrite_zip(action, tampered, extra=extra, changes=changes)
+        with pytest.raises(ValueError, match="Action archive"):
+            br.verify_artifacts(
+                wheel, sdist, tampered, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+            )
 
 
 def test_build_release_rejects_tag_mismatch_and_nonempty_output(tmp_path: Path) -> None:

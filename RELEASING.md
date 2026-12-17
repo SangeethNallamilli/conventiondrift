@@ -91,6 +91,17 @@ matching the tagged checkout, and that none contains a `tests/` path,
 `make_components`, `components_class`). The Action archive contains only
 `action.yml`, `entry/` and `src/`.
 
+The complete member list of the wheel and sdist is also allowlisted, not just the
+`conventiondrift/` payload. A wheel may contain only the `conventiondrift/` package
+files plus `conventiondrift-<version>.dist-info/{METADATA,WHEEL,entry_points.txt,
+top_level.txt,RECORD,licenses/LICENSE,licenses/src/conventiondrift/_vendor/LICENSE}`;
+an sdist may contain only `conventiondrift-<version>/{LICENSE,PKG-INFO,README.md,
+pyproject.toml,setup.cfg}`, `conventiondrift-<version>/src/conventiondrift.egg-info/
+{PKG-INFO,SOURCES.txt,dependency_links.txt,entry_points.txt,top_level.txt}` and
+`conventiondrift-<version>/src/conventiondrift/...`. Any other file (for example a
+top-level `sitecustomize.py`, an extra module, or a second top-level directory) is
+rejected before anything is signed or released.
+
 ## Release gate and PyPI publish
 
 Do not publish until the release gate in `docs/GATES.md` has been recorded as
