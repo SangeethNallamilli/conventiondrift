@@ -18,7 +18,7 @@
   local host is shared with other agents (load varied from ~5 to ~36 across runs), so absolute
   local numbers are noisy; before/after pairs were taken on the same host and the latest
   retune run is labelled with its load average (~14).
-- Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-26.04), seed
+- Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-24.04), seed
   `20261112`, evidence supplied by the DevOps Engineer. Hosted confirmation is **not green**:
   B10k and E.12 failures on the recorded heads are listed below; the latest fresh run is on
   PR #231's exact head `689f479f` (merged as `a3961868`), where B10k and E.12 walls passed
@@ -228,9 +228,10 @@ does not change any budget, tolerance, hard limit or threshold.
 
 Fresh hosted runs were recorded on PR #231's exact head
 `689f479f0c6c8cfb2b6ad6e1157a47e9ef828cb8` (merged into `release/develop` as squash
-`a39618686872cbeb0c3349166ec013f79934c353`). This is the current hosted result for the
-Slice 2 native/retune path. It is **not performance-green**: T-034/CON-59 remains
-hosted-red, and no budget, tolerance, threshold or retry rule was changed.
+`a39618686872cbeb0c3349166ec013f79934c353`). This is the current hosted result: the
+Slice 1 baseline has landed and the Slice 2 native path remains. It is **not
+performance-green**: T-034/CON-59 remains hosted-red, and no budget, tolerance, threshold or
+retry rule was changed.
 
 - **Required CI run `50130666884` completed successfully** on exact head `689f479f`.
 - **Bench run `50130666708` completed with failure: 4 failed, 10 passed, 0 skipped**
@@ -414,7 +415,8 @@ budgets/tolerance in these local runs under a shared load average of ~14 (E.12 `
 5.154 s is within the 6.25 s tolerance; earlier local 8.040 s was on a different load). This
 does **not** establish hosted acceptance. The fresh exact-head hosted run on PR #231
 (`689f479f`, merged as `a3961868`) is recorded above: required CI run `50130666884` passed;
-bench run `50130666708` failed 4/10 with 0 skipped; B500 passed; B10k and E.12 walls passed
+bench run `50130666708` failed 4 of 14 tests (10 passed, 0 skipped); B500 passed; B10k and
+E.12 walls passed
 but B10k `report` and E.12 `base-analyze`/`report` missed their budgets; both AC-N2.3 gates
 failed only because the main baseline had 0 usable successful main runs (needs 5), not on a
 timing result. T-034/CON-59 is **not hosted-green** and the Slice 2 native path remains; the
