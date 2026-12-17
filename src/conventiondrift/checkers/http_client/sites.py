@@ -118,13 +118,28 @@ class HttpSites:
         """Handler for ``ast.Call``."""
         if not isinstance(node, ast.Call):
             return ()
-        chain = _dotted(node.func)
-        if chain is None:
+        func = node.func
+        if isinstance(func, ast.Name):
+            root = self._bound.get(func.id)
+            if root is None:
+                return ()
+            option = CALLS.get(root)
+            if option is None:
+                return ()
+            return (Site(ctx.path, node.lineno, node.col_offset, option),)
+        if not isinstance(func, ast.Attribute):
             return ()
-        root = self._bound.get(chain[0])
+        names: list[str] = []
+        while isinstance(func, ast.Attribute):
+            names.append(func.attr)
+            func = func.value
+        if not isinstance(func, ast.Name):
+            return ()
+        root = self._bound.get(func.id)
         if root is None:
             return ()
-        option = CALLS.get((*root, *chain[1:]))
+        names.reverse()
+        option = CALLS.get((*root, *names))
         if option is not None:
             return (Site(ctx.path, node.lineno, node.col_offset, option),)
         return ()
