@@ -343,12 +343,12 @@ hosted-red, and no budget, tolerance, threshold or retry rule was changed.
     size/format, runner storage, or benchmark scope; no threshold, tolerance, limit, or
     benchmark command was changed here. Slice 2B native parser (E.12 base-analyze) and
     Slice 2C Action binary delivery remain pending.
-- **Hosted status:** the exact-head hosted bench run on PR #255 (`9d016bad`, merged as
-  `4e362db4`) is the first hosted run to exercise the Slice 2A native report extension. The
-  Slice 2A native report baseline landed as merge `4e362db4`, but T-034/CON-59 remains
-  **not hosted-green** and remaining Slice 2 work (Slice 2B native parser and Slice 2C
-  Action binary delivery) continues; no threshold, tolerance, budget or hard limit was
-  changed.
+- **Hosted status:** the latest exact-head hosted bench run on PR #255 (`9d016bad`, merged as
+  `4e362db4`) exercised the Slice 2A native report extension; an earlier bench run
+  `50140823922` on code-identical head `9caa1831` also exercised it. The Slice 2A native
+  report baseline landed as merge `4e362db4`, but T-034/CON-59 remains **not hosted-green**
+  and remaining Slice 2 work (Slice 2B native parser and Slice 2C Action binary delivery)
+  continues; no threshold, tolerance, budget or hard limit was changed.
   - **Required CI run `50143975157` completed successfully** on exact head `9d016bad`.
   - **Bench run `50143975134` completed with failure: 4 failed, 10 passed, 0 skipped**
     (14 collected, 0 re-run).
