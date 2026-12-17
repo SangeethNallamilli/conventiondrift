@@ -14,6 +14,7 @@ matrix alongside 3.11 and 3.14.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, cast
 
@@ -73,6 +74,8 @@ def test_the_matrix_runs_the_property_lane_on_311_314_and_315() -> None:
     # The 3.15 exclusion is gone; the comment records why it was there and why it lifted.
     assert "3.15 is excluded" not in TEXT
     assert "CON-94" in TEXT
+    assert "3.15.2" in TEXT
+    assert "so 3.15 stays in" in TEXT
 
 
 def test_the_property_lane_runs_tests_property_and_hypothesis_unit_files_with_a_random_seed() -> (
@@ -88,6 +91,42 @@ def test_the_property_lane_runs_tests_property_and_hypothesis_unit_files_with_a_
     assert "random.seed" not in derive
     run = _named_step("Property suites with the random seed, no coverage")["run"]
     assert "grep -rlE '^(from|import) hypothesis' tests/unit --include='*.py' | sort" in run
+    # CON-103: || true makes the empty-list guard reachable under set -e + pipefail.
+    assert "| sort || true)" in run
+    assert "no hypothesis-importing unit files found" in run
     assert "tests/property" in run
+    # CON-103: the printed replay must be byte-identical to what ran, cache flag included.
+    assert (
+        'replay: python -m pytest tests/property %s-m "not network and not timing" '
+        "-rs -q --hypothesis-seed=%s -p no:cacheprovider" in run
+    )
+    assert run.count("-p no:cacheprovider") >= 3
     assert '--hypothesis-seed="${PROPERTY_SEED}" -p no:cacheprovider' in run
     assert '-m "not network and not timing"' in run
+    # CON-103: the comment no longer refers to a runner.temp step that does not exist.
+    assert "runner.temp path is set at step level" not in TEXT
+    # CON-103: a re-run's fresh seed is documented as intentional.
+    assert "deliberately derives a new seed" in TEXT
+    assert "re-run" in TEXT
+
+
+def test_derandomized_unit_tests_are_listed_in_test_strategy() -> None:
+    """CON-103: every unit test pinning derandomize=True is named in TEST-STRATEGY.md."""
+    repo = WORKFLOW.parents[2]
+    strategy = (repo / "TEST-STRATEGY.md").read_text(encoding="utf-8")
+    found: list[str] = []
+    for path in sorted((repo / "tests" / "unit").glob("test_*.py")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for index, line in enumerate(lines):
+            if "derandomize=True" not in line:
+                continue
+            end = index
+            while end < len(lines) and not re.match(r"\s*(?:async )?def ", lines[end]):
+                end += 1
+            assert end < len(lines), f"decorator without a test def in {path}:{index + 1}"
+            match = re.match(r"\s*(?:async )?def (\w+)", lines[end])
+            assert match is not None
+            found.append(f"{path.relative_to(repo).as_posix()}::{match.group(1)}")
+    assert found, "expected at least one derandomized unit test"
+    missing = [node for node in found if node not in strategy]
+    assert not missing, f"TEST-STRATEGY.md does not list derandomized unit tests: {missing}"

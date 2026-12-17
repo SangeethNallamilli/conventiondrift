@@ -28,7 +28,8 @@ on:
     branches: [release/develop]
   schedule:
     # Nightly at 09:17 UTC = 04:17 EST / 05:17 EDT: after nightly-promote
-    # (07:00 UTC) and the weekly mutation run (Mondays 07:41 UTC). Note (TE N2):
+    # (09:00 UTC; its header is the source of truth) and the weekly mutation
+    # run (Mondays 07:41 UTC). Note (TE N2):
     # GitHub Actions only fires scheduled workflows from the default branch
     # (`main`), so this cron begins running only after `bench.yml` is promoted
     # to `main`; the checkout below then benches `release/develop`.
