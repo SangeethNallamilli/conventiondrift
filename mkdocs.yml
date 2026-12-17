@@ -1,0 +1,41 @@
+site_name: conventiondrift
+site_description: Check whether a Python codebase still follows the rules in its AI agent instruction files.
+docs_dir: docs/user
+site_dir: site
+theme:
+  name: mkdocs
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - How-to guides:
+      - Overview: how-to/index.md
+      - Add the Action to a repository: how-to/enable-action.md
+      - Configure policy: how-to/configure-policy.md
+      - Silence a rule: how-to/silence-a-rule.md
+      - Use the command line: how-to/use-cli.md
+      - Gate pull requests safely: how-to/gate-prs.md
+      - Read the outputs: how-to/read-outputs.md
+      - Suggest precedence: how-to/suggest-precedence.md
+  - Checkers:
+      - Overview: checkers/index.md
+      - logging: checkers/logging.md
+      - http-client: checkers/http-client.md
+      - test-framework: checkers/test-framework.md
+      - money: checkers/money.md
+      - string-format: checkers/string-format.md
+      - exceptions: checkers/exceptions.md
+      - type-hints: checkers/type-hints.md
+      - package-manager: checkers/package-manager.md
+  - Full reference:
+      - Overview: reference/index.md
+      - I-1 Command-line interface: reference/i-1-cli.md
+      - I-3 Pull request comment: reference/i-3-comment.md
+      - I-4 Exit status: reference/i-4-exit-status.md
+      - I-5 Action inputs and outputs: reference/i-5-action.md
+      - I-6 Config file: reference/i-6-config.md
+      - I-7 Inline ignore marker: reference/i-7-inline-ignore.md
+      - I-8 Money-name list: reference/i-8-money-names.md
+      - I-9 JSON report: reference/i-9-json-report.md
+  - How it works: how-it-works.md
+  - Troubleshooting: troubleshooting.md
+  - Platform notes: platform-notes.md
