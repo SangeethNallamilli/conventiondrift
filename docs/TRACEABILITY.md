@@ -332,6 +332,7 @@ AC-F7.4, AC-N4.2. Verified by the TE through the I-2 in-process seam. Not observ
 
 ### 5.5 Sandbox-dependent rows (D-TL-01) (27)
 Set T is provisioned and the 29 live sandbox drivers passed in official run `49951271027` on `main` at `6bc2a24`; see `docs/RELEASE-LOG.md`.
+Set Q is provisioned (2026-12-17): public `qa-matrix`, `qa-history`, `qa-fresh` and `conventiondrift-forks/qa-fresh` fork, with QA soak handoff at `main` `629fbc5a` on 2026-12-17T17:10:52Z (earliest release-gate date 2026-12-27); the official release-candidate tag is blocked by release prerequisites, and QA's AC-F4.2 and AC-F10.2 runs remain pending QA. See `docs/RELEASE-LOG.md`.
 **Sandbox only** (no local substitute): AC-F6.11, AC-F10.1, AC-N3.4, AC-N3.14 and AC-N5.1 passed live in run `49951271027`. AC-F10.1 ran against the pinned Action ref `ec34d79`; the published `@v1` release-candidate tag check stays release-time. AC-F10.2 (QA Set Q), AC-N2.1 and AC-N2.2 (benchmarks) remain planned.
 **Local part plus sandbox part**: the local tests run offline and the live sandbox half passed in official run `49951271027` for AC-F2.1, AC-F4.11, AC-F5.1, AC-F6.2, AC-F6.8, AC-N3.1, AC-N3.2, AC-N3.3, AC-N3.5, AC-N3.6, AC-N3.10, AC-N3.13, AC-N3.15, AC-E.6, AC-E.22, AC-E.23, AC-E.24 and AC-R.7. AC-N3.15's release-time artifact part stays release-time; AC-E.12's 5,000-file timing benchmark half remains planned on Set T (T-040).
 AC-F10.2 uses QA's Set Q, not Set T.
