@@ -32,6 +32,7 @@ from conventiondrift.render.strings import (
     internal_error_line,
     mode_line,
     no_comparison_sentence,
+    no_rules_recognized_line,
     not_annotated_line,
     partners_phrase,
     policy_source_line,
@@ -101,6 +102,9 @@ def render_summary(result: Result, context: RenderContext) -> str:
     flags = _discovery_flags(result, context)
     if flags:
         parts.append(flags)
+    zero_rules = _zero_rules_lines(result)
+    if zero_rules:
+        parts.append("\n\n".join(zero_rules))
     kept, removed, excluded, ignored, not_verifiable = _classify(result.rule_results)
     if kept:
         parts.append(_bullets(_SECTION["rules"], [_rule_bullet(item, context) for item in kept]))
@@ -194,6 +198,24 @@ def _discovery_flags(result: Result, context: RenderContext) -> str:
     if not result.instruction_files:
         lines.append(NO_INSTRUCTION_FILES)
     return "\n\n".join(lines)
+
+
+def _zero_rules_lines(result: Result) -> list[str]:
+    """AC-E.2: one stable line for each instruction file with no recognized rules.
+
+    A rule recognized on either side counts for its file: a rule that exists only at base
+    is listed under Removed, so that file is not reported as having zero rules.
+    """
+    with_rules: set[str] = set()
+    for item in result.rule_results:
+        for rule in (item.head_rule, item.base_rule):
+            if rule is not None:
+                with_rules.add(rule.file)
+    return [
+        no_rules_recognized_line(md(item.path))
+        for item in result.instruction_files
+        if item.path not in with_rules
+    ]
 
 
 def _classify(

@@ -16,8 +16,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from conventiondrift import action
 from conventiondrift_testkit.fake_gh import FakeGitHub
 from fixtures.gitrepo import GitRepo
@@ -135,15 +133,10 @@ def test_ac_e_1_no_instruction_file_without_python(tmp_path: Path) -> None:
 
 
 # --- AC-E.2: prose-only instruction file --------------------------------------------------------
-# The spec requires the summary to say "0 rules recognized" for that file. The summary has no
-# per-file recognized-rule line today; adding it is CON-85, so the real assertion is a strict
-# xfail. It turns red as soon as the line exists, which forces this test to be updated.
+# CON-85 added the stable per-file summary line "`AGENTS.md`: 0 rules recognized." for an
+# instruction file with no recognized rules; the strict xfail is removed in the same change.
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="AC-E.2: no '0 rules recognized' summary line yet (CON-85)",
-)
 def test_ac_e_2_prose_only_instruction_file(tmp_path: Path) -> None:
     repo = _repo(
         tmp_path,
