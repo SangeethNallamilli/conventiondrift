@@ -43,6 +43,11 @@ def test_native_build_compiles_on_all_supported_os_and_python_versions() -> None
     assert "native report ok" in run_text
     assert "render_support" not in run_text
     assert "TrustedSiteResults" in run_text
+    names = [step.get("name") for step in steps]
+    assert "Verify stable-ABI (abi3) native wheel" in names
+    assert "-abi3-" in run_text
+    assert ".abi3.so" in run_text
+    assert 'os.name == "nt"' in run_text
     assert "native-build" in jobs["ci"]["needs"]
     assert "native-build" in jobs["fast-stage-budget"]["needs"]
 
@@ -61,7 +66,18 @@ def test_native_build_checks_compiler_unavailable_fallback() -> None:
     assert "conventiondrift-*.whl" in run_text
     assert '"_native_walk." in n' in run_text
     assert '"_native_report." in n' in run_text
+    assert "py3-none-any" in run_text
     assert "fallback wheel has no native binary" in run_text
+
+
+def test_extensions_are_built_as_limited_api_stable_abi() -> None:
+    setup_text = (REPO / "setup.py").read_text(encoding="utf-8")
+    assert '("Py_LIMITED_API", "0x030B0000")' in setup_text
+    assert setup_text.count("py_limited_api=True") >= 2
+    assert '"py_limited_api": "cp311"' in setup_text
+    for source in ("_native_walk.c", "_native_report.c"):
+        text = (REPO / "src" / "conventiondrift" / source).read_text(encoding="utf-8")
+        assert "Py_LIMITED_API 0x030B0000" in text
 
 
 def test_bench_workflow_rebuilds_when_build_config_or_native_source_changes() -> None:

@@ -107,6 +107,8 @@ def test_wheel_vendor_contents(tmp_path: Path) -> None:
     with zipfile.ZipFile(wheel) as zf:
         names = zf.namelist()
         contents = {n: zf.read(n) for n in names if n.startswith(f"{WHEEL_VENDOR}/")}
+    if any(_is_native_binary(name) for name in names):
+        assert "-abi3-" in wheel.name, wheel.name
 
     required = [f"{WHEEL_VENDOR}/LICENSE", f"{WHEEL_VENDOR}/MANIFEST"]
     required += [f"{WHEEL_VENDOR}/{p}" for p in _manifest_paths()]
