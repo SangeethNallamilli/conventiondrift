@@ -1174,3 +1174,51 @@ def test_a_cli_pipeline_run_without_a_repository_fails_closed() -> None:
         parsed_cli=ParsedArgs(repo=None, command="check"),
     )
     assert code == 2
+
+
+def test_a_real_refused_summary_write_warns_on_stderr_and_keeps_the_exit_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CON-102: a configured summary path that is a directory refuses the write; not silent."""
+    from conventiondrift.sinks import SUMMARY_INCOMPLETE, ActionSinks
+
+    for fail_on, expected in (("none", 0), ("new-stale", 1)):
+        case = tmp_path / fail_on
+        summary_dir = case / "summary-is-a-directory"
+        summary_dir.mkdir(parents=True)
+        runner_temp = case / "runner"
+        runner_temp.mkdir()
+        sinks = ActionSinks(
+            {
+                "GITHUB_STEP_SUMMARY": str(summary_dir),
+                "GITHUB_OUTPUT": str(case / "github-output"),
+                "RUNNER_TEMP": str(runner_temp),
+            },
+            Client(),
+        )
+        components = Components(
+            git_reader=lambda _root: TwoRevGit(),
+            checkers=registry(),
+            extractor=RuleExtractor(),
+            history=HistoryDouble(),
+            renderer=Renderer(),
+            github_client=lambda _url, _token: Client(),
+            sinks=sinks,
+        )
+        env = {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_WORKSPACE": "/repo",
+            "GITHUB_BASE_SHA": SHA_BASE,
+            "GITHUB_HEAD_SHA": SHA_HEAD,
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_SHA": SHA_HEAD,
+            "GITHUB_REF": "refs/pull/1/merge",
+            "PR_NUMBER": "1",
+            "INPUT_FAIL_ON": fail_on,
+        }
+        assert run([], env, entry="action", components=components) == expected
+        captured = capsys.readouterr()
+        assert captured.err == SUMMARY_INCOMPLETE + "\n"
+        assert captured.out == ""
+        assert (runner_temp / "conventiondrift" / "report.json").is_file()
+        assert summary_dir.is_dir()  # the refused destination was never replaced
