@@ -218,6 +218,53 @@ does not change any budget, tolerance, hard limit or threshold.
   limitation and the need for fresh hosted reruns are reported to Manager; no threshold,
   tolerance, budget or retry rule was changed.
 
+## Native report writer and streaming pass-through (CON-59 Slice 2A)
+
+- **Scope:** optional `src/conventiondrift/_native_report.c` formats validated
+  `CompactSiteResults` and `TrustedSiteResults` site rows only. It interns unique `file`
+  and `option` strings once through the existing Python `_string_bytes`
+  (`json.dumps(ensure_ascii=True)`), packs rows into fixed-size C batches, and renders the
+  existing `_site_template` bytes (indent, key order, decimal integers, `true`/`false`,
+  `null`) in ~4 MiB chunks while releasing the GIL. Generic/hand-built rows, non-exact or
+  >64-bit positions, bool/None/float/NaN positions, non-dict maps and malformed trusted
+  rows stay on the defensive Python path; the pure-Python writer remains the fallback when
+  the extension is absent or its import is blocked. `jsonreport.NATIVE_REPORT_AVAILABLE`
+  exposes availability. `write_report_json` now passes >=1 MiB chunks straight through,
+  coalesces small pieces once with `b"".join` (no repeated pending `bytearray` copies), and
+  `stream_json_chunks` uses a condition-based bounded queue (no 50 ms timeout polling).
+  CLI stdout-only streaming uses the same writer thread through `sys.stdout.buffer`, and
+  `--output` writes stdout and the atomic temp file once per chunk.
+- **Build/allowlist:** `setup.py` declares both `_native_walk` and `_native_report` as
+  `optional=True`; `pyproject.toml` ships both `.c`/`.pyi` files in package data. The
+  compiler-unavailable wheel carries neither binary; the release allowlist accepts only
+  `conventiondrift/_native_walk<ext-suffix>` and `conventiondrift/_native_report<ext-suffix>`
+  as optional wheel members, while `src/` still matches byte-for-byte across wheel, sdist
+  and Action archive. The CI `native-build` matrix verifies both extensions and compares
+  native vs pure-Python bytes; the compiler-unavailable check asserts both
+  `NATIVE_WALK_AVAILABLE` and `NATIVE_REPORT_AVAILABLE` are false and the fallback imports.
+- **Differential tests:** `tests/unit/test_render_native_report.py` compares native and
+  forced pure-Python streamed bytes against `render_json`/`json.dumps` over hostile
+  Unicode, lone surrogates, surrogateescape, control characters and quotes, distinct and
+  empty recent maps, duplicate/empty sides, 64-bit boundary and >64-bit integers,
+  bool/None/float/NaN/string positions, option `null`, nested fallback rows, writer errors,
+  16,384-row chunk boundaries and a fresh-process blocked-import fallback. A
+  `@pytest.mark.timing` focused benchmark checks native compact rows are faster than the
+  Python writer.
+- **Local measurements (same shared M1 Max host, Python 3.11.7; paired same-host runs on
+  seeded `b10k` `bench-pr` CLI with JSON `--output`; directional, not hosted evidence):**
+  - Full CLI report stage: **1.344 s** native vs **3.472 s** pure Python (2.58x, 2.128 s
+    saved); `head-analyze` 5.757 s vs 7.703 s (native walker); the generated 1.8 GB report
+    SHA-256 was identical (`1d73929f...11b02b4f7`). All stages and the local wall were inside
+    budget on this host.
+  - Focused writer-only synthetic rows: 150,000 compact rows 32.5 MB native **0.0325 s** vs
+    Python **0.0866 s** (2.66x); 500,000 rows 108.6 MB native **0.1473 s** vs **0.3295 s**
+    (2.24x); native chunks were ~3.5 MB vs Python ~1.8 MB, bytes identical.
+- **Hosted status:** no hosted run has exercised this new extension yet; the fresh hosted
+  report results on the merged Slice 1 head (`50130666708`) were B10k report 10.757-11.014 s
+  and E.12 report 10.782-13.735 s (host slow-host variance). Slice 2B native parser and
+  Slice 2C Action binary delivery remain pending; no threshold, tolerance, budget or
+  hard limit was changed.
+
 ## Local baseline before tuning (base branch `c82938f`)
 
 | Case | Runs | Wall | Startup | Discover | Head-analyze | Base-analyze | History | Report |
