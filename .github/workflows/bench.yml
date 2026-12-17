@@ -114,6 +114,22 @@ jobs:
           python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt -r requirements/dev.txt
       - name: Install the package (no deps, no build isolation)
         run: python -m pip install --no-deps --no-build-isolation -e .
+      - name: Verify native extensions are active for the benchmark
+        run: |
+          python - <<'PY'
+          import conventiondrift
+          from conventiondrift.checkers import walk
+          from conventiondrift.render import jsonreport
+          assert walk.NATIVE_WALK_AVAILABLE, "native walker did not build"
+          assert jsonreport.NATIVE_REPORT_AVAILABLE, "native report writer did not build"
+          walk_file = str(getattr(walk._native_walk, "__file__", ""))
+          report_file = str(getattr(jsonreport._native_report, "__file__", ""))
+          assert walk_file.endswith((".so", ".pyd")), walk_file
+          assert report_file.endswith((".so", ".pyd")), report_file
+          print("conventiondrift:", conventiondrift.__file__)
+          print("native walker:", walk_file)
+          print("native report:", report_file)
+          PY
       - name: Confirm no PyPI PyYAML in this environment
         run: python3 scripts/ci/check_no_pypi_yaml.py
       - name: Report the runner

@@ -70,3 +70,17 @@ def test_bench_workflow_rebuilds_when_build_config_or_native_source_changes() ->
     assert "src/**" in paths
     assert "pyproject.toml" in paths
     assert "setup.py" in paths
+
+
+def test_bench_workflow_asserts_native_extensions_are_active() -> None:
+    job = _workflow(BENCH)["jobs"]["bench"]
+    steps = _steps(job)
+    names = [step.get("name") for step in steps]
+    install = names.index("Install the package (no deps, no build isolation)")
+    verify = names.index("Verify native extensions are active for the benchmark")
+    assert install < verify
+    run_text = str(steps[verify]["run"])
+    assert "walk.NATIVE_WALK_AVAILABLE" in run_text
+    assert "jsonreport.NATIVE_REPORT_AVAILABLE" in run_text
+    assert 'endswith((".so", ".pyd"))' in run_text
+    assert "native report:" in run_text
