@@ -61,6 +61,9 @@ _EXEMPT_BY_FILE: dict[str, dict[str, str]] = {
         "test_probe_cli_init_without_dash_b_for_old_git": (
             "probe_cli times one CLI run via run_check; only the git init fallback is asserted"
         ),
+        "test_run_check_discards_stdout_and_can_skip_loading_the_large_report": (
+            "monkeypatches subprocess.run to check the run_check call contract; no time is read"
+        ),
     },
     "tests/spec/test_edge_cases.py": {
         "test_ac_e_12_large_pr_expected_findings": (

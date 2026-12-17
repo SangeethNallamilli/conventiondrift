@@ -20,7 +20,7 @@ from conventiondrift.core import (
     internal_error,
 )
 from conventiondrift.discover import Discovery
-from conventiondrift.errors import ComponentError, UnresolvableRevision
+from conventiondrift.errors import ComponentError, FileSkipped, UnresolvableRevision
 from conventiondrift.model import HistoryResult, Policy, Side, SkippedFile
 from conventiondrift.pipeline.args import ParsedArgs
 from conventiondrift.pipeline.assemble import Assembled, assemble
@@ -43,6 +43,39 @@ __all__ = ["pipeline_run"]
 
 #: The Action trigger this run refuses (I-4 exit 4).
 REFUSED_EVENT = "pull_request_target"
+
+
+class _BlobCache:
+    """Per-run cache of small git blobs, keyed by object id.
+
+    The compare pipeline discovers the base and head trees separately. Most blobs are
+    identical between them, so without a cache every unchanged file crosses the
+    ``cat-file --batch`` pipe twice. Cached values are the exact bytes ``GitReader.blob``
+    returned; the size limit is still enforced for every caller, and calls are not counted
+    as git calls when served from memory.
+    """
+
+    _MAX_CACHED_BYTES = 1_048_576
+
+    def __init__(self, inner: GitReaderProtocol) -> None:
+        self._inner = inner
+        self._blobs: dict[str, bytes] = {}
+
+    def blob(self, oid: str, max_bytes: int) -> bytes:
+        if max_bytes < 0:
+            return self._inner.blob(oid, max_bytes)
+        cached = self._blobs.get(oid)
+        if cached is not None:
+            if len(cached) > max_bytes:
+                raise FileSkipped("size limit")
+            return cached
+        data = self._inner.blob(oid, max_bytes)
+        if len(data) <= self._MAX_CACHED_BYTES:
+            self._blobs[oid] = data
+        return data
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._inner, name)
 
 
 def _report_skipped(discovery: Discovery, analysis: Analysis) -> tuple[SkippedFile, ...]:
@@ -136,6 +169,7 @@ def pipeline_run(
     stats = RunStats() if parsed_cli is not None and parsed_cli.stats_out else None
     if stats is not None:
         git = cast("GitReaderProtocol", CountingGit(git, stats.counters))
+    git = cast("GitReaderProtocol", _BlobCache(git))
     try:
         base_rev, head_rev = _revisions(argv, env, parsed_cli=parsed_cli, entry=entry)
         command = parsed_cli.command if parsed_cli is not None else None
@@ -346,6 +380,7 @@ class _Run:
             config_name=config_name,
             stats=self.stats,
             policy_sha=base_tip_sha,
+            defer_analysis=True,
         )
         self.context.base_fail_on = base.config.fail_on if base.config is not None else None
         self.context.config_known_present = base.phase.base_config_known
@@ -365,6 +400,8 @@ class _Run:
             renames=rename_map(changes),
             stats=self.stats,
         )
+        if head.base is not None:
+            base = head.base
         self._count_analysis(base.analysis, head.analysis)
         if head.base_extraction is None:  # compare mode always extracts the base rules
             raise AssertionError("compare mode must carry the base extraction")

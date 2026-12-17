@@ -440,6 +440,17 @@ class SiteResult:
     recent: bool
 
 
+class TrustedSiteResults(tuple):  # type: ignore[type-arg]
+    """Site rows built by ``verdicts.side_result``: every field has its declared type.
+
+    A plain ``tuple`` subclass so equality, indexing and the I-11 model contract are
+    unchanged. The JSON writer uses this marker to take its type-check-free hot path;
+    hand-built ``SideResult`` objects (tests and components) keep the defensive path.
+    """
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True, slots=True)
 class SideResult:
     """C9 output for one rule on one side (I-13 Q7)."""
@@ -451,10 +462,15 @@ class SideResult:
     recent_unavailable_reason: Literal["no history", "no relevant sites in the window"] | None
 
     def __post_init__(self) -> None:
-        _check_sorted(
-            ((s.site.file, s.site.line, s.site.col, s.site.option) for s in self.sites),
-            "SideResult.sites",
-        )
+        # Hot path: checked inline (no generator/pairwise chain) because B10k builds
+        # millions of site rows; the error message is the same as _check_sorted's.
+        previous: tuple[str, int, int, str] | None = None
+        for item in self.sites:
+            site = item.site
+            current = (site.file, site.line, site.col, site.option)
+            if previous is not None and current < previous:
+                raise ValueError("SideResult.sites must be sorted")
+            previous = current
 
 
 @dataclass(frozen=True, slots=True)

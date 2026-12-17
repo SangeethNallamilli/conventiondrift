@@ -8,7 +8,7 @@ from conventiondrift.checkers.pool import Analysis
 from conventiondrift.compare import RuleSide, compare
 from conventiondrift.components import Checker
 from conventiondrift.errors import ComponentError
-from conventiondrift.model import ConflictIndex, Policy, Rule, RuleResult, Site
+from conventiondrift.model import ConflictIndex, Policy, Rule, RuleResult, SideResult, Site
 from conventiondrift.verdicts import side_result
 
 __all__ = ["compare_sides", "rule_sites", "side_results"]
@@ -43,6 +43,7 @@ def side_results(
     """One ``(Rule, SideResult)`` per rule, with the checker's options applied per side."""
     cached_recent = frozenset(recent_lines) if recent_lines is not None else None
     sites_by_checker: dict[str, tuple[Site, ...]] = {}
+    result_cache: dict[tuple[object, ...], SideResult] = {}
     out: list[RuleSide] = []
     for rule in rules:
         # I-13: a disabled rule is dropped before C9 — it gets no verdict, so it can never gate.
@@ -60,20 +61,29 @@ def side_results(
                 checker_sites = analysis.sites(rule.checker)
                 sites_by_checker[rule.checker] = checker_sites
             scoped_sites = _filter_scope(checker_sites, rule.scope_dir)
-        try:
-            verdict = side_result(
-                rule,
-                scoped_sites,
-                options=options,
-                recent_lines=cached_recent,
-                thresholds=policy.thresholds,
-            )
-        except ValueError as exc:
-            # decide() raises for impossible thresholds or inconsistent counts. That is a
-            # component failure, never a verdict (T-028), so it stops the run here and is
-            # reported as ComponentError("verdicts"); the rule id is safe to name because it is
-            # a path plus a line, never rule text or file contents (AC-N4.2).
-            raise ComponentError("verdicts", f"verdict calculation failed for {rule.id}") from exc
+        cache_key = (rule.checker, rule.match, rule.scope_dir)
+        cached_verdict = result_cache.get(cache_key)
+        if cached_verdict is not None:
+            verdict = cached_verdict
+        else:
+            try:
+                verdict = side_result(
+                    rule,
+                    scoped_sites,
+                    options=options,
+                    recent_lines=cached_recent,
+                    thresholds=policy.thresholds,
+                    _sites_sorted=True,
+                )
+            except ValueError as exc:
+                # decide() raises for impossible thresholds or inconsistent counts. That is a
+                # component failure, never a verdict (T-028), so it stops the run here and is
+                # reported as ComponentError("verdicts"); the rule id is safe to name because it is
+                # a path plus a line, never rule text or file contents (AC-N4.2).
+                raise ComponentError(
+                    "verdicts", f"verdict calculation failed for {rule.id}"
+                ) from exc
+            result_cache[cache_key] = verdict
         out.append((rule, verdict))
     return tuple(out)
 

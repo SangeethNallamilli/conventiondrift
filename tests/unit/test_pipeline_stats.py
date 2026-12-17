@@ -51,6 +51,33 @@ COUNTER_FIELDS = {
 }
 
 
+def test_blob_cache_serves_repeated_oids_and_keeps_the_size_limit() -> None:
+    from conventiondrift.errors import FileSkipped
+    from conventiondrift.pipeline.runner import _BlobCache
+
+    class Inner:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, int]] = []
+
+        def blob(self, oid: str, max_bytes: int) -> bytes:
+            self.calls.append((oid, max_bytes))
+            return b"abcdef"[: max_bytes if max_bytes >= 0 else 0]
+
+        def tree(self, sha: str) -> list[tuple[str, str, int | None, str]]:
+            return [("100644", "oid", 6, "a.py")]
+
+    inner = Inner()
+    cache = _BlobCache(inner)  # type: ignore[arg-type]
+    assert cache.blob("oid", 10) == b"abcdef"
+    assert cache.blob("oid", 6) == b"abcdef"
+    assert inner.calls == [("oid", 10)]
+    with pytest.raises(FileSkipped):
+        cache.blob("oid", 5)
+    tree = getattr(cache, "tree")
+    assert tree("sha") == [("100644", "oid", 6, "a.py")]
+    assert inner.calls == [("oid", 10)]
+
+
 def test_the_document_has_exactly_the_i12_shape() -> None:
     document = RunStats().document()
     assert set(document) == {"schema", "stages", "counts"}

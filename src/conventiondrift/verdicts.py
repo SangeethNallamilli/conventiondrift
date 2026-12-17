@@ -39,6 +39,7 @@ from conventiondrift.model import (
     Site,
     SiteResult,
     Thresholds,
+    TrustedSiteResults,
     Verdict,
 )
 
@@ -145,6 +146,7 @@ def side_result(
     options: AbstractSet[str],
     recent_lines: Iterable[tuple[str, int]] | None,
     thresholds: Thresholds,
+    _sites_sorted: bool = False,
 ) -> SideResult:
     """Build the C9 ``SideResult`` for one rule on one side.
 
@@ -177,29 +179,56 @@ def side_result(
     if match is not None and not _match_is_valid(match, options):
         match = None
     results: list[SiteResult] = []
-    if match is not None:
-        # Build the lookup set once, and only when we will walk sites (SR F2, CR2 N2).
-        recent_set = frozenset(recent_lines) if recent_lines is not None else None
-        for s in sites:
-            if s.option in options:
-                recent = recent_set is not None and (s.file, s.line) in recent_set
-                results.append(SiteResult(site=s, follows=follows(s.option, match), recent=recent))
-    results.sort(key=lambda r: (r.site.file, r.site.line, r.site.col, r.site.option))
-
-    overall = _count(results)
+    overall = Counts(0, 0, 0)
     recent_counts: Counts | None = None
     reason: RecentUnavailableReason | None
     if match is None:
         # I-13: recent does not apply to a Not verifiable side.
         reason = None
-    elif recent_lines is None:
-        # I-13: a C8 failure (and head-only / no HEAD) is "no history" here.
-        # The cause of a C8 failure appears only in the Internal error section.
-        reason = "no history"
     else:
-        in_window = _count([r for r in results if r.recent])
-        if in_window.relevant:
-            recent_counts = in_window
+        # Precompute the option-to-follows map once; per-site ``follows()`` calls and
+        # tuple-key allocations in recent lookups dominate on large repositories.
+        follow_map = {option: follows(option, match) for option in options}
+        recent_set = frozenset(recent_lines) if recent_lines is not None else None
+        recent_by_file: dict[str, frozenset[int]] = {}
+        if recent_set:
+            grouped: dict[str, set[int]] = {}
+            for file, line in recent_set:
+                grouped.setdefault(file, set()).add(line)
+            recent_by_file = {file: frozenset(lines) for file, lines in grouped.items()}
+        following = 0
+        recent_following = 0
+        recent_relevant = 0
+        append = results.append
+        empty_lines: frozenset[int] = frozenset()
+        for site in sites:
+            option_follows = follow_map.get(site.option)
+            if option_follows is None:
+                continue
+            recent = (
+                site.line in recent_by_file.get(site.file, empty_lines)
+                if recent_set is not None
+                else False
+            )
+            append(SiteResult(site=site, follows=option_follows, recent=recent))
+            following += option_follows
+            if recent:
+                recent_relevant += 1
+                recent_following += option_follows
+        if not _sites_sorted:
+            results.sort(key=lambda r: (r.site.file, r.site.line, r.site.col, r.site.option))
+        relevant = len(results)
+        overall = Counts(following=following, contradicting=relevant - following, relevant=relevant)
+        if recent_set is None:
+            # I-13: a C8 failure (and head-only / no HEAD) is "no history" here.
+            # The cause of a C8 failure appears only in the Internal error section.
+            reason = "no history"
+        elif recent_relevant:
+            recent_counts = Counts(
+                following=recent_following,
+                contradicting=recent_relevant - recent_following,
+                relevant=recent_relevant,
+            )
             reason = None
         else:
             reason = "no relevant sites in the window"
@@ -208,7 +237,7 @@ def side_result(
     )
     return SideResult(
         verdict=verdict,
-        sites=tuple(results),
+        sites=TrustedSiteResults(results),
         overall=overall,
         recent=recent_counts,
         recent_unavailable_reason=reason,

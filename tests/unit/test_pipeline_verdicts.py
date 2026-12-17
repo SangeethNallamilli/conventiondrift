@@ -205,6 +205,7 @@ def test_one_flatten_per_checker_is_reused_by_every_rule_of_that_checker() -> No
     rows = side_results(shared, cast(Analysis, counting), _policy(), registry())
     assert len(rows) == 2
     assert counting.calls == ["http-client"]  # the second rule hit the cache
+    assert rows[0][1] is rows[1][1]  # identical checker/match/scope share one immutable verdict
 
 
 def test_each_checker_gets_its_own_cache_entry() -> None:

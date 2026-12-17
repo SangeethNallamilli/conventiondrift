@@ -94,6 +94,32 @@ def _is_main_guard(test: ast.expr) -> bool:
     return (is_name(pair[0]) and is_main(pair[1])) or (is_main(pair[0]) and is_name(pair[1]))
 
 
+def _leaf_ast_types() -> frozenset[type[ast.AST]]:
+    """Concrete AST node types that never carry child nodes during a walk."""
+    roots: tuple[type[ast.AST], ...] = (
+        ast.Constant,
+        ast.Pass,
+        ast.Break,
+        ast.Continue,
+        ast.expr_context,
+        ast.operator,
+        ast.unaryop,
+        ast.boolop,
+        ast.cmpop,
+    )
+    out: set[type[ast.AST]] = set()
+    pending: list[type[ast.AST]] = list(roots)
+    while pending:
+        kind = pending.pop()
+        if kind in out:
+            continue
+        out.add(kind)
+        pending.extend(kind.__subclasses__())
+    return frozenset(out)
+
+
+_LEAF_AST_TYPES = _leaf_ast_types()
+
 _SKIP_NESTING = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 """A ``__main__`` guard nested in one of these does not count (I-13 C7 ruling 6)."""
 
@@ -304,22 +330,52 @@ class Walker:
                 job.path, tree, is_test_file=job.is_test_file, is_script=job.is_script
             )
             # An explicit stack, not recursion: hostile nesting can't overflow the walk (SEC-T09).
+            # Local bindings keep the per-node cost low: B10k has ~37 million AST nodes.
             stack: list[ast.AST] = [tree]
+            pop = stack.pop
+            extend = stack.extend
+            dispatch = self._dispatch
+            dispatch_get = dispatch.get
+            handlers_for = self._handlers_for
+            failed = self.failed
+            options = self._options
+            leaf_types = _LEAF_AST_TYPES
             while stack:
-                node = stack.pop()
+                node = pop()
                 nodes += 1
-                for cid, handler in self._handlers_for(type(node)):
-                    if cid in self.failed:
-                        continue
-                    try:
-                        found[cid].update(collect(handler(node, ctx), files, self._options[cid]))
-                    except KeyboardInterrupt:
-                        raise
-                    except BaseException as exc:  # noqa: BLE001 -- I-11: a failing checker is isolated
-                        self.failed[cid] = type(exc).__name__
-                children = list(ast.iter_child_nodes(node))
-                children.reverse()
-                stack.extend(children)
+                kind = type(node)
+                handlers = dispatch_get(kind)
+                if handlers is None:
+                    handlers = handlers_for(kind)
+                if handlers:
+                    for cid, handler in handlers:
+                        if cid in failed:
+                            continue
+                        try:
+                            collected = collect(handler(node, ctx), files, options[cid])
+                            if collected:
+                                found[cid].update(collected)
+                        except KeyboardInterrupt:
+                            raise
+                        except BaseException as exc:  # noqa: BLE001 -- I-11: failing checker isolated
+                            failed[cid] = type(exc).__name__
+                if kind not in leaf_types:
+                    children: list[ast.AST] = []
+                    append_child = children.append
+                    for field_name in node._fields:
+                        try:
+                            value = getattr(node, field_name)
+                        except AttributeError:
+                            continue
+                        if isinstance(value, ast.AST):
+                            append_child(value)
+                        elif isinstance(value, list):
+                            for item in value:
+                                if isinstance(item, ast.AST):
+                                    append_child(item)
+                    if children:
+                        children.reverse()
+                        extend(children)
         except RecursionError:
             # From the walk itself, not from a checker (those are isolated above).
             return FileOutcome(job.path, "cap exceeded", (), 0)

@@ -144,8 +144,17 @@ class Analysis:
     def sites(self, checker_id: str) -> tuple[Site, ...]:
         """All of one checker's sites on this side, sorted (file, line, col, option)."""
         files = self.py_sites.get(checker_id, _EMPTY)
+        manifests = self.manifest_sites.get(checker_id, ())
+        if not manifests:
+            if not files:
+                return ()
+            if len(files) == 1:
+                return next(iter(files.values()))
+            # Per-file tuples are already sorted by site_key and the file map is sorted
+            # by path (``_build``), so concatenation is globally sorted and duplicate-free.
+            return tuple(site for per_file in files.values() for site in per_file)
         merged = [s for per_file in files.values() for s in per_file]
-        merged.extend(self.manifest_sites.get(checker_id, ()))
+        merged.extend(manifests)
         return tuple(sorted(set(merged), key=site_key))
 
     def errors(self) -> tuple[ComponentError, ...]:
