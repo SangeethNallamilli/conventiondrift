@@ -254,6 +254,45 @@ def test_a_side_with_empty_site_lines_needs_no_tip_in_scan_mode() -> None:
     assert result.available and git.chain_calls == []
 
 
+@pytest.mark.parametrize("manifest", ["requirements.txt", "poetry.lock"])
+def test_explicit_scan_mode_dates_manifest_sites_with_no_python_files(manifest: str) -> None:
+    # CON-84: a manifest-only tree has empty scan_files, but scan_mode=True still dates
+    # its manifest sites from the reader's HEAD instead of raising "no tip commit".
+    git = FakeGit(
+        [(HEAD, when(1))],
+        [marker(HEAD) + file_diff(manifest.encode(), hunk(1, 0, 1, 1))],
+        head=HEAD,
+    )
+    result = compute_recent(git, window(), {"head": {manifest: lines(1)}}, scan_mode=True)
+    assert result.available
+    assert result.recent == {("head", manifest, 1)}
+    assert git.chain_calls == [(HEAD, COMMIT_CAP)]
+
+
+def test_explicit_scan_mode_without_a_head_is_unavailable_not_a_value_error() -> None:
+    # CON-84: no HEAD means no history (available=False), not a caller-bug ValueError,
+    # even when the only sites are manifest sites and scan_files is empty.
+    result = compute_recent(
+        None, window(), {"head": {"requirements.txt": lines(1)}}, scan_mode=True
+    )
+    assert result == HistoryResult(frozenset(), False, (), NO_STATS)
+
+
+def test_explicit_scan_mode_keeps_the_mode_guards() -> None:
+    git = FakeGit([(HEAD, END)], [marker(HEAD)])
+    with pytest.raises(ValueError, match="different modes"):
+        compute_recent(
+            git,
+            window(),
+            {"head": {"requirements.txt": lines(1)}},
+            tips={"head": HEAD},
+            scan_mode=True,
+        )
+    with pytest.raises(ValueError, match="no tip commit"):
+        compute_recent(git, window(), {"base": {"requirements.txt": lines(1)}}, scan_mode=True)
+    assert git.chain_calls == []
+
+
 # ---------------------------------------------------------------- classification
 
 
