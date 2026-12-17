@@ -1180,7 +1180,7 @@ def test_a_real_refused_summary_write_warns_on_stderr_and_keeps_the_exit_code(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """CON-102: a configured summary path that is a directory refuses the write; not silent."""
-    from conventiondrift.sinks import ActionSinks, SUMMARY_INCOMPLETE
+    from conventiondrift.sinks import SUMMARY_INCOMPLETE, ActionSinks
 
     for fail_on, expected in (("none", 0), ("new-stale", 1)):
         case = tmp_path / fail_on
