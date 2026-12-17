@@ -1,19 +1,30 @@
 #!/usr/bin/env python3
-"""Enforce the CON-16 fast-stage wall-clock budget.
+"""Enforce the CON-16 fast-stage wall-clock budget on budgeted command work (CON-95).
 
 The fast stage is the first signal a pull request gets: pin-lint, lockfile, lint, types,
-build, vendor-network, secret-scan, dependency-scan, dco and action-e2e. Each of those jobs
-must finish within :data:`DEFAULT_BUDGET_SECONDS` measured ``started_at`` ->``completed_at``,
-so queue time is excluded and a busy runner cannot fail the budget on its own.
+build, vendor-network, secret-scan, dependency-scan, dco and action-e2e. Each fast job
+must spend at most :data:`DEFAULT_BUDGET_SECONDS` executing its budgeted work commands,
+and the stage's budgeted work intervals together must not cover more than that budget.
+
+This script reads the job payload of a workflow run, which is
+``GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs``; ``gh api --paginate`` concatenates
+one JSON document per page, so :func:`load_jobs` accepts several documents back to back.
+CON-95: each job's ``steps`` timings are used instead of the whole-job
+``started_at`` -> ``completed_at`` duration. Runner plumbing, setup actions, tool/binary
+downloads and dependency installs (:func:`is_setup_step`) are excluded, so a slow
+toolchain or package download cannot fail the 300 s work budget or make a job hit its own
+short timeout. The per-job duration is the sum of its budgeted steps; the stage span is
+the wall-clock length of the union of all budgeted step intervals, so idle setup gaps
+between dependent jobs are excluded too. A job with only setup steps ran 0 s of budgeted
+work, and a fast job without step timings fails closed.
 
 The slow lanes are deliberately outside the budget - ``test``, ``test-macos`` and
 ``git-minimum`` are minutes long by design, and folding them in would only make the gate
-unusable. This script reads the job payload of a workflow run, which is
-``GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs``; ``gh api --paginate`` concatenates
-one JSON document per page, so :func:`load_jobs` accepts several documents back to back.
+unusable.
 
 Fail closed: a payload with no fast-stage job at all is a violation, never a pass - a
-payload that lost its jobs must not look like a quiet success.
+payload that lost its jobs must not look like a quiet success. A fast job whose payload
+has no ``steps`` list, or whose budgeted step lacks usable timings, is a violation.
 
 Exit codes: 0 within budget, 1 violations, 2 usage error (bad arguments, missing file,
 unparseable JSON). No network access here; the caller fetches the payload.
@@ -48,6 +59,23 @@ FAST_STAGE_JOBS: Final = frozenset(
 EXIT_OK: Final = 0
 EXIT_VIOLATIONS: Final = 1
 EXIT_USAGE: Final = 2
+
+# CON-95: steps that are runner plumbing or dependency setup/download, not budgeted work.
+SETUP_EXACT: Final = frozenset({"Set up job", "Complete job", "Resolve the DCO range"})
+SETUP_PREFIXES: Final = (
+    "Run actions/",
+    "Run astral-sh/setup-",
+    "Post Run ",
+    "Install ",
+    "Download ",
+    "Restore ",
+    "Save ",
+)
+
+
+def is_setup_step(name: str) -> bool:
+    """Whether a step is runner setup, a tool/binary download or a dependency install."""
+    return name in SETUP_EXACT or name.startswith(SETUP_PREFIXES)
 
 
 def load_jobs(text: str) -> list[dict[str, Any]]:
@@ -115,6 +143,24 @@ def _seconds(started: str, completed: str) -> float | None:
     return (end - begin).total_seconds()
 
 
+def _union_seconds(intervals: list[tuple[datetime, datetime]]) -> float:
+    """Wall-clock seconds covered by at least one interval (overlaps counted once)."""
+    if not intervals:
+        return 0.0
+    ordered = sorted(intervals)
+    current_start, current_end = ordered[0]
+    total = 0.0
+    for start, end in ordered[1:]:
+        if start <= current_end:
+            if end > current_end:
+                current_end = end
+        else:
+            total += (current_end - current_start).total_seconds()
+            current_start, current_end = start, end
+    total += (current_end - current_start).total_seconds()
+    return total
+
+
 def collect(
     jobs: list[dict[str, Any]],
     fast_stage: frozenset[str] = FAST_STAGE_JOBS,
@@ -122,53 +168,79 @@ def collect(
 ) -> tuple[list[tuple[str, float]], list[str], float]:
     """``(rows, violations, stage_span)`` for the non-skipped fast-stage jobs in ``jobs``.
 
-    A row is ``(job name, duration in seconds)``. The job's own name is used, not the base
-    name, so the two ``action-e2e`` legs stay distinguishable in the log.
+    A row is ``(job name, budgeted work seconds)``. The job's own name is used, not the
+    base name, so the two ``action-e2e`` legs stay distinguishable in the log.
+
+    CON-95: only non-skipped, non-setup steps (``not is_setup_step(name)``) are budgeted.
+    A job's duration is the sum of its budgeted step durations; setup/install/download
+    steps are not counted. A fast job that only reached setup steps contributes 0.0 s and
+    does not fail the budget (its own job status remains a separate CI gate).
 
     Two rules share one budget, because GATES.md merge gate 5 talks about the stage, not a
     single job:
 
-    - per job: no fast job may take longer than ``budget_seconds``;
-    - stage span: ``max(completed_at) - min(started_at)`` across the fast jobs must also be
-      within budget. The jobs run in parallel, so the stage finishing means the last one
-      finishing - a start-to-finish span that exceeds the budget is a real breach even when
-      every individual job is short.
+    - per job: no fast job may spend longer than ``budget_seconds`` in budgeted steps;
+    - stage span: the length of the union of every budgeted step interval across the fast
+      jobs must be within budget. Overlapping parallel work is counted once, and gaps
+      spent in setup/install/downloads are excluded.
 
-    ``stage_span`` is 0.0 when no fast job carries timing.
+    ``stage_span`` is 0.0 when no budgeted step ran. A payload missing a fast job's
+    ``steps`` list, or a budgeted step's valid timings, fails closed rather than looking
+    like zero work.
     """
     rows: list[tuple[str, float]] = []
     violations: list[str] = []
-    starts: list[datetime] = []
-    ends: list[datetime] = []
+    intervals: list[tuple[datetime, datetime]] = []
+    found_fast = False
     for job in jobs:
-        if job.get("conclusion") == "skipped":
-            continue
         name = job.get("name")
         if not isinstance(name, str):
             continue
         if base_name(name) not in fast_stage:
             continue
-        timing = _timing(job)
-        if timing is None:
-            violations.append(f"{name}: no timing available")
+        found_fast = True
+        if job.get("conclusion") == "skipped":
             continue
-        duration = _seconds(*timing)
-        if duration is None:
-            violations.append(f"{name}: no timing available")
+        raw_steps = job.get("steps")
+        if not isinstance(raw_steps, list) or not raw_steps:
+            violations.append(f"{name}: no step timings in payload")
             continue
-        rows.append((name, duration))
-        starts.append(datetime.fromisoformat(timing[0]))
-        ends.append(datetime.fromisoformat(timing[1]))
-        if duration > budget_seconds:
-            violations.append(f"{name}: {duration:.0f} s exceeds {budget_seconds} s budget")
-    span = (max(ends) - min(starts)).total_seconds() if starts and ends else 0.0
+        job_duration = 0.0
+        job_timed = False
+        job_invalid = False
+        for raw_step in raw_steps:
+            if not isinstance(raw_step, dict):
+                continue
+            if raw_step.get("conclusion") == "skipped":
+                continue
+            step_name = raw_step.get("name")
+            if not isinstance(step_name, str) or not step_name:
+                continue
+            if is_setup_step(step_name):
+                continue
+            timing = _timing(raw_step)
+            if timing is None:
+                violations.append(f"{name}: budgeted step {step_name!r}: no timing available")
+                job_invalid = True
+                continue
+            duration = _seconds(*timing)
+            if duration is None or duration < 0:
+                violations.append(f"{name}: budgeted step {step_name!r}: invalid timing")
+                job_invalid = True
+                continue
+            begin, end = datetime.fromisoformat(timing[0]), datetime.fromisoformat(timing[1])
+            job_duration += duration
+            job_timed = True
+            intervals.append((begin, end))
+        if job_invalid and not job_timed:
+            continue
+        rows.append((name, job_duration))
+        if job_duration > budget_seconds:
+            violations.append(f"{name}: {job_duration:.0f} s exceeds {budget_seconds} s budget")
+    span = _union_seconds(intervals)
     if span > budget_seconds:
         violations.append(f"stage span {span:.0f} s exceeds {budget_seconds} s budget")
-    if not any(
-        base_name(str(job.get("name"))) in fast_stage
-        for job in jobs
-        if isinstance(job.get("name"), str)
-    ):
+    if not found_fast:
         violations.append("no fast-stage jobs found in payload")
     return rows, violations, span
 

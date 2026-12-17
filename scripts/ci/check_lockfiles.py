@@ -6,10 +6,18 @@ The versions pinned in each committed lockfile are passed to uv as == constraint
 make the check fail. Hashes still come fresh from the index, and a .in change, a
 hand-edited pin or a tampered hash still fails. Bumping a pin is a deliberate,
 reviewed lockfile change.
+
+CON-95: uv must never download a CPython interpreter for this check. ``uv pip compile
+--python-version 3.11`` otherwise auto-fetches a managed interpreter (about 29 MiB),
+and a stalled download timed out the lockfile job. Each compile runs with
+``UV_PYTHON_DOWNLOADS=never``, ``--no-python-downloads`` and ``UV_PYTHON`` pointing at
+the interpreter already running this script; ``--python-version 3.11`` still sets the
+universal resolution target and the committed lockfiles stay byte-identical.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -84,6 +92,7 @@ def compile_one(work: Path, src_in: str, src_out: str, constraints: Path) -> Non
     header = " ".join([*UV_CMD, src_in, "-o", src_out])
     cmd = [
         *UV_CMD,
+        "--no-python-downloads",
         src_in,
         "-o",
         src_out,
@@ -92,8 +101,11 @@ def compile_one(work: Path, src_in: str, src_out: str, constraints: Path) -> Non
         "--custom-compile-command",
         header,
     ]
+    env = os.environ.copy()
+    env["UV_PYTHON_DOWNLOADS"] = "never"
+    env["UV_PYTHON"] = sys.executable
     print("running:", " ".join(cmd), file=sys.stderr)
-    subprocess.run(cmd, check=True, cwd=work)
+    subprocess.run(cmd, check=True, cwd=work, env=env)
 
 
 def main() -> int:
