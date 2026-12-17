@@ -55,6 +55,24 @@ mutmut, and again at pytest session start inside the mutated tree
 conventiondrift's yaml import resolves under `_vendor/yaml/` and that no
 `_yaml` / `cyaml` module is in `sys.modules`.
 
+## Standing ci-demo PRs (T-037 / CON-63)
+
+`demo_prs.py` creates and maintains the standing failing-PR demos documented in
+`RELEASING.md`: action pin (unpinned GitHub-owned action in a
+`workflow_dispatch`-only workflow), dependency pin (unpinned dependency
+appended to `requirements/mutation.in`, never installed by PR jobs) and DCO
+(commit without `Signed-off-by`), each with a passing control. The
+benchmark-slowdown demo opens the existing T-N2.3/CON-60 branch supplied with
+`--benchmark-branch`; it authors no code there. Dry-run is the default and
+makes zero network calls; `--apply` uses `gh api` to create only missing
+labels (`ci-demo`, `ci-demo-control`, `do-not-merge`), branches, commits, PRs
+and missing PR labels. It never deletes, edits, force-updates or merges an
+existing branch/PR. Creating the public demo PRs requires approval; see
+`RELEASING.md` for the exact traceability phrases and creation status.
+Standard library only.
+
+## Benchmark scripts
+
 `run_bench.py` drives the `bench` job in `.github/workflows/bench.yml`
 (D-TL-78 #4, D-TL-80 #2, D-TL-87, DESIGN §5, CON-53/T-039).
 It runs `tests/bench/test_bench_near_cap.py` and `tests/bench/test_benchmarks.py`
