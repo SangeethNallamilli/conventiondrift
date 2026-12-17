@@ -252,8 +252,9 @@ does not change any budget, tolerance, hard limit or threshold.
   interleaved process CPU-time runs over 500,000 compact rows, requiring the native writer
   to be at least 5% faster than the Python fallback without counting time descheduled by a
   loaded runner; byte-parity and chunk checks are deterministic and unmarked.
-- **Local measurements (same shared M1 Max host, Python 3.11.7; paired same-host runs on
-  seeded `b10k` `bench-pr` CLI with JSON `--output`; directional, not hosted evidence):**
+- **Local measurements (local developer measurements, not reproducible from committed
+  artifacts: same shared M1 Max host, Python 3.11.7; paired same-host runs on seeded `b10k`
+  `bench-pr` CLI with JSON `--output`; directional, not hosted evidence):**
   - Full CLI report stage: **1.344 s** native vs **3.472 s** pure Python (2.58x, 2.128 s
     saved); `head-analyze` 5.757 s vs 7.703 s (native walker); the generated 1.8 GB report
     SHA-256 was identical (`1d73929f...11b02b4f7`). All stages and the local wall were inside
@@ -262,12 +263,17 @@ does not change any budget, tolerance, hard limit or threshold.
     Python **0.0866 s** (2.66x); 500,000 rows 108.6 MB native **0.1473 s** vs **0.3295 s**
     (2.24x); native chunks were ~3.5 MB vs Python ~1.8 MB, bytes identical.
 - **Hosted status (runs `50140823922` at `9caa183` and `50143975134` at `9d016bad`,
-  `ubuntu-24.04`, 4 workers, seed `20261112`, same seeded refs as `50130666708`):**
-  - B500 passed: report 0.105-0.119 s (budget 2 s; tolerance 2.5 s), wall 1.844-1.889 s.
-  - B10k report was **7.679-8.644 s** across the two runs (budget 3 s; tolerance 3.75 s),
-    down from 10.757-11.014 s on Slice 1. B10k wall was 36.220-37.321 s and passed 5/5.
-  - E.12 report was **7.759-8.471 s** and base-analyze **10.019-10.334 s**, both outside
-    tolerance (3.75 s and 6.25 s). E.12 wall 48.877-49.546 s passed 5/5.
+  `ubuntu-24.04`, 4 workers, seed `20261112`, same seeded refs as `50130666708`; ranges are
+  combined raw per-run min-max unless labelled medians):**
+  - B500 passed: report raw range 0.100-0.119 s (per-run medians 0.105-0.113 s; budget 2 s;
+    tolerance 2.5 s), wall raw range 1.840-1.912 s (per-run medians 1.844-1.889 s).
+  - B10k report raw range was **7.617-8.644 s** across the two runs (per-run medians 7.679
+    and 7.731 s; budget 3 s; tolerance 3.75 s), down from 10.757-11.014 s on Slice 1. B10k
+    wall raw range was 36.062-38.028 s (per-run medians 36.220-37.321 s) and passed 5/5.
+  - E.12 report raw range was **7.759-8.471 s**, and base-analyze raw range was
+    **9.901-10.334 s** (per-run medians 9.998 and 10.288 s), both outside tolerance (3.75 s
+    and 6.25 s). E.12 wall raw range 48.240-50.104 s (per-run medians 48.877-49.546 s)
+    passed 5/5.
   - AC-N2.3 failed closed with 0 usable main baseline runs (needs 5), unchanged.
 - **Hosted report-stage diagnosis:** the bench job's editable install compiles and loads both
   extensions in a clean reproduction (`pip install --no-deps --no-build-isolation -e .`
@@ -278,22 +284,28 @@ does not change any budget, tolerance, hard limit or threshold.
   and prints their `.so`/`.pyd` paths before any benchmark runs.
   - `benchlib.run_check` uses `stdout=subprocess.DEVNULL` and `load_report=False`; the
     harness does not capture or parse the ~2 GB report. The CLI does write each chunk to both
-    stdout and the atomic temp file, but the local stdout callback took 0.006 s for the full
-    1.954 GB file, so duplicate stdout is not the bottleneck.
+    stdout and the atomic temp file, but the local developer measurement for the stdout
+    callback was 0.006 s for the full 1.954 GB file, so duplicate stdout is not the
+    bottleneck. These local phase timings and paired runs are local developer measurements,
+    not reproducible from committed artifacts.
   - Local phase breakdown on seeded B10k `bench-pr` (native writer, 1,954,053,175-byte
-    report): assembly 0.0001 s, `DefaultRenderer` 0.0005 s, `write_report_json` 1.394 s
-    (565 chunks, queue-emit wait 0.051 s), stream 1.395 s, publish 1.444 s; max RSS 1.29 GB.
-    Paired local runs: native-with-output 1.314 s, file-only 1.281 s, stdout-only 1.184 s,
-    forced pure Python with output 2.888 s. B500 (98,309,912-byte report) was 0.110 s native
-    vs 0.196 s pure.
-  - Hosted scaling points to runner storage writeback: B500 writes 98 MB in 0.113 s, while
-    B10k writes 1.954 GB in ~7.7 s. The extra 1.856 GB costs ~6.4 s hosted (~290 MB/s),
-    versus ~1.2 s locally (~1.5 GB/s page cache). Even zero serialization CPU would leave
-    writing 1.954 GB above the 3.75 s report tolerance at that effective write rate. Meeting
-    the report budget hosted needs a decision on artifact size/format, runner storage, or
-    benchmark scope; no threshold, tolerance, limit, or benchmark command was changed here.
-    Slice 2B native parser (E.12 base-analyze) and Slice 2C Action binary delivery remain
-    pending.
+    report; local developer measurement): assembly 0.0001 s, `DefaultRenderer` 0.0005 s,
+    `write_report_json` 1.394 s (565 chunks, queue-emit wait 0.051 s), stream 1.395 s,
+    publish 1.444 s; max RSS 1.29 GB. Paired local runs (local developer measurements):
+    native-with-output 1.314 s, file-only 1.281 s, stdout-only 1.184 s, forced pure Python
+    with output 2.888 s. B500 (98,309,912-byte report) was 0.110 s native vs 0.196 s pure.
+  - Hosted scaling points to runner storage writeback. B500 (98,309,912 bytes) report,
+    median 0.105-0.113 s, passes; B10k (1,954,053,175 bytes) report median is 7.679-7.731 s.
+    A derived estimate from the run medians (not a directly observed write rate): subtracting
+    the B500 median from the same run's B10k median gives 7.574 and 7.618 s for the extra
+    1,855,743,263 bytes, about 244-245 MB/s marginal throughput (about 254 MB/s overall for
+    1.954 GB in 7.7 s), versus local developer measurements of ~1.2 s marginal (~1.5 GB/s
+    page cache). Even zero serialization CPU would require moving 1.954 GB faster than
+    ~521 MB/s to stay within the 3.75 s tolerance; at the estimated hosted ~254 MB/s overall
+    that write alone is ~7.7 s. Meeting the report budget hosted needs a decision on artifact
+    size/format, runner storage, or benchmark scope; no threshold, tolerance, limit, or
+    benchmark command was changed here. Slice 2B native parser (E.12 base-analyze) and
+    Slice 2C Action binary delivery remain pending.
 
 ## Local baseline before tuning (base branch `c82938f`)
 
