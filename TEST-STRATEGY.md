@@ -19,6 +19,12 @@ The historical spec-gate review lives in the team copy of this file.
 
 Two property lanes, not two rules: the fast stage is fixed-seed (`HYPOTHESIS_SEED=20261112` in `ci.yml`, so a green PR reproduces exactly), and `nightly-property.yml` explores new examples with a per-run seed derived from the run id and printed in the log and job summary, so a red night is replayed with `--hypothesis-seed=<printed seed>`; the nightly lane is advisory and is never part of the required `ci` aggregate. It runs on Python 3.11, 3.14 and 3.15 (CON-94: 3.15.0a8 was pre-release and could not import hypothesis; GitHub's stable 3.15.2 runs the pinned 6.170.15 cleanly).
 
+A workflow re-run increments `github.run_attempt`, so it deliberately derives a new seed and explores new cases; this is not a flake retry. To reproduce an earlier attempt exactly, copy its printed seed into the `workflow_dispatch` `seed` input. Nine unit tests currently pin `derandomize=True` and therefore ignore the nightly seed in both lanes (CON-103 listed seven at review time; two property tests were added since):
+
+- `tests/unit/test_model.py::test_rule_match_constructs_iff_union_nonempty_and_disjoint`
+- `tests/unit/test_render_escape.py::test_md_roundtrip_property`, `tests/unit/test_render_escape.py::test_md_cell_roundtrip_property`, `tests/unit/test_render_escape.py::test_workflow_escapes_stay_on_one_line_and_hide_specials`, `tests/unit/test_render_escape.py::test_no_hidden_categories_in_md_cell_or_workflow_outputs`, `tests/unit/test_render_escape.py::test_output_heredoc_roundtrip_property`, `tests/unit/test_render_escape.py::test_sarif_text_no_embedded_link_and_roundtrip`, `tests/unit/test_render_escape.py::test_md_codeblock_roundtrip_property`
+- `tests/unit/test_policy_ignores.py::test_property_one_sorted_pair_per_marker_line`
+
 ## 2. Coverage gates (GATES.md; do not lower)
 
 - Whole package, fast stage: **≥ 90% lines**, **≥ 85% branches**.

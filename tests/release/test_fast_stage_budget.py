@@ -340,6 +340,7 @@ def test_budgeted_work_over_budget_still_fails_after_slow_setup(
         "Resolve the DCO range",
         "Install hash-pinned pip, then hashed locks",
         "Download checksum-pinned actionlint",
+        "Install checksum-pinned shellcheck",
         "Download checksum-pinned gitleaks",
     ],
 )
