@@ -92,7 +92,7 @@ def _check_report(runner: str, raw: bytes) -> dict[str, Any]:
         raise MatrixError(f"{label}: invalid JSON: {error}") from error
     if not isinstance(report, dict):
         raise MatrixError(f"{label}: expected a JSON object")
-    if report.get("schema") != "conventiondrift-report/1":
+    if report.get("schema") != "conventiondrift-report/3":
         raise MatrixError(f"{label}: schema is {report.get('schema')!r}")
     if report.get("mode") != "compare":
         raise MatrixError(f"{label}: mode is {report.get('mode')!r}, expected 'compare'")
