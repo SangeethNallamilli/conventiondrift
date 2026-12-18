@@ -18,6 +18,7 @@ from typing import Any
 
 from conventiondrift import action
 from conventiondrift_testkit.fake_gh import FakeGitHub
+from conventiondrift_testkit.report_sites import decode_sites
 from fixtures.gitrepo import GitRepo
 from unit import action_support
 
@@ -221,9 +222,9 @@ def test_ac_e_5_monorepo_scope_isolates_untouched_folder(tmp_path: Path) -> None
 
     for checker, folder in (("http-client", "services/a/"), ("test-framework", "services/b/")):
         rule = rules[checker]
-        sites = rule["head"]["sites"]
+        sites = decode_sites(rule["head"]["sites"])
         assert sites, f"AC-E.5: {checker} lists its sites"
-        assert all(site["file"].startswith(folder) for site in sites), (
+        assert all(row[1].startswith(folder) for row in sites), (
             f"AC-E.5: {checker} sites come only from {folder}"
         )
 
@@ -260,7 +261,7 @@ def test_ac_e_15_not_decodable_and_bom_handling(tmp_path: Path) -> None:
     assert "bad.py" in summary and "AGENTS.md" in summary, "AC-E.15: both paths are listed"
 
     rule = next(r for r in doc["rules"] if r["checker"] == "logging")
-    site_files = {site["file"] for site in rule["head"]["sites"]}
+    site_files = {row[1] for row in decode_sites(rule["head"]["sites"])}
     assert {"pep263.py", "bom.py"} <= site_files, (
         "AC-E.15: the PEP 263 file and the UTF-8 BOM file are analyzed"
     )
@@ -284,7 +285,7 @@ def test_ac_e_16_binary_instruction_and_python_files(tmp_path: Path) -> None:
     assert skipped.get("x.py") == "binary", "AC-E.16: the binary x.py is skipped"
     assert "## Skipped files" in summary, "AC-E.16: the summary lists the skipped files"
     rule = next(r for r in doc["rules"] if r["checker"] == "logging")
-    assert [site["file"] for site in rule["head"]["sites"]] == ["ok.py"], (
+    assert [row[1] for row in decode_sites(rule["head"]["sites"])] == ["ok.py"], (
         "AC-E.16: the valid file is still analyzed"
     )
 

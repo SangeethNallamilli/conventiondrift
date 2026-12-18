@@ -1,9 +1,11 @@
-# RELEASE-LOG.md: Set T sandbox (T-038 / CON-28, T-054 / CON-56)
+# RELEASE-LOG.md: Set T and Set Q sandboxes (T-038 / CON-28, T-054 / CON-56, T-043 / CON-62)
 
-**Status:** Set T provisioned; official live sandbox run passed 29/29 on `main` at `6bc2a24`.
+**Status:** Set T provisioned; official live sandbox run passed 29/29 on `main` at `6bc2a24`. Set Q provisioned on 2026-12-17; QA soak handoff started, official release-candidate tag blocked by release prerequisites.
 **Recorded:** 2026-12-17. No secret values or tokens are recorded in this document.
 
-## Sandbox setup
+## Set T sandbox (T-038 / CON-28, T-054 / CON-56)
+
+### Sandbox setup
 
 | Resource | State |
 |---|---|
@@ -26,7 +28,7 @@
 
 Configured by name only: `CD_E2E_GITHUB_TOKEN` and `CD_E2E_BOT_TOKEN`. Values are never recorded here.
 
-## Official live run
+### Official live run
 
 - **Workflow:** `.github/workflows/e2e-sandbox.yml`, event `workflow_dispatch`, manual and opt-in.
 - **Commit:** `main` at `6bc2a24`.
@@ -37,7 +39,7 @@ Configured by name only: `CD_E2E_GITHUB_TOKEN` and `CD_E2E_BOT_TOKEN`. Values ar
 
 Default CI still excludes `tests/e2e`; the live workflow stays manual `workflow_dispatch` only. Local live runs set `CD_E2E_REQUIRE_LIVE=1` so missing configuration fails instead of skipping.
 
-## Product and driver fixes live-verified
+### Product and driver fixes live-verified
 
 - **CON-104 (AC-N3.5):** PR #208, merged as release/develop `ec34d79`. The `pull_request_target` refusal is emitted on stderr naming `pull_request_target` and "not supported", exits 4, and performs zero writes.
 - **CON-105 (AC-N3.10):** PR #208. The job summary shows the escaped hostile rule and causing path verbatim, with no active markup in the rendered comment and plain summary/SARIF.
@@ -46,9 +48,66 @@ Default CI still excludes `tests/e2e`; the live workflow stays manual `workflow_
 - **Promotions:** `1bf7947` to `main` `30fcb2e` (PR #207); `ec34d79` to `main` `11bc845` (PR #209); `18843e7` to `main` `6bc2a24` (PR #211).
 - **CI:** release/develop push CI green on `18843e7` (run `49942270252`); `main` push CI green on `6bc2a24` (run `49944845422`).
 
-## Fixture cleanup
+### Fixture cleanup
 
 Verified after the official run:
 
 - `e2e-main` has only the branches `main` and `dependabot/pip/idna-3.22`, only PR #1 open, and 0 comments.
 - Zero `cd-e2e-*` repositories remain under the sandbox user and under `conventiondrift-forks`.
+
+## Set Q sandbox (T-043 / CON-62)
+
+**Provisioned:** 2026-12-17 (owner-approved U2 provisioning; public repositories only).
+**Recorded:** 2026-12-17. No secret values or tokens are recorded in this document.
+**Verification:** read-only GitHub API checks were run before and after creation and fork; a local snapshot was kept uncommitted outside this repository.
+
+### Repositories
+
+| Resource | URL | Visibility / default branch | Created (UTC) | Initial `main` commit | Contents |
+|---|---|---|---|---|---|
+| `qa-history` | https://github.com/SangeethNallamilli/qa-history | Public / `main` | 2026-12-17T16:50:13Z | `2542dd9c070b39410bc6a04813213e1ab2c56daf` | `README.md` only |
+| `qa-matrix` | https://github.com/SangeethNallamilli/qa-matrix | Public / `main` | 2026-12-17T16:50:26Z | `8558fdc0ceb0a52e2006104a5bd26d6e93c9612a` | `README.md` only |
+| `qa-fresh` | https://github.com/SangeethNallamilli/qa-fresh | Public / `main` | 2026-12-17T16:50:32Z | `c9ead77fe56df2293dd0d4a714d1257f693bc219` | `README.md` only |
+| `qa-fresh` fork | https://github.com/conventiondrift-forks/qa-fresh | Public fork / `main` | 2026-12-17T16:50:58Z | `c9ead77fe56df2293dd0d4a714d1257f693bc219` | `README.md` only; parent/source `SangeethNallamilli/qa-fresh` |
+
+All four repositories were created public with GitHub defaults and an auto-initialized `README.md` on `main`; no optional settings were added.
+
+### QA soak handoff (Q-7 / AC-F4.2)
+
+- **Release-candidate commit:** `629fbc5a2d61a2d32b45932174ab7ead1e43f19b` (latest promoted `main`, PR #243 merge commit, merged 2026-12-17T17:08:34Z).
+- **Official release-candidate tag:** not created. `.github/workflows/release.yml` requires a protected final `vX.Y.Z` tag on `main` matching `__version__`; no tag was pushed. The version and changelog bump to `0.1.0` is prepared in a PR into `release/develop` on 2026-12-18 and must still merge and reach `main` before the release-time tag.
+- **`qa-history` repository created_at (UTC):** `2026-12-17T16:50:13Z` (repository creation time; distinct from the handoff time below).
+- **Soak handoff timestamp (UTC):** `2026-12-17T17:10:52Z` (recorded after the release-candidate commit merged at 2026-12-17T17:08:34Z).
+- **Earliest release-gate date:** `2026-12-27` (at least 10 calendar days after the handoff on 2026-12-17; exactly 10×24 h after handoff is `2026-12-27T17:10:52Z`). This assumes QA records the first F4.2 run at the handoff/RC commit on 2026-12-17; if the first QA run lands later, the earliest gate date moves with that run.
+- **First F4.2 run:** handed to QA at the handoff timestamp `2026-12-17T17:10:52Z`; no live workflow was dispatched by DevOps and the QA run URL is pending QA. `qa-history` is left README-only and untouched for the soak pending the missing `E2E-SANDBOX-PLAN.md §4 step 6/§7` and `QA-PLAN.md` fixture recipe.
+
+### `qa-fresh` and fork: unconfigured verification (2026-12-17)
+
+Verified read-only on both `SangeethNallamilli/qa-fresh` and `conventiondrift-forks/qa-fresh` after fork creation:
+
+- Actions secrets: `total_count: 0`; Actions variables: `total_count: 0`.
+- Repository rulesets: none; branch protection on `main`: 404 "Branch not protected"; environments: `total_count: 0`.
+- Webhooks: none; deploy keys: none; topics: none; description/homepage: null; collaborators: owner only.
+- Actions defaults unchanged (enabled, allowed actions `all`, SHA-pinning not required); `main` has the README-only initial commit and no workflows directory.
+- `conventiondrift-forks/qa-fresh` has GitHub's default fork setting `has_issues=false`; no setting was changed. No secrets, variables, workflows, egress workflow, or extra repository settings were added. QA owns the README-only AC-F10.2 run.
+
+### Release-tag setup and status (updated 2026-12-18)
+
+The release-tag requirements from `RELEASING.md` and `.github/workflows/release.yml`, with current status:
+
+1. `src/conventiondrift/__init__.py` is bumped to the final version `0.1.0`, with `CHANGELOG.md` updated, in a PR into `release/develop` on 2026-12-18 (still to merge and promote to `main`); `verify` accepts only final `vX.Y.Z` and `scripts/ci/build_release.py check-tag` requires `v<version>`.
+2. A tag ruleset protecting `refs/tags/v*` (block updates/deletions, restrict tag creation to release managers): active `release-tags-protected` ruleset id `29879409` covers `refs/tags/v*` with creation, update and deletion rules; repository-admin role bypass (`actor_id: 5`, `bypass_mode: always`) lets release managers bypass it, and `github.ref_protected` must still be true at tag-push time. Existing branch rulesets `main-merge-only` (id `28142725`) and `release-develop-squash-only` (id `27675422`) are unchanged.
+3. A `release` environment with required reviewers and deployment tag policy `v*.*.*`: created with id `31252041654`, required reviewer `SangeethNallamilli` (user id `355671903`, `prevent_self_review: false`), custom tag deployment policy `v*.*.*` (id `71519920`), `can_admins_bypass: true`, and zero secrets or variables; the existing `copilot` environment is unchanged.
+4. For PyPI publication later (not part of this provisioning): the PyPI trusted publisher for `conventiondrift` (`owner SangeethNallamilli`, repository `conventiondrift`, workflow `release.yml`, environment `release`).
+
+No tag push, release publish, or live sandbox workflow dispatch was performed. The release-time tag, provenance/attestation checks, PyPI trusted publisher and publication remain manual release-gate work.
+
+### Minimal-shape assumptions and deviations
+
+`E2E-SANDBOX-PLAN.md §4 step 6 / §7`, `QA-PLAN.md` and `QA-REPORT.md` are absent from the workspace and Linear documents. Per Manager/owner direction, Set Q was provisioned with the minimal shapes supported by CON-62, `docs/PLAN.md` T-043 and `docs/TRACEABILITY.md`:
+
+- **Assumption:** an initialized public repository with a default `main` branch and a `README.md` is the minimal usable Set Q repository shape; no matrix definitions, historical fixture commits/PRs, QA workflow files, or egress Modes A/B workflow were invented.
+- **Deviation:** `qa-history` has only its initial README commit and no seeded AC-F4.2 PR/fixture; QA must create/run the F4.2 fixture once the missing plan recipe is supplied. The soak handoff timestamp and RC commit are recorded here; first run evidence URL stays pending QA.
+- **Deviation:** `qa-matrix` has no configured OS/Python matrix or workflow; its matrix shape must come from the missing plan text.
+- **Not configured:** `qa-fresh` and its fork remain completely unconfigured for QA's README-only AC-F10.2 run. `egress-audit.yml` Modes A/B were not added (only on QA request per T-043).
+- **Set T untouched:** `e2e-main`, `bench-10k` and `bench-500` were not modified; their default branch SHAs remain `b9cd9f49a2b48666fc16b88ce1f0f6e4eab49598`, `8bc00876efc660e0c6f73ccebf907566c1073494` and `c874ed2417332ded3e2e9bee7fe5401caf4516d3`.

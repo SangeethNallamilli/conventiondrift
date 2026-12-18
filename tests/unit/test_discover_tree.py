@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tracemalloc
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import ClassVar
@@ -55,6 +56,50 @@ class FakeGit:
         if len(data) > max_bytes:
             raise FileSkipped("size limit")
         return data
+
+
+class BatchGit(FakeGit):
+    """A fake reader with the optional bulk blob call; records each batched request."""
+
+    def __init__(self, files: Mapping[str, bytes | tuple[str, bytes]]) -> None:
+        super().__init__(files)
+        self.batch_calls: list[list[tuple[str, int]]] = []
+
+    def blob_many(self, requests: Sequence[tuple[str, int]]) -> tuple[bytes | None, ...]:
+        self.batch_calls.append(list(requests))
+        results: list[bytes | None] = []
+        for oid, max_bytes in requests:
+            data = self.files[oid][1]
+            results.append(None if len(data) > max_bytes else data)
+        return tuple(results)
+
+
+class OidBatchGit:
+    """Content-addressed fake: several paths can name one shared blob OID."""
+
+    def __init__(self, tree: Mapping[str, str], blobs: Mapping[str, bytes]) -> None:
+        self.tree_entries = dict(tree)
+        self.blobs = dict(blobs)
+        self.batch_calls: list[list[tuple[str, int]]] = []
+
+    def tree(self, sha: str) -> list[tuple[str, str, int | None, str]]:
+        assert sha == SHA
+        return [
+            ("100644", oid, len(self.blobs[oid]), path) for path, oid in self.tree_entries.items()
+        ]
+
+    def blob(self, oid: str, max_bytes: int) -> bytes:
+        raise AssertionError("batched discovery must not call blob()")
+
+    def blob_many(self, requests: Sequence[tuple[str, int]]) -> tuple[bytes | None, ...]:
+        self.batch_calls.append(list(requests))
+        results: list[bytes | None] = []
+        for oid, max_bytes in requests:
+            data = self.blobs[oid]
+            # GitReader returns a fresh bytes object per response body.
+            copy = memoryview(data).tobytes()
+            results.append(None if len(copy) > max_bytes else copy)
+        return tuple(results)
 
 
 def run(
@@ -226,6 +271,225 @@ def test_generated_header_needs_both_phrases_in_the_first_five_lines(text: str) 
 def test_generated_header_is_python_only() -> None:
     header = b"<!-- generated, do not edit -->\n"
     assert names(run({"AGENTS.md": header}))[0] == ["AGENTS.md"]
+
+
+LINE_SEPARATORS = (
+    "\n",
+    "\r",
+    "\r\n",
+    "\v",
+    "\f",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x85",
+    "\u2028",
+    "\u2029",
+)
+
+
+def _old_is_generated(text: str) -> bool:
+    head = "\n".join(text.splitlines()[:5]).casefold()
+    return "generated" in head and "do not edit" in head
+
+
+@pytest.mark.parametrize("sep", LINE_SEPARATORS, ids=[repr(sep) for sep in LINE_SEPARATORS])
+def test_is_generated_matches_splitlines_for_every_line_separator(sep: str) -> None:
+    for generated_line, edit_line in [(0, 1), (0, 4), (3, 4), (4, 5), (0, 5), (5, 4)]:
+        lines = ["# filler"] * 6
+        lines[generated_line] = "# GENERATED"
+        lines[edit_line] = "# Do Not Edit"
+        for trailing in ("", sep):
+            text = sep.join(lines) + trailing
+            assert is_generated(text) is _old_is_generated(text), (sep, generated_line, edit_line)
+
+
+def test_is_generated_matches_splitlines_for_mixed_and_exotic_boundaries() -> None:
+    cases = [
+        "# generated\r\n# do not edit\r\n",
+        "one\r\ntwo\r\nthree\r\nfour\r\n# generated, do not edit\r\n",
+        "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\n# generated, do not edit\r\n",
+        "\u2028".join(["# generated", "x", "x", "x", "do not edit", "after"]),
+        "\u2029".join(["a", "# generated", "b", "c", "d", "# do not edit"]),
+        "a\nb\x1cc\x1dd\x1ee\x85f\u2028g\u2029# generated, do not edit",
+        "\r".join(["# generated", "do not edit"]),
+        "x" * 10_000 + "\r# generated\r# do not edit\r",
+        "# generated\u2028# do not edit\n",
+    ]
+    for text in cases:
+        assert is_generated(text) is _old_is_generated(text), repr(text)
+
+
+def test_generated_header_with_exotic_line_boundaries_is_dropped() -> None:
+    header = "# generated\u2028x\u2028x\u2028x\u2028do not edit\n"
+    assert names(run({"AGENTS.md": b"r", "g.py": header.encode()}))[1] == []
+
+
+def test_batched_discovery_matches_per_blob_fallback() -> None:
+    files: dict[str, bytes | tuple[str, bytes]] = {
+        "AGENTS.md": b"r",
+        "pkg/CLAUDE.md": b"r",
+        "ok.py": PY,
+        "pkg/x.py": PY,
+        "generated.py": b"# generated, do not edit\nx = 1\n",
+        "binary.py": b"a\x00b",
+        "undecodable.py": b"# coding: undefined\n",
+        "big.py": b"x" * 2_000_000,
+        "link.py": ("120000", b"target"),
+        "special.py": ("100600", b"x"),
+        "pyproject.toml": b'[project.scripts]\nserve = "pkg.x:main"\n',
+        "requirements.txt": b"requests\n",
+        "setup.py": b"x = 1\n",
+    }
+    fallback_git = FakeGit(files)
+    fallback = discover_tree(PHASE, fallback_git, SHA)
+    batch_git = BatchGit(files)
+    batched = discover_tree(PHASE, batch_git, SHA)
+    assert batched == fallback
+    assert fallback_git.blobs  # the ordinary TreeReader takes the per-blob path
+    assert batch_git.blobs == []  # the batch-capable reader never calls blob()
+    assert batch_git.batch_calls  # instructions, Python files and manifests are batched
+
+
+def test_duplicate_python_oids_are_read_once_and_still_listed_per_path() -> None:
+    agents = "aa" * 20
+    shared = "bb" * 20
+    git = OidBatchGit(
+        {"AGENTS.md": agents, "a.py": shared, "b.py": shared, "c.py": shared},
+        {agents: b"- Use logging.\n", shared: PY},
+    )
+    found = discover_tree(PHASE, git, SHA)
+    assert [p.path for p in found.py_files] == ["a.py", "b.py", "c.py"]
+    assert [p.data for p in found.py_files] == [PY, PY, PY]
+    assert [oid for call in git.batch_calls for oid, _limit in call].count(shared) == 1
+
+
+def test_batched_instruction_reads_share_duplicate_oids_and_keep_skip_order() -> None:
+    shared = "dd" * 20
+    git = OidBatchGit({"AGENTS.md": shared, "sub/AGENTS.md": shared}, {shared: b"- Use logging.\n"})
+    found = discover_tree(PHASE, git, SHA)
+    assert [(f.path, f.data) for f in found.instruction_files] == [
+        ("AGENTS.md", b"- Use logging.\n"),
+        ("sub/AGENTS.md", b"- Use logging.\n"),
+    ]
+    assert [oid for call in git.batch_calls for oid, _limit in call].count(shared) == 1
+    mixed = BatchGit({"AGENTS.md": b"r", "sub/AGENTS.md": ("120000", b"target")})
+    found_mixed = discover_tree(PHASE, mixed, SHA)
+    assert [f.path for f in found_mixed.instruction_files] == ["AGENTS.md"]
+    assert found_mixed.skipped == (SkippedFile("sub/AGENTS.md", "symlink"),)
+
+
+def test_duplicate_python_oid_keeps_the_same_skip_reason_for_every_path() -> None:
+    agents = "aa" * 20
+    binary = "cc" * 20
+    git = OidBatchGit(
+        {"AGENTS.md": agents, "a.py": binary, "b.py": binary, "c.py": binary},
+        {agents: b"- Use logging.\n", binary: b"a\x00b"},
+    )
+    found = discover_tree(PHASE, git, SHA)
+    assert found.py_files == ()
+    assert found.skipped == (
+        SkippedFile("a.py", "binary"),
+        SkippedFile("b.py", "binary"),
+        SkippedFile("c.py", "binary"),
+    )
+    assert [oid for call in git.batch_calls for oid, _limit in call].count(binary) == 1
+
+
+def test_many_paths_sharing_one_large_generated_blob_stay_memory_bounded() -> None:
+    agents = "aa" * 20
+    shared = "cd" * 20
+    header = b"# generated by tool. do not edit.\n"
+    payload = header + b"x = 1\n" * ((512 * 1024 - len(header)) // 6)
+    paths = [f"src/generated/module_{index:04d}.py" for index in range(1024)]
+    git = OidBatchGit(
+        {"AGENTS.md": agents, **{path: shared for path in paths}},
+        {agents: b"- Use logging.\n", shared: payload},
+    )
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        found = discover_tree(PHASE, git, SHA)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert found.py_files == () and found.skipped == ()
+    assert [oid for call in git.batch_calls for oid, _limit in call].count(shared) == 1
+    assert peak < 8 * 1024 * 1024, f"peak {peak} bytes"
+
+
+def test_many_distinct_large_generated_blobs_stream_with_bounded_memory() -> None:
+    agents = "aa" * 20
+    paths: dict[str, str] = {"AGENTS.md": agents}
+    blobs: dict[str, bytes] = {agents: b"- Use logging.\n"}
+    for index in range(64):
+        oid = f"{index + 1:040x}"
+        header = f"# generated {index}. do not edit.\n".encode()
+        payload = header + b"x = 1\n" * ((256 * 1024 - len(header)) // 6)
+        blobs[oid] = payload
+        paths[f"pkg/generated_{index:03d}.py"] = oid
+    git = OidBatchGit(paths, blobs)
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        found = discover_tree(PHASE, git, SHA)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert found.py_files == () and found.skipped == ()
+    assert peak < 8 * 1024 * 1024, f"peak {peak} bytes"
+
+
+def test_batched_discovery_rejects_a_short_blob_many_reply() -> None:
+    class ShortBatch(BatchGit):
+        def blob_many(self, requests: Sequence[tuple[str, int]]) -> tuple[bytes | None, ...]:
+            return super().blob_many(requests)[:-1]
+
+    git = ShortBatch({"AGENTS.md": b"r", "a.py": PY})
+    with pytest.raises(ComponentError) as info:
+        discover_tree(PHASE, git, SHA)
+    assert (info.value.component, info.value.message) == ("gitread", "unexpected git output")
+
+
+def test_batched_discovery_respects_python_cap_and_never_requests_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(discover, "MAX_PY_FILES", 2)
+    files = {
+        "AGENTS.md": b"r",
+        "c.py": PY,
+        "a.py": PY,
+        "b.py": PY,
+        "g.py": b"# generated, do not edit\n",
+    }
+    batch_git = BatchGit(files)
+    batched = discover_tree(PHASE, batch_git, SHA)
+    assert batched == run(files)
+    python_requests = [
+        oid for call in batch_git.batch_calls for oid, _limit in call if oid.endswith(".py")
+    ]
+    assert python_requests == ["a.py", "b.py"]
+
+
+def test_batched_discovery_maps_a_blob_that_grows_past_limit_to_size_limit() -> None:
+    class LyingFake(FakeGit):
+        def tree(self, sha: str) -> list[tuple[str, str, int | None, str]]:
+            return [(m, o, 1, p) for m, o, _, p in super().tree(sha)]
+
+    class LyingBatch(BatchGit):
+        def tree(self, sha: str) -> list[tuple[str, str, int | None, str]]:
+            return [(m, o, 1, p) for m, o, _, p in super().tree(sha)]
+
+    files = {"AGENTS.md": b"r", "a.py": b"x" * 2_000_000}
+    honest_git = BatchGit(files)
+    honest = discover_tree(PHASE, honest_git, SHA)
+    assert honest.skipped == (SkippedFile("a.py", "size limit"),)
+    assert all(oid != "a.py" for call in honest_git.batch_calls for oid, _limit in call)
+    lying_git = LyingBatch(files)
+    lying = discover_tree(PHASE, lying_git, SHA)
+    fallback = discover_tree(PHASE, LyingFake(files), SHA)
+    assert lying.skipped == fallback.skipped == (SkippedFile("a.py", "size limit"),)
+    assert any(oid == "a.py" for call in lying_git.batch_calls for oid, _limit in call)
 
 
 def test_paths_input_names_the_only_instruction_files_and_scopes_to_the_repo() -> None:

@@ -14,11 +14,50 @@ caller drops that checker (I-11 C7, DESIGN §4). Other checkers carry on.
 import ast
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, cast
 
 from conventiondrift.checkers.base import Checker
 from conventiondrift.errors import FileSkipped
 from conventiondrift.model import FileContext, Site, SkipReason
+
+_native_walk: Any = None
+try:  # optional CPython C-API accelerator; the pure-Python walker below is the fallback
+    from conventiondrift import _native_walk as _native_extension
+except ImportError:  # pragma: no cover - exercised where the extension is not built
+    pass
+else:
+    _native_walk = _native_extension
+
+NATIVE_WALK_AVAILABLE = _native_walk is not None
+
+_native_parse: Any = None
+try:  # optional CPython C-API arena parser + built-in extractors (Slice 2B)
+    from conventiondrift import _native_parse as _native_parse_extension
+except ImportError:  # pragma: no cover - exercised where the extension is not built
+    pass
+else:
+    _native_parse = _native_parse_extension
+
+NATIVE_PARSE_AVAILABLE = _native_parse is not None
+
+_NATIVE_PARSE_BITS: dict[str, int] = {
+    "exceptions": 1 << 0,
+    "http-client": 1 << 1,
+    "logging": 1 << 2,
+    "money": 1 << 3,
+    "string-format": 1 << 4,
+    "test-framework": 1 << 5,
+    "type-hints": 1 << 6,
+}
+_NATIVE_PARSE_IDS: tuple[str, ...] = (
+    "exceptions",
+    "http-client",
+    "logging",
+    "money",
+    "string-format",
+    "test-framework",
+    "type-hints",
+)
 
 Handler = Callable[[ast.AST, FileContext], Iterable[Site]]
 
@@ -93,6 +132,33 @@ def _is_main_guard(test: ast.expr) -> bool:
 
     return (is_name(pair[0]) and is_main(pair[1])) or (is_main(pair[0]) and is_name(pair[1]))
 
+
+def _leaf_ast_types() -> frozenset[type[ast.AST]]:
+    """Concrete AST node types that never carry child nodes during a walk."""
+    roots: tuple[type[ast.AST], ...] = (
+        ast.Constant,
+        ast.Pass,
+        ast.Break,
+        ast.Continue,
+        ast.expr_context,
+        ast.operator,
+        ast.unaryop,
+        ast.boolop,
+        ast.cmpop,
+    )
+    out: set[type[ast.AST]] = set()
+    pending: list[type[ast.AST]] = list(roots)
+    while pending:
+        kind = pending.pop()
+        if kind in out:
+            continue
+        out.add(kind)
+        pending.extend(kind.__subclasses__())
+    return frozenset(out)
+
+
+_LEAF_AST_TYPES = _leaf_ast_types()
+_EXPR_CONTEXT_TYPES = frozenset(k for k in _LEAF_AST_TYPES if issubclass(k, ast.expr_context))
 
 _SKIP_NESTING = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 """A ``__main__`` guard nested in one of these does not count (I-13 C7 ruling 6)."""
@@ -204,6 +270,21 @@ class FileOutcome:
     nodes: int
 
 
+WireSiteRow = tuple[int, int, str]
+"""One site row on the compact worker wire: (line, col, option); file comes from the file."""
+FileOutcomeWire = tuple[
+    str, SkipReason | None, int, tuple[tuple[str, tuple[WireSiteRow, ...]], ...]
+]
+"""A ``FileOutcome`` with primitive site rows instead of ``Site`` objects.
+
+``Site`` is a frozen slotted dataclass, so pickling millions of them from pool workers
+dominated C7 (about 35 MB and 3.2 s of parent unpickling on E.12). The wire keeps the
+exact same values in plain tuples; the parent rebuilds the ``Site`` objects once.
+"""
+
+NativeRaw = tuple[int, tuple[tuple[str, tuple[WireSiteRow, ...]] | None, ...]]
+
+
 def site_key(site: Site) -> tuple[str, int, int, str]:
     """The I-9 site order: (file, line, col, option)."""
     return (site.file, site.line, site.col, site.option)
@@ -220,12 +301,45 @@ def collect(values: Iterable[object], files: frozenset[str], options: frozenset[
     return sites
 
 
+def native_parse_checker_mask(checkers: Sequence[Checker]) -> int | None:
+    """The native-parser checker mask, or None when the Python path must run.
+
+    Exact built-in checker identities with their built-in options are required.
+    A custom checker, fault-injection/standin wrapper, unsupported id, changed
+    options or a manifest-only checker cannot certify extraction semantics, so
+    the caller keeps ``ast.parse`` + the Python native/AST walker.
+    """
+    from conventiondrift.checkers import REGISTRY
+
+    builtins = {checker.id: checker for checker in REGISTRY}
+    mask = 0
+    for checker in checkers:
+        if "python-ast" not in checker.inputs:
+            continue
+        cid = checker.id
+        bit = _NATIVE_PARSE_BITS.get(cid)
+        builtin = builtins.get(cid)
+        if (
+            bit is None
+            or builtin is None
+            or checker is not builtin
+            or type(checker) is not type(builtin)
+            or checker.options != builtin.options
+        ):
+            return None
+        mask |= bit
+    return mask
+
+
 class Walker:
     """One shared walk for a fixed set of checkers (ADR-0003).
 
     It asks each checker with the ``python-ast`` input for its handlers once.
     ``failed`` maps a checker id to the exception class name of its first
-    failure; a failed checker is never called again by this walker.
+    failure; a failed checker is never called again by this walker. When every
+    enabled AST checker is an exact built-in identity with built-in options, an
+    available Slice 2B native parser may parse/extract the file; any
+    uncertified source returns None and uses the existing parse/walk path.
     """
 
     def __init__(self, checkers: Sequence[Checker]) -> None:
@@ -234,12 +348,16 @@ class Walker:
         self._handlers: dict[str, Mapping[type[ast.AST], Handler]] = {}
         self._options: dict[str, frozenset[str]] = {}
         self._dispatch: dict[type[ast.AST], list[tuple[str, Handler]]] = {}
+        self._name_fast = False
         self._fresh = True
         for checker in self._checkers:
             if "python-ast" not in checker.inputs:
                 continue
             self._options[checker.id] = checker.options
             self._load(checker)
+        self._native_mask = (
+            native_parse_checker_mask(self._checkers) if _native_parse is not None else None
+        )
 
     def _load(self, checker: Checker) -> None:
         """Ask ``checker`` for a new handler table; a failure marks it failed."""
@@ -265,11 +383,16 @@ class Walker:
         """
         if self._fresh:
             self._fresh = False
-            return
-        self._dispatch.clear()
-        for checker in self._checkers:
-            if checker.id in self._options and checker.id not in self.failed:
-                self._load(checker)
+        else:
+            self._dispatch.clear()
+            for checker in self._checkers:
+                if checker.id in self._options and checker.id not in self.failed:
+                    self._load(checker)
+        self._name_fast = (
+            not self._handlers_for(ast.Name)
+            and not any(self._handlers_for(t) for t in _EXPR_CONTEXT_TYPES)
+            and ast.Name._fields == ("id", "ctx")
+        )
 
     @property
     def ast_checker_ids(self) -> tuple[str, ...]:
@@ -289,37 +412,96 @@ class Walker:
             self._dispatch[kind] = found
         return found
 
+    @property
+    def native_parse_eligible(self) -> bool:
+        """Whether this walker may use the optional Slice 2B native parser."""
+        return _native_parse is not None and self._native_mask is not None and not self.failed
+
+    def _native_raw(self, job: FileJob) -> NativeRaw | None:
+        native = _native_parse
+        if self.native_parse_eligible and native is not None and self._native_mask is not None:
+            return cast(
+                NativeRaw | None,
+                native.analyze(job.data, job.is_test_file, job.is_script, self._native_mask),
+            )
+        return None
+
+    def _native_wire(self, path: str, raw: NativeRaw) -> FileOutcomeWire:
+        """Turn native ``(nodes, entries)`` into the compact primitive wire shape."""
+        nodes, entries = raw
+        by_id = dict(zip(_NATIVE_PARSE_IDS, entries, strict=True))
+        rows: list[tuple[str, tuple[WireSiteRow, ...]]] = []
+        for cid in sorted(self._options):
+            if cid in self.failed:
+                continue
+            entry = by_id.get(cid)
+            site_rows = () if entry is None else tuple(sorted(set(entry[1])))
+            rows.append((cid, site_rows))
+        return (path, None, nodes, tuple(rows))
+
+    def _native_walk_outcome(self, path: str, raw: NativeRaw) -> FileOutcome:
+        """Turn native ``(nodes, entries)`` into the exact ``FileOutcome`` shape."""
+        _, skipped, nodes, wire_sites = self._native_wire(path, raw)
+        sites = tuple(
+            (cid, tuple(Site(path, line, col, option) for line, col, option in rows))
+            for cid, rows in wire_sites
+        )
+        return FileOutcome(path, skipped, sites, nodes)
+
     def walk(self, job: FileJob) -> FileOutcome:
         """Parse ``job`` once, walk it once, and gather each healthy checker's sites."""
         self._renew()
+        raw = self._native_raw(job)
+        if raw is not None:
+            return self._native_walk_outcome(job.path, raw)
+        return self._walk_python_file(job)
+
+    def walk_wire(self, job: FileJob) -> FileOutcomeWire:
+        """Like :meth:`walk`, but with primitive rows for the pool's compact transport."""
+        self._renew()
+        raw = self._native_raw(job)
+        if raw is not None:
+            return self._native_wire(job.path, raw)
+        outcome = self._walk_python_file(job)
+        return (
+            outcome.path,
+            outcome.skipped,
+            outcome.nodes,
+            tuple(
+                (cid, tuple((site.line, site.col, site.option) for site in sites))
+                for cid, sites in outcome.sites
+            ),
+        )
+
+    def _walk_python_file(self, job: FileJob) -> FileOutcome:
         try:
             tree = parse(job.data)
         except FileSkipped as skip:
             return FileOutcome(job.path, skip.reason, (), 0)
         found: dict[str, set[Site]] = {cid: set() for cid in self._options}
-        files = frozenset((job.path,))
         nodes = 0
         try:
             ctx = file_context(
                 job.path, tree, is_test_file=job.is_test_file, is_script=job.is_script
             )
-            # An explicit stack, not recursion: hostile nesting can't overflow the walk (SEC-T09).
-            stack: list[ast.AST] = [tree]
-            while stack:
-                node = stack.pop()
-                nodes += 1
-                for cid, handler in self._handlers_for(type(node)):
-                    if cid in self.failed:
-                        continue
-                    try:
-                        found[cid].update(collect(handler(node, ctx), files, self._options[cid]))
-                    except KeyboardInterrupt:
-                        raise
-                    except BaseException as exc:  # noqa: BLE001 -- I-11: a failing checker is isolated
-                        self.failed[cid] = type(exc).__name__
-                children = list(ast.iter_child_nodes(node))
-                children.reverse()
-                stack.extend(children)
+            if _native_walk is not None:
+                checkers_table = tuple(
+                    (cid, table, self._options[cid], found[cid])
+                    for cid, table in sorted(self._handlers.items())
+                )
+                nodes = _native_walk.walk(
+                    tree,
+                    ctx,
+                    job.path,
+                    checkers_table,
+                    self.failed,
+                    Site,
+                    ast.AST,
+                    ast.Name,
+                    self._name_fast,
+                )
+            else:
+                nodes = self._walk_python(tree, ctx, found, job.path)
         except RecursionError:
             # From the walk itself, not from a checker (those are isolated above).
             return FileOutcome(job.path, "cap exceeded", (), 0)
@@ -329,3 +511,106 @@ class Walker:
             if cid not in self.failed
         )
         return FileOutcome(job.path, None, sites, nodes)
+
+    def _walk_python(
+        self,
+        tree: ast.Module,
+        ctx: FileContext,
+        found: dict[str, set[Site]],
+        path: str,
+    ) -> int:
+        """Pure-Python pre-order walk over one parsed tree (the fallback path)."""
+        nodes = 0
+        files = frozenset((path,))
+        # An explicit stack, not recursion: hostile nesting can't overflow the walk (SEC-T09).
+        # Local bindings keep the per-node cost low: B10k has ~37 million AST nodes.
+        stack: list[ast.AST] = [tree]
+        pop = stack.pop
+        append_node = stack.append
+        handlers_for = self._handlers_for
+        failed = self.failed
+        options = self._options
+        leaf_types = _LEAF_AST_TYPES
+        info_cache: dict[
+            type[ast.AST], tuple[list[tuple[str, Handler]], tuple[str, ...] | None]
+        ] = {}
+        info_get = info_cache.get
+        shortcuts: dict[type[ast.AST], int] = {}
+        shortcuts_get = shortcuts.get
+        name_fast = self._name_fast
+        ast_type = ast.AST
+        site_type = Site
+        int_type = int
+        while stack:
+            node = pop()
+            nodes += 1
+            kind = type(node)
+            info = info_get(kind)
+            if info is None:
+                info = (handlers_for(kind), tuple(reversed(node._fields)))
+                info_cache[kind] = info
+            handlers, node_fields = info
+            if handlers:
+                for cid, handler in handlers:
+                    if cid in failed:
+                        continue
+                    try:
+                        opts = options[cid]
+                        target = found[cid]
+                        for site_value in handler(node, ctx):
+                            if not isinstance(site_value, site_type):
+                                raise CheckerFault("not a site")
+                            if site_value.file not in files:
+                                raise CheckerFault("wrong file")
+                            if site_value.option not in opts:
+                                raise CheckerFault("unknown option")
+                            if (
+                                type(site_value.line) is not int_type
+                                or type(site_value.col) is not int_type
+                                or site_value.line < 1
+                                or site_value.col < 0
+                            ):
+                                raise CheckerFault("bad position")
+                            target.add(site_value)
+                    except KeyboardInterrupt:
+                        raise
+                    except BaseException as exc:  # noqa: BLE001 -- I-11: failing checker isolated
+                        failed[cid] = type(exc).__name__
+            if node_fields is None:
+                continue
+            for field_name in node_fields:
+                field_value = getattr(node, field_name, None)
+                if type(field_value) is list:
+                    for child in reversed(field_value):
+                        if not isinstance(child, ast_type):
+                            continue
+                        child_kind = type(child)
+                        shortcut = shortcuts_get(child_kind)
+                        if shortcut is None:
+                            if child_kind is ast.Name and name_fast:
+                                shortcut = 2
+                            elif child_kind in leaf_types:
+                                shortcut = 0 if handlers_for(child_kind) else 1
+                            else:
+                                shortcut = 0
+                            shortcuts[child_kind] = shortcut
+                        if shortcut:
+                            nodes += shortcut
+                        else:
+                            append_node(child)
+                elif isinstance(field_value, ast_type):
+                    child_kind = type(field_value)
+                    shortcut = shortcuts_get(child_kind)
+                    if shortcut is None:
+                        if child_kind is ast.Name and name_fast:
+                            shortcut = 2
+                        elif child_kind in leaf_types:
+                            shortcut = 0 if handlers_for(child_kind) else 1
+                        else:
+                            shortcut = 0
+                        shortcuts[child_kind] = shortcut
+                    if shortcut:
+                        nodes += shortcut
+                    else:
+                        append_node(field_value)
+        return nodes

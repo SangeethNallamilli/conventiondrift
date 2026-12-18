@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from conventiondrift_testkit.report_sites import decode_sites
 from fixtures.gitrepo import GitRepo
 
 BASE_DATE = "2026-01-01T12:00:00+00:00"
@@ -104,16 +105,8 @@ def test_manifest_only_package_manager_repo_completes_scan(
         "relevant": 1,
     }
     assert head["recent"]["following"] == 1
-    assert head["sites"] == [
-        {
-            "col": 0,
-            "file": manifest,
-            "follows": True,
-            "line": 1,
-            "option": option,
-            "recent": True,
-        }
-    ]
+    # I-9 v3 columnar sites decode to the same semantic row.
+    assert decode_sites(head["sites"]) == [[0, manifest, True, 1, option, True]]
     text = summary.read_text(encoding="utf-8")
     assert rule in text
     assert "Insufficient data" in text

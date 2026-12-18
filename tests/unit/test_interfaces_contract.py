@@ -50,6 +50,21 @@ def test_the_json_renderer_points_at_the_contract() -> None:
     assert "I-9" in docstring
 
 
+def test_the_contract_names_schema_v3_columnar_sites() -> None:
+    text = CONTRACT.read_text(encoding="utf-8")
+    assert "conventiondrift-report/3" in text
+    for key in ("cols", "flags", "lines", "option_ids", "option_names", "paths"):
+        assert f"`{key}`" in text
+    assert "bit 0" in text and "bit 1" in text
+    docs = (ROOT / "docs" / "user" / "reference" / "i-9-json-report.md").read_text(encoding="utf-8")
+    assert "conventiondrift-report/3" in docs
+    for key in ("cols", "flags", "lines", "option_ids", "option_names", "paths"):
+        assert f"`{key}`" in docs
+    assert "Compact JSON" in docs
+    assert "conventiondrift-report/2" in docs  # history stays documented
+    assert "conventiondrift-report/1" in docs
+
+
 # --- the two notes are load-bearing, not folklore (TE content proofs) ----------------------
 
 

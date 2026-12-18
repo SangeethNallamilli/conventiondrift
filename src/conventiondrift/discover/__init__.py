@@ -4,16 +4,18 @@ commit's tree.
 
 The path and file-read primitives live in :mod:`conventiondrift.discover.safefs` and the
 gitignore-style matcher in :mod:`conventiondrift.discover.globmatch`. :func:`discover_tree`
-lists a commit through C3 (``tree`` then ``blob``), so no working-tree path is touched
-and ``.git/`` is never read (SEC-T10, SC-2.43). Problems with a file are
+lists a commit through C3 (``tree`` then bounded batched ``blob_many`` when available,
+with a per-blob ``blob`` fallback), so no working-tree path is touched and ``.git/`` is never
+read (SEC-T10, SC-2.43). Problems with a file are
 :class:`~conventiondrift.model.SkippedFile` entries, never errors (I-11).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+import re
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol, cast
 
 from conventiondrift.core import BasePhaseDone
 from conventiondrift.defaults import DEFAULT_EXCLUDES
@@ -37,7 +39,7 @@ from conventiondrift.discover.safefs import (
     size_limit,
     validate_relpath,
 )
-from conventiondrift.errors import FileSkipped
+from conventiondrift.errors import ComponentError, FileSkipped
 from conventiondrift.model import InstructionFile, ManifestFile, PyFile, SkippedFile, SkipReason
 
 if TYPE_CHECKING:
@@ -83,6 +85,17 @@ _OWN_FOLDER: Final = tuple(
 )
 _GENERATED_LINES: Final = 5
 _REGULAR_MODES: Final = frozenset({"100644", "100755", "100664"})
+#: Every line boundary ``str.splitlines`` recognises, in its longest-first form for CRLF.
+_LINE_BREAK: Final = re.compile(r"\r\n|[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]")
+#: At most this many requests are prepared for one bounded read batch. It matches the
+#: pipelining chunk in ``GitReader.blob_many``; it is an internal memory bound, not a
+#: discovery limit.
+_READ_BATCH_ITEMS: Final = 256
+#: Cap on declared bytes of distinct blobs held by one batch (four max-size files).
+#: Like the item bound this is an internal memory bound, not a discovery limit.
+_READ_BATCH_BYTES: Final = 4 * safefs.FILE_MAX_BYTES
+#: Marks a decoded Python file dropped by the generated-header check.
+_GENERATED: Final = object()
 
 
 def instruction_scope(path: str) -> str | None:
@@ -98,9 +111,15 @@ def is_generated(text: str) -> bool:
     """True if the first 5 lines hold both "generated" and "do not edit", ignoring case (S6).
 
     ``text`` is the whole decoded blob, which C4 has already read up to the size limit
-    (1 MiB); only its first 5 lines are inspected.
+    (1 MiB); only its first 5 lines are inspected. Locate the fifth boundary instead of
+    splitting the whole file, matching every ``str.splitlines`` line separator.
     """
-    head = "\n".join(text.splitlines()[:_GENERATED_LINES]).casefold()
+    end = len(text)
+    for count, boundary in enumerate(_LINE_BREAK.finditer(text), start=1):
+        if count == _GENERATED_LINES:
+            end = boundary.start()
+            break
+    head = "\n".join(text[:end].splitlines()[:_GENERATED_LINES]).casefold()
     return "generated" in head and "do not edit" in head
 
 
@@ -169,8 +188,8 @@ class _Reader:
         self._git = git
         self._max = max_file_bytes
 
-    def read(self, entry: TreeEntry, kind: FileKind) -> tuple[bytes, str] | SkipReason:
-        """The bytes and their decoded text, or the reason the file is skipped."""
+    def _check(self, entry: TreeEntry, kind: FileKind) -> tuple[str, int, int] | SkipReason:
+        """Validate mode and declared size, or return (oid, byte limit, declared size)."""
         mode, oid, size, _ = entry
         if mode == "120000":
             return "symlink"
@@ -178,11 +197,129 @@ class _Reader:
             return "special file"
         try:
             check_size(size, kind, self._max)  # known before any read (R2.3)
-            data = self._git.blob(oid, size_limit(kind, self._max))
+        except FileSkipped as exc:
+            return exc.reason
+        return oid, size_limit(kind, self._max), size
+
+    def precheck(self, entry: TreeEntry, kind: FileKind) -> tuple[str, int, int] | SkipReason:
+        """The pre-read validation ``discover_tree`` uses before grouping Python paths."""
+        return self._check(entry, kind)
+
+    def _decode(self, data: bytes, kind: FileKind) -> tuple[bytes, str] | SkipReason:
+        try:
             text = decode_text(data, "python" if kind == "python" else "instruction")
         except FileSkipped as exc:
             return exc.reason
         return data, text
+
+    def read(self, entry: TreeEntry, kind: FileKind) -> tuple[bytes, str] | SkipReason:
+        """The bytes and their decoded text, or the reason the file is skipped."""
+        checked = self._check(entry, kind)
+        if isinstance(checked, str):
+            return checked
+        oid, limit, _size = checked
+        try:
+            data = self._git.blob(oid, limit)
+        except FileSkipped as exc:
+            return exc.reason
+        return self._decode(data, kind)
+
+    def read_many(
+        self, items: Sequence[tuple[TreeEntry, FileKind]]
+    ) -> Iterator[tuple[bytes, str] | SkipReason]:
+        """Yield results in order, reading blobs in bounded, deduplicated batches.
+
+        ``GitReader.blob_many`` is optional; other ``TreeReader`` implementations keep
+        the per-blob ``read`` path with identical skip reasons and error behavior. With
+        a batch reader, at most :data:`_READ_BATCH_ITEMS` requests and
+        :data:`_READ_BATCH_BYTES` declared bytes of distinct blobs are held at once.
+        Identical (OID, limit, kind) entries in a batch share one request and one decoded
+        result. Results are yielded lazily, so decoded text is released as the caller
+        consumes each file instead of being retained for the whole tree.
+        """
+        if not items:
+            return
+        batch = getattr(self._git, "blob_many", None)
+        if not callable(batch):
+            for entry, kind in items:
+                yield self.read(entry, kind)
+            return
+        pending: list[tuple[str, int, FileKind]] = []
+        pending_keys: set[tuple[str, int, FileKind]] = set()
+        pending_bytes = 0
+
+        def emit(
+            group: list[tuple[str, int, FileKind]],
+        ) -> Iterator[tuple[bytes, str] | SkipReason]:
+            unique: list[tuple[str, int]] = []
+            kinds: list[FileKind] = []
+            index_by_key: dict[tuple[str, int, FileKind], int] = {}
+            item_index: list[int] = []
+            for key in group:
+                index = index_by_key.get(key)
+                if index is None:
+                    index = len(unique)
+                    index_by_key[key] = index
+                    unique.append((key[0], key[1]))
+                    kinds.append(key[2])
+                item_index.append(index)
+            counts = [0] * len(unique)
+            for index in item_index:
+                counts[index] += 1
+            read = batch(unique)
+            if len(read) != len(unique):
+                raise ComponentError("gitread", "unexpected git output")
+
+            def decode_one(index: int) -> tuple[bytes, str] | SkipReason:
+                data = read[index]
+                if data is None:
+                    return "size limit"
+                return self._decode(data, kinds[index])
+
+            cached: list[tuple[bytes, str] | SkipReason | None] = [None] * len(unique)
+            for index in item_index:
+                if counts[index] == 1:
+                    yield decode_one(index)
+                    continue
+                outcome = cached[index]
+                if outcome is None:
+                    outcome = decode_one(index)
+                    cached[index] = outcome
+                yield outcome
+
+        for entry, kind in items:
+            checked = self._check(entry, kind)
+            if isinstance(checked, str):
+                if pending:
+                    yield from emit(pending)
+                    pending = []
+                    pending_keys = set()
+                    pending_bytes = 0
+                yield checked
+                continue
+            oid, limit, size = checked
+            key = (oid, limit, kind)
+            weight = max(size, 0)
+            if pending and (
+                len(pending) >= _READ_BATCH_ITEMS
+                or (
+                    key not in pending_keys
+                    and (
+                        len(pending_keys) >= _READ_BATCH_ITEMS
+                        or pending_bytes + weight > _READ_BATCH_BYTES
+                    )
+                )
+            ):
+                yield from emit(pending)
+                pending = []
+                pending_keys = set()
+                pending_bytes = 0
+            if key not in pending_keys:
+                pending_keys.add(key)
+                pending_bytes += weight
+            pending.append(key)
+        if pending:
+            yield from emit(pending)
 
 
 def discover_tree(
@@ -305,18 +442,23 @@ def discover_tree(
             if instruction_scope(path) is not None and deep_wanted(path):
                 skip(escape_unsupported_path(path), REASON_WALK_LIMIT)
     instructions: list[InstructionFile] = []
+    instruction_reads: list[tuple[str, TreeEntry]] = []
     reads = 0  # the R2.6 cap bounds blob reads, so a file dropped later still uses a slot
     for path in instruction_candidates:
         if reads >= MAX_INSTRUCTION_FILES:
             skip(path, "cap exceeded")
         elif path in named or usable(path):
             reads += 1
-            got = reader.read(by_path[path], "instruction")
-            if isinstance(got, tuple):
-                scope = named[path] if path in named else instruction_scope(path) or ""
-                instructions.append(InstructionFile(path, got[0], scope, path in named))
-            else:
-                skip(path, got)
+            instruction_reads.append((path, by_path[path]))
+    instruction_results = reader.read_many(
+        [(entry, "instruction") for _path, entry in instruction_reads]
+    )
+    for (path, _entry), got in zip(instruction_reads, instruction_results, strict=True):
+        if isinstance(got, tuple):
+            scope = named[path] if path in named else instruction_scope(path) or ""
+            instructions.append(InstructionFile(path, got[0], scope, path in named))
+        else:
+            skip(path, got)
 
     scopes = frozenset(f.scope_dir for f in instructions)
     for path in deep:
@@ -328,6 +470,7 @@ def discover_tree(
             if deep_wanted(path):
                 skip(escape_unsupported_path(path), REASON_WALK_LIMIT)
     pys: list[PyFile] = []
+    py_reads: list[tuple[str, TreeEntry]] = []
     reads = 0
     for path in by_path:
         if (
@@ -341,11 +484,49 @@ def discover_tree(
             skip(path, "cap exceeded")
         elif usable(path):
             reads += 1
-            got = reader.read(by_path[path], "python")
+            py_reads.append((path, by_path[path]))
+    if py_reads:
+        # Git blob IDs are content-addressed and immutable: read each distinct
+        # (oid, limit) blob once and reuse its outcome for every path that points at
+        # it. Kept bytes are retained by the PyFile objects anyway; dropped/skipped
+        # blobs keep only a small reason or marker, never the data or decoded text.
+        py_slots: list[tuple[str, int | SkipReason]] = []
+        unique_py: list[tuple[TreeEntry, FileKind]] = []
+        slot_by_key: dict[tuple[str, int], int] = {}
+        for path, entry in py_reads:
+            checked = reader.precheck(entry, "python")
+            if isinstance(checked, str):
+                py_slots.append((path, checked))
+                continue
+            oid, limit, _size = checked
+            key = (oid, limit)
+            slot_index = slot_by_key.get(key)
+            if slot_index is None:
+                slot_index = len(unique_py)
+                slot_by_key[key] = slot_index
+                unique_py.append((entry, "python"))
+            py_slots.append((path, slot_index))
+        py_outcomes: list[object] = [None] * len(unique_py)
+        for index, got in enumerate(reader.read_many(unique_py)):
             if not isinstance(got, tuple):
-                skip(path, got)
-            elif not is_generated(got[1]):
-                pys.append(PyFile(path, got[0]))
+                py_outcomes[index] = got
+            elif is_generated(got[1]):
+                py_outcomes[index] = _GENERATED
+            else:
+                py_outcomes[index] = got[0]
+        for path, slot_ref in py_slots:
+            if isinstance(slot_ref, str):
+                skip(path, slot_ref)
+                continue
+            outcome = py_outcomes[slot_ref]
+            if outcome is _GENERATED:
+                continue
+            if isinstance(outcome, str):
+                skip(path, cast(SkipReason, outcome))
+            elif isinstance(outcome, bytes):
+                pys.append(PyFile(path, outcome))
+            else:
+                raise AssertionError("python blob read left an entry without an outcome")
     manifests, entry_points = _manifests(
         by_path, scopes, wanted, usable, reader, skip, frozenset(p.path for p in pys)
     )
@@ -371,12 +552,15 @@ def _manifests(
     """Kept manifests in path-byte order, plus console-script paths from well-formed TOML."""
     manifests: list[ManifestFile] = []
     points: set[str] = set()
+    manifest_paths: list[str] = []
     for path in by_path:
         if not is_manifest_name(path) or not _in_scope(path, scopes) or not wanted(path):
             continue
         if not usable(path):
             continue
-        got = reader.read(by_path[path], manifest_kind(path))
+        manifest_paths.append(path)
+    results = reader.read_many([(by_path[path], manifest_kind(path)) for path in manifest_paths])
+    for path, got in zip(manifest_paths, results, strict=True):
         if not isinstance(got, tuple):
             skip(path, got)
             continue

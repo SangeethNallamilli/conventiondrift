@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from conventiondrift import gitread
-from conventiondrift.errors import ComponentError
+from conventiondrift.errors import ComponentError, FileSkipped
 from conventiondrift.gitread import GitReader
 
 GOOD = "c" * 40  # the fake answers this oid correctly: 3 bytes, "abc"
@@ -184,3 +184,155 @@ def test_a_real_missing_object_keeps_both_real_processes(tmp_path: Path) -> None
     assert reader._batch_check is check and reader._batch is batch  # not restarted
     assert reader.blob(oid, 10) == b"ok"
     reader.close()
+
+
+def _real_repo_with_blobs(tmp_path: Path, *blobs: bytes) -> tuple[Path, list[str]]:
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=60)  # noqa: S603, S607
+    oids = []
+    for data in blobs:
+        out = subprocess.run(  # noqa: S603
+            ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],  # noqa: S607
+            input=data,
+            capture_output=True,
+            check=True,
+        ).stdout.decode()
+        oids.append(out[:-1])
+    return repo, oids
+
+
+def test_blob_many_matches_blob_for_order_size_limits_and_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, [small, big, other] = _real_repo_with_blobs(tmp_path, b"abc", b"x" * 64, b"def")
+    monkeypatch.setattr(gitread, "BLOB_BATCH_SIZE", 2)  # four requests span two chunks
+    reader = GitReader(repo)
+    try:
+        assert reader.blob_many([(small, 10), (big, 10), (other, 10), (small, 10)]) == (
+            b"abc",
+            None,
+            b"def",
+            b"abc",
+        )
+        assert reader.blob_many([(big, 10), (big, 10)]) == (None, None)
+        with pytest.raises(FileSkipped) as skipped:
+            reader.blob(big, 10)
+        assert skipped.value.reason == "size limit"
+        assert reader.blob(big, 64) == b"x" * 64  # the oversized request stayed out of --batch
+        assert reader.blob_many([(other, 10)]) == (b"def",)
+        assert reader.blob_many([(small, 10), (other, 10)]) == (b"abc", b"def")
+    finally:
+        reader.close()
+
+
+def test_blob_many_empty_requests_start_no_processes(tmp_path: Path) -> None:
+    reader = GitReader(tmp_path)
+    try:
+        assert reader.blob_many([]) == ()
+        assert reader._batch_check is None and reader._batch is None
+    finally:
+        reader.close()
+
+
+def test_blob_many_shares_blob_validation_errors(tmp_path: Path) -> None:
+    repo, [oid] = _real_repo_with_blobs(tmp_path, b"ok")
+    reader = GitReader(repo)
+    try:
+        for request in [("not-a-sha", 10), (oid, -1)]:
+            with pytest.raises(ComponentError) as one:
+                reader.blob(*request)
+            with pytest.raises(ComponentError) as many:
+                reader.blob_many([request])
+            assert (many.value.component, many.value.message) == (
+                one.value.component,
+                one.value.message,
+            )
+    finally:
+        reader.close()
+
+
+def test_blob_many_real_missing_object_keeps_processes_in_step(tmp_path: Path) -> None:
+    repo, [oid] = _real_repo_with_blobs(tmp_path, b"ok")
+    reader = GitReader(repo)
+    try:
+        assert reader.blob(oid, 10) == b"ok"
+        check, batch = reader._batch_check, reader._batch
+        assert check is not None and batch is not None
+        with pytest.raises(ComponentError) as info:
+            reader.blob_many([(oid, 10), ("f" * 40, 10)])
+        assert (info.value.component, info.value.message) == ("gitread", "object not found")
+        assert check._proc.poll() is None and batch._proc.poll() is None
+        assert reader._batch_check is check and reader._batch is batch
+        assert reader.blob_many([(oid, 10)]) == (b"ok",)
+    finally:
+        reader.close()
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_blob_many_well_formed_missing_and_non_blob_keep_processes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, missing: bool
+) -> None:
+    reply = f"{BAD} missing\n" if missing else f"{BAD} tag 3\n"
+    message = "object not found" if missing else "object is not a blob"
+    started = _fake(monkeypatch, reply, "")
+    reader = GitReader(repo)
+    try:
+        assert reader.blob(GOOD, 10) == b"abc"
+        with pytest.raises(ComponentError) as info:
+            reader.blob_many([(GOOD, 10), (BAD, 10), (BAD, 10)])
+        assert (info.value.component, info.value.message) == ("gitread", message)
+        assert all(p._proc.poll() is None for p in started)
+        assert reader.blob_many([(GOOD, 10)]) == (b"abc",)
+        assert len(started) == 2
+    finally:
+        reader.close()
+
+
+@pytest.mark.parametrize(
+    ("check", "batch"),
+    [
+        (f"{BAD} blob 3 extra\n", f"{BAD} blob 3 extra\nabc\n"),
+        (f"{BAD} blob 3\n", f"{OTHER} blob 3\nabc\n"),
+        (f"{BAD} blob 3\n", f"{BAD} blob 3\nab\n|EXIT"),
+        (f"{BAD} blob 3\n", f"{BAD} blob 3\nabcX"),
+    ],
+    ids=["malformed-check-header", "batch-oid-mismatch", "short-body", "no-trailing-lf"],
+)
+def test_blob_many_protocol_errors_kill_both_processes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, check: str, batch: str
+) -> None:
+    started = _fake(monkeypatch, check, batch)
+    reader = GitReader(repo)
+    try:
+        assert reader.blob(GOOD, 10) == b"abc"
+        _short_timeout(monkeypatch)
+        with pytest.raises(ComponentError) as info:
+            reader.blob_many([(GOOD, 10), (BAD, 10)])
+        assert (info.value.component, info.value.message) == ("gitread", BAD_OUTPUT)
+        assert all(p._proc.returncode is not None for p in started)
+        with pytest.raises(ComponentError) as later:
+            reader.blob_many([(GOOD, 10)])
+        assert (later.value.component, later.value.message) == ("gitread", STOPPED)
+        assert len(started) == 2
+    finally:
+        reader.close()
+
+
+def test_blob_many_timeout_kills_both_processes(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = _fake(monkeypatch, f"{BAD} blob 3\n", "SLEEP")
+    reader = GitReader(repo)
+    try:
+        assert reader.blob(GOOD, 10) == b"abc"  # both processes are now running
+        _short_timeout(monkeypatch)
+        with pytest.raises(ComponentError) as info:
+            reader.blob_many([(GOOD, 10), (BAD, 10)])
+        assert (info.value.component, info.value.message) == ("gitread", TIMED_OUT)
+        assert all(p._proc.returncode is not None for p in started)
+        with pytest.raises(ComponentError) as later:
+            reader.blob_many([(GOOD, 10)])
+        assert (later.value.component, later.value.message) == ("gitread", STOPPED)
+        assert len(started) == 2
+    finally:
+        reader.close()

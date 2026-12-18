@@ -27,17 +27,18 @@ ranges) is C5's job. ``decide()`` still guards ``min_sites >= 1``,
 (I-13).
 """
 
-from collections.abc import Iterable, Sequence
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from typing import Literal
 
 from conventiondrift.model import (
+    CompactSiteResults,
     Counts,
     Rule,
     RuleMatch,
     SideResult,
     Site,
-    SiteResult,
     Thresholds,
     Verdict,
 )
@@ -119,13 +120,6 @@ def decide(
     return Verdict.CONTESTED
 
 
-def _count(results: Sequence[SiteResult]) -> Counts:
-    following = sum(1 for r in results if r.follows)
-    return Counts(
-        following=following, contradicting=len(results) - following, relevant=len(results)
-    )
-
-
 def _match_is_valid(match: RuleMatch, options: AbstractSet[str]) -> bool:
     """I-10: non-empty disjoint preferred | prohibited, both subsets of options."""
     preferred = match.preferred
@@ -138,6 +132,88 @@ def _match_is_valid(match: RuleMatch, options: AbstractSet[str]) -> bool:
     )
 
 
+def _group_recent(recent_lines: Iterable[tuple[str, int]]) -> dict[str, frozenset[int]]:
+    """``(file, line)`` pairs grouped by file for membership tests."""
+    grouped: dict[str, set[int]] = {}
+    for file, line in recent_lines:
+        grouped.setdefault(file, set()).add(line)
+    return {file: frozenset(lines) for file, lines in grouped.items()}
+
+
+def _site_key(site: Site) -> tuple[str, int, int, str]:
+    return (site.file, site.line, site.col, site.option)
+
+
+def _count_recent(
+    sites: tuple[Site, ...],
+    follow_map: Mapping[str, bool],
+    recent_by_file: Mapping[str, frozenset[int]],
+) -> tuple[int, int, dict[str, frozenset[int]]]:
+    """Count matching recent site rows and keep only recent lines present in this side."""
+    total = len(sites)
+    recent_following = 0
+    recent_relevant = 0
+    hits: dict[str, set[int]] = {}
+    for file, lines in recent_by_file.items():
+        lo = 0
+        hi = total
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if sites[mid].file < file:
+                lo = mid + 1
+            else:
+                hi = mid
+        start = lo
+        hi = total
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if sites[mid].file <= file:
+                lo = mid + 1
+            else:
+                hi = mid
+        end = lo
+        if start >= end:
+            continue
+        span = end - start
+        if len(lines) * (span.bit_length() + 1) < span:
+            file_hits: set[int] | None = None
+            for line in lines:
+                lo = start
+                hi = end
+                while lo < hi:
+                    mid = (lo + hi) // 2
+                    if sites[mid].line < line:
+                        lo = mid + 1
+                    else:
+                        hi = mid
+                if lo >= end or sites[lo].line != line:
+                    continue
+                if file_hits is None:
+                    file_hits = set()
+                file_hits.add(line)
+                idx = lo
+                while idx < end and sites[idx].line == line:
+                    recent_relevant += 1
+                    recent_following += follow_map[sites[idx].option]
+                    idx += 1
+            if file_hits:
+                hits[file] = file_hits
+        else:
+            file_hits = None
+            for idx in range(start, end):
+                site = sites[idx]
+                if site.line in lines:
+                    if file_hits is None:
+                        file_hits = set()
+                    file_hits.add(site.line)
+                    recent_relevant += 1
+                    recent_following += follow_map[site.option]
+            if file_hits:
+                hits[file] = file_hits
+    hit_map = {file: frozenset(lines) for file, lines in hits.items()}
+    return recent_following, recent_relevant, hit_map
+
+
 def side_result(
     rule: Rule,
     sites: Iterable[Site],
@@ -145,6 +221,8 @@ def side_result(
     options: AbstractSet[str],
     recent_lines: Iterable[tuple[str, int]] | None,
     thresholds: Thresholds,
+    _sites_sorted: bool = False,
+    _recent_by_file: Mapping[str, frozenset[int]] | None = None,
 ) -> SideResult:
     """Build the C9 ``SideResult`` for one rule on one side.
 
@@ -169,46 +247,59 @@ def side_result(
     defensive backstop and is never Holds. Disabled rules are dropped by T-028
     before C9; an ignored rule gets its normal verdict.
     """
-    # I-13: C9 is pure and counts every site it is given. T-028 filters sites
-    # by scope_dir, and drops disabled rules, before C9. An ignored rule still
-    # gets its normal verdict here (it only stops counting for fail-on).
     match = rule.match if rule.checker is not None else None
-    # I-10 defence in depth: an invalid stand-in match is Not verifiable, never Holds.
     if match is not None and not _match_is_valid(match, options):
         match = None
-    results: list[SiteResult] = []
-    if match is not None:
-        # Build the lookup set once, and only when we will walk sites (SR F2, CR2 N2).
-        recent_set = frozenset(recent_lines) if recent_lines is not None else None
-        for s in sites:
-            if s.option in options:
-                recent = recent_set is not None and (s.file, s.line) in recent_set
-                results.append(SiteResult(site=s, follows=follows(s.option, match), recent=recent))
-    results.sort(key=lambda r: (r.site.file, r.site.line, r.site.col, r.site.option))
-
-    overall = _count(results)
-    recent_counts: Counts | None = None
     reason: RecentUnavailableReason | None
+    compact: CompactSiteResults | None = None
     if match is None:
-        # I-13: recent does not apply to a Not verifiable side.
         reason = None
-    elif recent_lines is None:
-        # I-13: a C8 failure (and head-only / no HEAD) is "no history" here.
-        # The cause of a C8 failure appears only in the Internal error section.
-        reason = "no history"
+        overall = Counts(0, 0, 0)
+        recent_counts: Counts | None = None
     else:
-        in_window = _count([r for r in results if r.recent])
-        if in_window.relevant:
-            recent_counts = in_window
-            reason = None
+        follow_map = {option: follows(option, match) for option in options}
+        site_tuple = sites if type(sites) is tuple else tuple(sites)
+        if not _sites_sorted:
+            site_tuple = tuple(sorted(site_tuple, key=_site_key))
+        option_counts: Counter[str] = Counter(site.option for site in site_tuple)
+        if any(option not in follow_map for option in option_counts):
+            site_tuple = tuple(site for site in site_tuple if site.option in follow_map)
+            option_counts = Counter(site.option for site in site_tuple)
+        relevant = len(site_tuple)
+        following = sum(count for option, count in option_counts.items() if follow_map[option])
+        overall = Counts(following=following, contradicting=relevant - following, relevant=relevant)
+        if recent_lines is None and _recent_by_file is None:
+            recent_by_file: Mapping[str, frozenset[int]] = {}
+            reason = "no history"
+            recent_counts = None
         else:
-            reason = "no relevant sites in the window"
+            if _recent_by_file is not None:
+                recent_by_file = _recent_by_file
+            else:
+                recent_source = recent_lines if recent_lines is not None else ()
+                recent_by_file = _group_recent(recent_source)
+            recent_following, recent_relevant, hit_map = _count_recent(
+                site_tuple, follow_map, recent_by_file
+            )
+            if recent_relevant:
+                recent_counts = Counts(
+                    following=recent_following,
+                    contradicting=recent_relevant - recent_following,
+                    relevant=recent_relevant,
+                )
+                reason = None
+            else:
+                recent_counts = None
+                reason = "no relevant sites in the window"
+            recent_by_file = hit_map
+        if site_tuple:
+            compact = CompactSiteResults(site_tuple, follow_map, recent_by_file, option_counts)
     verdict = decide(
         verifiable=match is not None, overall=overall, recent=recent_counts, thresholds=thresholds
     )
     return SideResult(
         verdict=verdict,
-        sites=tuple(results),
+        sites=compact if compact is not None else (),
         overall=overall,
         recent=recent_counts,
         recent_unavailable_reason=reason,

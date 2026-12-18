@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,13 +27,16 @@ from conventiondrift.core import RunContext, run
 from conventiondrift.discover import Discovery
 from conventiondrift.model import (
     CheckerId,
+    FileContext,
     HistoryResult,
     Outputs,
     PyFile,
     Result,
     Side,
+    Site,
     SkippedFile,
     TrackedState,
+    Verdict,
     Window,
 )
 from conventiondrift.pipeline.args import ParsedArgs
@@ -437,6 +440,96 @@ def test_an_internal_error_beats_a_met_gate() -> None:
     assert code == 3  # I-4 row 3 beats row 1
     assert renderer.result is not None
     assert [e.component for e in renderer.result.internal_errors] == ["history"]
+
+
+def test_a_head_only_checker_fault_keeps_deferred_base_verdict_and_case(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deferred head/base split must match eager on a head-only logging checker fault."""
+    from conventiondrift.checkers.logging import LoggingChecker
+    from conventiondrift.pipeline.sides import read_base as real_read_base
+
+    rule_text = b"- Use logging, not print.\n"
+    base_files = {
+        "AGENTS.md": rule_text,
+        "src/app.py": b"print(1)\n" * 5,
+    }
+    head_files = {**base_files, "src/failhead.py": b"print('boom')\n"}
+
+    class HeadFaultGit(TwoRevGit):
+        def __init__(self) -> None:
+            super().__init__(files={SHA_BASE: dict(base_files), SHA_HEAD: dict(head_files)})
+
+        def changed_files(self, base: str, head: str) -> Sequence[ChangedFile]:
+            return (("A", None, "src/failhead.py"),)
+
+    class HeadFaultLogging:
+        """Healthy logging checker on base files, faults only on the new head file."""
+
+        id: CheckerId = "logging"
+        experimental = False
+        options = LoggingChecker.options
+        inputs = LoggingChecker.inputs
+
+        def __init__(self) -> None:
+            self._wrapped = LoggingChecker()
+
+        def match_rule(self, normalized_text: str) -> object:
+            return self._wrapped.match_rule(normalized_text)
+
+        def ast_handlers(
+            self,
+        ) -> Mapping[type[ast.AST], Callable[[ast.AST, FileContext], Iterable[Site]]]:
+            handlers = self._wrapped.ast_handlers()
+
+            def wrap(
+                handler: Callable[[ast.AST, FileContext], Iterable[Site]],
+            ) -> Callable[[ast.AST, FileContext], Iterable[Site]]:
+                def wrapped(node: ast.AST, ctx: FileContext) -> Iterable[Site]:
+                    if ctx.path == "src/failhead.py":
+                        raise RuntimeError("head-only logging fault")
+                    return handler(node, ctx)
+
+                return wrapped
+
+            return {node_type: wrap(handler) for node_type, handler in handlers.items()}
+
+        def manifest_sites(self, files: Mapping[str, bytes]) -> tuple[()]:
+            return ()
+
+    checkers = dict(registry())
+    checkers["logging"] = HeadFaultLogging()  # type: ignore[assignment]
+
+    # Default run uses the deferred head/base split.
+    deferred_code, deferred_renderer = _with_history(
+        HeadFaultGit(), fail_on="none", history=HistoryDouble(), checkers=checkers
+    )
+
+    def eager_read_base(*args: object, **kwargs: object) -> object:
+        kwargs["defer_analysis"] = False
+        return real_read_base(*args, **kwargs)  # type: ignore[arg-type]
+
+    with monkeypatch.context() as patch:
+        patch.setattr("conventiondrift.pipeline.runner.read_base", eager_read_base)
+        eager_code, eager_renderer = _with_history(
+            HeadFaultGit(), fail_on="none", history=HistoryDouble(), checkers=checkers
+        )
+
+    assert eager_code == deferred_code == 3
+    assert eager_renderer.result is not None and deferred_renderer.result is not None
+    eager_result = eager_renderer.result
+    deferred_result = deferred_renderer.result
+    assert [e.component for e in eager_result.internal_errors] == ["checker:logging"]
+    assert [e.component for e in deferred_result.internal_errors] == ["checker:logging"]
+    eager_row = next(r for r in eager_result.rule_results if r.base_rule is not None)
+    deferred_row = next(r for r in deferred_result.rule_results if r.base_rule is not None)
+    assert eager_row.base is not None and deferred_row.base is not None
+    assert eager_row.base.verdict is Verdict.STALE
+    assert deferred_row.base.verdict is Verdict.STALE
+    assert len(list(eager_row.base.sites)) == 5
+    assert list(deferred_row.base.sites) == list(eager_row.base.sites)
+    assert eager_row.case == deferred_row.case == "fixed"
+    assert (eager_result.counts.rules_changed, deferred_result.counts.rules_changed) == (1, 1)
 
 
 def test_a_failed_checker_is_reported_and_gates_under_a_gating_mode() -> None:

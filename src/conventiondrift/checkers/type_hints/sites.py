@@ -7,7 +7,6 @@ Lambdas can't be annotated and are not sites. Test and script files count like a
 """
 
 import ast
-from collections.abc import Iterator
 from typing import Final
 
 from conventiondrift.model import FileContext, Site
@@ -20,18 +19,33 @@ IGNORED_FIRST: Final = frozenset({"self", "cls"})
 
 def is_annotated(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """Whether the function has a return annotation or an annotation on a counted parameter."""
+    if node.returns is not None:
+        return True
     args = node.args
-    positional = [*args.posonlyargs, *args.args]
-    if positional and positional[0].arg in IGNORED_FIRST:
-        positional = positional[1:]
-    params = [*positional, *args.kwonlyargs, args.vararg, args.kwarg]
-    return node.returns is not None or any(
-        param is not None and param.annotation is not None for param in params
-    )
+    posonly = args.posonlyargs
+    pos = args.args
+    if posonly:
+        start = 1 if posonly[0].arg in IGNORED_FIRST else 0
+        for index in range(start, len(posonly)):
+            if posonly[index].annotation is not None:
+                return True
+        start = 0
+    else:
+        start = 1 if pos and pos[0].arg in IGNORED_FIRST else 0
+    for index in range(start, len(pos)):
+        if pos[index].annotation is not None:
+            return True
+    for param in args.kwonlyargs:
+        if param.annotation is not None:
+            return True
+    if args.vararg is not None and args.vararg.annotation is not None:
+        return True
+    return args.kwarg is not None and args.kwarg.annotation is not None
 
 
-def type_hint_sites(node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+def type_hint_sites(node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
     """Handler for ``def`` and ``async def``; any other node gives no site."""
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
         option = "annotated" if is_annotated(node) else "unannotated"
-        yield Site(ctx.path, node.lineno, node.col_offset, option)
+        return (Site(ctx.path, node.lineno, node.col_offset, option),)
+    return ()

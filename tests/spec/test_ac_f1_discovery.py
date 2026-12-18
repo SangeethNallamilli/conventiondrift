@@ -24,6 +24,7 @@ from typing import Any
 
 from conventiondrift import action
 from conventiondrift_testkit.fake_gh import FakeGitHub
+from conventiondrift_testkit.report_sites import decode_sites
 from fixtures.gitrepo import GitRepo
 from unit import action_support
 
@@ -150,10 +151,11 @@ def test_ac_f1_2_subfolder_scope_counts_6(tmp_path: Path) -> None:
     assert len(rules) == 1, f"AC-F1.2: exactly one http-client rule, got {len(rules)}"
     side = rules[0]["head"]
     assert side["overall"]["relevant"] == 6, "AC-F1.2: relevant-site count is 6"
-    assert len(side["sites"]) == 6, "AC-F1.2: all 6 counted sites are listed"
-    for site in side["sites"]:
-        assert site["file"].startswith("services/billing/"), (
-            f"AC-F1.2: counted site outside the scope: {site['file']}"
+    rows = decode_sites(side["sites"])
+    assert len(rows) == 6, "AC-F1.2: all 6 counted sites are listed"
+    for row in rows:
+        assert row[1].startswith("services/billing/"), (
+            f"AC-F1.2: counted site outside the scope: {row[1]}"
         )
 
 
@@ -170,7 +172,7 @@ def test_ac_f1_3_root_scope_counts_7(tmp_path: Path) -> None:
     assert len(rules) == 1, f"AC-F1.3: exactly one http-client rule, got {len(rules)}"
     side = rules[0]["head"]
     assert side["overall"]["relevant"] == 7, "AC-F1.3: the root rule counts 7 sites repo-wide"
-    assert len(side["sites"]) == 7, "AC-F1.3: all 7 sites are listed"
+    assert len(decode_sites(side["sites"])) == 7, "AC-F1.3: all 7 sites are listed"
 
 
 # --- AC-F1.4: no instruction file -> success, summary says so, no comment ------------------------

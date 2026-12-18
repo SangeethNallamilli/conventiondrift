@@ -55,7 +55,9 @@ def _runs(profile: str, head_ref: str, tmp_root: Path) -> tuple[dict, list[bench
     assert manifest["composition_errors"] == [], manifest["composition_errors"]
     runs = []
     for n in range(benchlib.RUNS):
-        run = benchlib.run_check(repo, head_ref, tmp_root / f"out-{profile}-{head_ref}", n)
+        run = benchlib.run_check(
+            repo, head_ref, tmp_root / f"out-{profile}-{head_ref}", n, load_report=False
+        )
         runs.append(run)
     benchlib.write_results(profile, head_ref, manifest, runs)
     _CACHE[key] = (manifest, runs)

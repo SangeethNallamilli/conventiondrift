@@ -16,7 +16,6 @@ the direct body of the node they are given; the shared walk visits every class.
 """
 
 import ast
-from collections.abc import Iterator
 from typing import Final
 
 from conventiondrift.model import FileContext, Site
@@ -37,23 +36,26 @@ def _base_name(base: ast.expr) -> str | None:
     return None
 
 
-def _tests(body: list[ast.stmt], ctx: FileContext) -> Iterator[Site]:
+def _tests(body: list[ast.stmt], ctx: FileContext) -> tuple[Site, ...]:
     """A ``pytest`` site for each ``test_*`` function directly in ``body``."""
-    for stmt in body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if stmt.name.startswith("test_"):
-                yield Site(ctx.path, stmt.lineno, stmt.col_offset, "pytest")
+    return tuple(
+        Site(ctx.path, stmt.lineno, stmt.col_offset, "pytest")
+        for stmt in body
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and stmt.name.startswith("test_")
+    )
 
 
-def framework_sites(node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+def framework_sites(node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
     """Handler for the module and for each class; any other node gives no site."""
     if not ctx.is_test_file:
-        return
+        return ()
     if isinstance(node, ast.Module):
-        yield from _tests(node.body, ctx)
-    elif isinstance(node, ast.ClassDef):
+        return _tests(node.body, ctx)
+    if isinstance(node, ast.ClassDef):
         bases = [_base_name(base) for base in node.bases]
         if TESTCASE_NAMES.intersection(bases):
-            yield Site(ctx.path, node.lineno, node.col_offset, "unittest")
-        elif node.name.startswith("Test") and all(name == "object" for name in bases):
-            yield from _tests(node.body, ctx)
+            return (Site(ctx.path, node.lineno, node.col_offset, "unittest"),)
+        if node.name.startswith("Test") and all(name == "object" for name in bases):
+            return _tests(node.body, ctx)
+    return ()
