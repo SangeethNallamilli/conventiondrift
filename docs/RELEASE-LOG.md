@@ -75,7 +75,7 @@ All four repositories were created public with GitHub defaults and an auto-initi
 ### QA soak handoff (Q-7 / AC-F4.2)
 
 - **Release-candidate commit:** `629fbc5a2d61a2d32b45932174ab7ead1e43f19b` (latest promoted `main`, PR #243 merge commit, merged 2026-12-17T17:08:34Z).
-- **Official release-candidate tag:** not created. `.github/workflows/release.yml` requires a protected final `vX.Y.Z` tag on `main` matching `__version__`; the package is still `0.1.0.dev0`, so no valid tag exists and no tag was pushed.
+- **Official release-candidate tag:** not created. `.github/workflows/release.yml` requires a protected final `vX.Y.Z` tag on `main` matching `__version__`; no tag was pushed. The version and changelog bump to `0.1.0` is prepared in a PR into `release/develop` on 2026-12-18 and must still merge and reach `main` before the release-time tag.
 - **`qa-history` repository created_at (UTC):** `2026-12-17T16:50:13Z` (repository creation time; distinct from the handoff time below).
 - **Soak handoff timestamp (UTC):** `2026-12-17T17:10:52Z` (recorded after the release-candidate commit merged at 2026-12-17T17:08:34Z).
 - **Earliest release-gate date:** `2026-12-27` (at least 10 calendar days after the handoff on 2026-12-17; exactly 10×24 h after handoff is `2026-12-27T17:10:52Z`). This assumes QA records the first F4.2 run at the handoff/RC commit on 2026-12-17; if the first QA run lands later, the earliest gate date moves with that run.
@@ -91,16 +91,16 @@ Verified read-only on both `SangeethNallamilli/qa-fresh` and `conventiondrift-fo
 - Actions defaults unchanged (enabled, allowed actions `all`, SHA-pinning not required); `main` has the README-only initial commit and no workflows directory.
 - `conventiondrift-forks/qa-fresh` has GitHub's default fork setting `has_issues=false`; no setting was changed. No secrets, variables, workflows, egress workflow, or extra repository settings were added. QA owns the README-only AC-F10.2 run.
 
-### Release-tag blockers (recorded, not bypassed)
+### Release-tag setup and status (updated 2026-12-18)
 
-`RELEASING.md` and `.github/workflows/release.yml` require all of the following before a valid `vX.Y.Z` tag can be pushed:
+The release-tag requirements from `RELEASING.md` and `.github/workflows/release.yml`, with current status:
 
-1. `src/conventiondrift/__init__.py` is bumped to a final version (currently `0.1.0.dev0`); `verify` accepts only final `vX.Y.Z` and `scripts/ci/build_release.py check-tag` requires `v<version>`.
-2. A tag ruleset protecting `refs/tags/v*` (block updates/deletions, restrict tag creation to release managers); repository rulesets currently only cover branches (`main-merge-only`, `release-develop-squash-only`), and `github.ref_protected` must be true.
-3. A `release` environment with required reviewers and deployment tag policy `v*.*.*`; repository environments currently contain only `copilot`.
+1. `src/conventiondrift/__init__.py` is bumped to the final version `0.1.0`, with `CHANGELOG.md` updated, in a PR into `release/develop` on 2026-12-18 (still to merge and promote to `main`); `verify` accepts only final `vX.Y.Z` and `scripts/ci/build_release.py check-tag` requires `v<version>`.
+2. A tag ruleset protecting `refs/tags/v*` (block updates/deletions, restrict tag creation to release managers): active `release-tags-protected` ruleset id `29879409` covers `refs/tags/v*` with creation, update and deletion rules; repository-admin role bypass (`actor_id: 5`, `bypass_mode: always`) lets release managers bypass it, and `github.ref_protected` must still be true at tag-push time. Existing branch rulesets `main-merge-only` (id `28142725`) and `release-develop-squash-only` (id `27675422`) are unchanged.
+3. A `release` environment with required reviewers and deployment tag policy `v*.*.*`: created with id `31252041654`, required reviewer `SangeethNallamilli` (user id `355671903`, `prevent_self_review: false`), custom tag deployment policy `v*.*.*` (id `71519920`), `can_admins_bypass: true`, and zero secrets or variables; the existing `copilot` environment is unchanged.
 4. For PyPI publication later (not part of this provisioning): the PyPI trusted publisher for `conventiondrift` (`owner SangeethNallamilli`, repository `conventiondrift`, workflow `release.yml`, environment `release`).
 
-No version bump, tag push, release publish, or live sandbox workflow dispatch was performed.
+No tag push, release publish, or live sandbox workflow dispatch was performed. The release-time tag, provenance/attestation checks, PyPI trusted publisher and publication remain manual release-gate work.
 
 ### Minimal-shape assumptions and deviations
 
