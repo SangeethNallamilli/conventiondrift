@@ -24,6 +24,7 @@ import pytest
 
 from conventiondrift import action
 from conventiondrift_testkit.fake_gh import FakeGitHub
+from conventiondrift_testkit.report_sites import decode_sites
 from fixtures import builders as fx
 from fixtures.gitrepo import GitRepo
 from spec import output_support as out
@@ -183,9 +184,9 @@ def test_ac_f9_2_paths_input(tmp_path: Path) -> None:
     assert set(head) == {"docs/RULES.md:1"}, "only the named file is analysed at the head"
     rule = head["docs/RULES.md:1"]
     assert rule["head"]["verdict"] == "Stale"
-    sites = rule["head"]["sites"]
+    sites = decode_sites(rule["head"]["sites"])
     assert len(sites) == 10
-    assert {site["file"] for site in sites} == {"src/app.py"}, "code outside docs/ is checked"
+    assert {row[1] for row in sites} == {"src/app.py"}, "code outside docs/ is checked"
     # The wiring, not just the helper: AGENTS.md still exists at the head, but the
     # narrowed scope means the head policy stopped analysing it.
     assert out.rules(report)["AGENTS.md:1"]["case"] == "excluded"
@@ -239,7 +240,7 @@ def test_ac_f9_3_exclude_input(tmp_path: Path) -> None:
         {"comment": "false", "sarif": "false"},
     )
     assert code == 0, summary
-    sites = {site["file"] for site in out.rules(report)["AGENTS.md:1"]["head"]["sites"]}
+    sites = {row[1] for row in decode_sites(out.rules(report)["AGENTS.md:1"]["head"]["sites"])}
     assert sites == {"src/app.py", "legacy/old.py"}
     assert {"vendor/lib.py", "gen/old.py", "node_modules/pkg/mod.py"}.isdisjoint(sites)
 
@@ -250,7 +251,7 @@ def test_ac_f9_3_exclude_input(tmp_path: Path) -> None:
         {"comment": "false", "sarif": "false", "exclude": "legacy/**"},
     )
     assert code == 0, summary
-    sites = {site["file"] for site in out.rules(report)["AGENTS.md:1"]["head"]["sites"]}
+    sites = {row[1] for row in decode_sites(out.rules(report)["AGENTS.md:1"]["head"]["sites"])}
     assert "legacy/old.py" not in sites, "the exclude input drops legacy/"
     assert "vendor/lib.py" in sites, "the input replaces the default excludes"
     assert "gen/old.py" not in sites, "a config exclude is added to the input"
@@ -443,7 +444,7 @@ def test_ac_f9_7_action_config_input_selects_file(tmp_path: Path) -> None:
             {"comment": "false", "sarif": "false", **inputs},
         )
         assert code == 0, summary
-        return {site["file"] for site in out.rules(report)["AGENTS.md:1"]["head"]["sites"]}
+        return {row[1] for row in decode_sites(out.rules(report)["AGENTS.md:1"]["head"]["sites"])}
 
     chosen = analysed({"config": "ci/cd.yml"}, "chosen")
     assert "legacy/old.py" not in chosen, "the config input file's exclude applies"

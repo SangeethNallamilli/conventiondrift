@@ -51,11 +51,13 @@ from conventiondrift.render.jsonreport import (
     EXPERIMENTAL_CHECKERS,
     REPORT_SCHEMA,
     dump_json,
+    dump_report_json,
     percent,
     render_json,
     report_object,
     write_report_json,
 )
+from conventiondrift_testkit.report_sites import decode_sites, site_count
 
 TOP_KEYS = {
     "schema",
@@ -122,17 +124,17 @@ def test_hostile_samples_cover_every_escaper_category() -> None:
 def test_top_level_keys_schema_version_and_shas() -> None:
     report = _report([item()])
     assert set(report) == TOP_KEYS
-    assert report["schema"] == REPORT_SCHEMA
+    assert report["schema"] == REPORT_SCHEMA == "conventiondrift-report/3"
     assert report["tool_version"] == installed_version()
     assert (report["mode"], report["base"], report["head"]) == ("compare", SHA, HEAD_SHA)
 
 
-def test_output_style_is_sorted_two_space_lf_ascii_with_one_final_newline() -> None:
+def test_output_style_is_sorted_compact_lf_ascii_with_one_final_newline() -> None:
     text = render_json(result([item()]))
     assert text.endswith("}\n") and not text.endswith("\n\n")
     assert "\r" not in text and text.isascii()
-    assert text == json.dumps(json.loads(text), sort_keys=True, indent=2) + "\n"
-    assert all(line == line.rstrip() for line in text.split("\n"))
+    assert text.count("\n") == 1, "schema v3 is compact: only the final newline remains"
+    assert text == json.dumps(json.loads(text), sort_keys=True, separators=(",", ":")) + "\n"
 
 
 def test_keys_are_sorted_at_every_level() -> None:
@@ -374,27 +376,23 @@ def test_sides_have_sites_counts_and_recent() -> None:
     entry = _report([item(head=head)])["rules"][0]
     assert set(entry["head"]) == SIDE_KEYS
     assert entry["head"]["verdict"] == "Stale"
-    assert entry["head"]["sites"] == [
-        {
-            "file": "src/a.py",
-            "line": 1,
-            "col": 0,
-            "option": "httpx",
-            "follows": False,
-            "recent": False,
-        },
-        {
-            "file": "src/a.py",
-            "line": 2,
-            "col": 4,
-            "option": "requests",
-            "follows": True,
-            "recent": False,
-        },
+    # I-9 v3 columnar sites decode to the same semantic rows as v1/v2.
+    raw_sites = entry["head"]["sites"]
+    assert raw_sites == {
+        "cols": [0, 4],
+        "flags": [0, 1],
+        "lines": [1, 2],
+        "option_ids": [0, 1],
+        "option_names": ["httpx", "requests"],
+        "paths": [["src/a.py", 2]],
+    }
+    assert decode_sites(raw_sites) == [
+        [0, "src/a.py", False, 1, "httpx", False],
+        [4, "src/a.py", True, 2, "requests", False],
     ]
     overall = entry["head"]["overall"]
     assert set(overall) == COUNT_KEYS
-    assert len(entry["head"]["sites"]) == overall["following"] + overall["contradicting"]
+    assert site_count(raw_sites) == overall["following"] + overall["contradicting"]
     assert overall == {"following": 1, "contradicting": 1, "relevant": 2, "percent": 50.0}
     assert entry["head"]["recent"] == {
         "following": 1,
@@ -406,6 +404,34 @@ def test_sides_have_sites_counts_and_recent() -> None:
     assert entry["base"]["verdict"] == "Holds"
     assert entry["base"]["recent"] is None
     assert entry["base"]["recent_unavailable_reason"] == "no history"
+
+
+def test_v3_columnar_sites_preserve_flags_files_and_option_table_order() -> None:
+    from conventiondrift.model import Site, SiteResult, TrustedSiteResults
+
+    rows = TrustedSiteResults(
+        [
+            SiteResult(Site("a.py", 1, 0, "requests"), follows=False, recent=False),
+            SiteResult(Site("a.py", 2, 4, "httpx"), follows=True, recent=False),
+            SiteResult(Site("a.py", 3, 0, "requests"), follows=False, recent=True),
+            SiteResult(Site("b.py", 1, 2, "httpx"), follows=True, recent=True),
+        ]
+    )
+    raw = _report([item(head=side(1, 4, sites=rows))])["rules"][0]["head"]["sites"]
+    assert raw == {
+        "cols": [0, 4, 0, 2],
+        "flags": [0, 1, 2, 3],
+        "lines": [1, 2, 3, 1],
+        "option_ids": [0, 1, 0, 1],
+        "option_names": ["requests", "httpx"],
+        "paths": [["a.py", 3], ["b.py", 1]],
+    }
+    assert decode_sites(raw) == [
+        [0, "a.py", False, 1, "requests", False],
+        [4, "a.py", True, 2, "httpx", False],
+        [0, "a.py", False, 3, "requests", True],
+        [2, "b.py", True, 1, "httpx", True],
+    ]
 
 
 @pytest.mark.parametrize("verdict", list(Verdict))
@@ -500,7 +526,9 @@ def test_hostile_text_is_lossless_ascii_json_with_no_raw_invisible_character() -
     assert entry["file"] == hostile_rule.file
     assert entry["suggestion"]["new_text"] == HOSTILE_TEXT
     assert entry["suggestion"]["alternatives"][0]["option"] == HOSTILE_TEXT
-    assert entry["head"]["sites"][0]["file"] == HOSTILE_TEXT
+    hostile_sites = entry["head"]["sites"]
+    assert decode_sites(hostile_sites)[0][1] == HOSTILE_TEXT
+    assert hostile_sites["paths"] == [[HOSTILE_TEXT, 1]]
     assert report["policy"]["notes"] == [HOSTILE_TEXT]
     assert report["skipped_files"][0]["path"] == HOSTILE_TEXT
     assert report["instruction_files"] == [HOSTILE_TEXT]
@@ -550,7 +578,7 @@ def test_percent_is_null_without_relevant_sites() -> None:
 
 def test_report_object_and_render_json_agree() -> None:
     res = result([item()])
-    assert render_json(res) == dump_json(report_object(res))
+    assert render_json(res) == dump_report_json(report_object(res))
 
 
 def test_streamed_report_is_byte_identical_to_render_json() -> None:
@@ -648,7 +676,9 @@ def test_compact_site_rows_cross_chunk_boundaries_byte_identically() -> None:
 
 def test_streamed_report_chunks_large_site_lists_without_changing_bytes() -> None:
     """A site list larger than one chunk still streams the exact eager bytes."""
-    sites = tuple(site("src/a.py", index + 1, 0, "requests", follows=True) for index in range(8000))
+    sites = tuple(
+        site("src/a.py", index + 1, 0, "requests", follows=True) for index in range(60000)
+    )
     value = result([item(head=side(4000, 8000, sites=sites))])
     chunks: list[bytes] = []
     write_report_json(value, chunks.append)

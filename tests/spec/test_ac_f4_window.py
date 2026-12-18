@@ -22,6 +22,7 @@ import pytest
 
 from conventiondrift import action
 from conventiondrift_testkit.fake_gh import FakeGitHub
+from conventiondrift_testkit.report_sites import decode_sites
 from fixtures import builders as fx
 from fixtures.gitrepo import GitRepo, line_dates_first_parent
 from unit import action_support
@@ -115,8 +116,8 @@ def _rule(report: dict[str, Any], rule_id: str = RULE_ID) -> dict[str, Any]:
     return matches[0]
 
 
-def _sites(rule: dict[str, Any]) -> dict[tuple[str, int], dict[str, Any]]:
-    return {(site["file"], site["line"]): site for site in rule["head"]["sites"]}
+def _sites(rule: dict[str, Any]) -> dict[tuple[str, int], list[Any]]:
+    return {(row[1], row[3]): row for row in decode_sites(rule["head"]["sites"])}
 
 
 # --- AC-F4.1 ---------------------------------------------------------------------------------
@@ -247,9 +248,9 @@ def test_ac_f4_15_future_dated_commit_not_recent(tmp_path: Path) -> None:
     forged = fixture.facts["not_recent"]["src/feature.py"][: fixture.facts["forged_sites"]]
     assert len(forged) == 3
     for line in forged:
-        assert sites[("src/feature.py", line)]["recent"] is False
+        assert sites[("src/feature.py", line)][5] is False
     for line in fixture.facts["recent"]["src/feature.py"]:
-        assert sites[("src/feature.py", line)]["recent"] is True
+        assert sites[("src/feature.py", line)][5] is True
 
 
 def test_ac_f4_15_1971_head_anchor(tmp_path: Path) -> None:
@@ -298,18 +299,18 @@ def test_ac_f4_15_out_of_order_dates_first_parent(tmp_path: Path, variant: str) 
         assert fixture.repo.commit_date(chain[1]) < fixture.repo.commit_date(chain[2])
 
     observed_recent = {
-        site["line"]
+        row[3]
         for rule in report["rules"]
-        for site in rule["head"]["sites"]
-        if site["file"] == "src/feature.py" and site["recent"]
+        for row in decode_sites(rule["head"]["sites"])
+        if row[1] == "src/feature.py" and row[5]
     }
     assert observed_recent == set(fixture.facts["recent"].get("src/feature.py", [])), variant
 
     oracle = line_dates_first_parent(fixture.repo, fixture.pr.head)
     assert oracle, "the oracle must date the fixture files"
     for rule in report["rules"]:
-        for site in rule["head"]["sites"]:
-            dates = oracle.get(site["file"])
-            assert dates is not None, site["file"]
-            date = dates[site["line"] - 1]
-            assert site["recent"] is (start <= date <= end), (site["file"], site["line"])
+        for row in decode_sites(rule["head"]["sites"]):
+            dates = oracle.get(row[1])
+            assert dates is not None, row[1]
+            date = dates[row[3] - 1]
+            assert row[5] is (start <= date <= end), (row[1], row[3])

@@ -468,11 +468,11 @@ def test_artifact_stream_replaces_the_report_only_after_the_last_chunk(tmp_path:
 
     def write(chunk_to_sink: Callable[[bytes], None]) -> None:
         chunk_to_sink(b'{"schema":')
-        chunk_to_sink(b' "conventiondrift-report/1"}\n')
+        chunk_to_sink(b' "conventiondrift-report/3"}\n')
 
     path = sink.artifact_stream(name="report.json", write=write)
     assert path == report
-    assert report.read_bytes() == b'{"schema": "conventiondrift-report/1"}\n'
+    assert report.read_bytes() == b'{"schema": "conventiondrift-report/3"}\n'
     assert [entry.name for entry in directory.iterdir()] == ["report.json"]
 
 

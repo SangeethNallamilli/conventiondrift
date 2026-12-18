@@ -27,6 +27,7 @@ from conventiondrift import action
 from conventiondrift.checkers import REGISTRY
 from conventiondrift.checkers.money.sites import MONEY_WORDS
 from conventiondrift_testkit.fake_gh import FakeGitHub
+from conventiondrift_testkit.report_sites import decode_sites, site_count
 from fixtures.gitrepo import GitRepo
 from unit import action_support
 
@@ -160,7 +161,7 @@ def _counts(rule: dict[str, Any]) -> tuple[int, int, int, int]:
         side["overall"]["following"],
         side["overall"]["contradicting"],
         side["overall"]["relevant"],
-        len(side["sites"]),
+        site_count(side["sites"]),
     )
 
 
@@ -348,7 +349,7 @@ def test_ac_f3_5_money_counts_3_and_1_and_runs_the_full_list(tmp_path: Path) -> 
     assert (following, contradicting) == (3, 1), (
         "AC-F3.5: following = 3 (total_cents, amount, cost), contradicting = 1 (price)"
     )
-    site_lines = {site["line"] for site in rule["head"]["sites"]}
+    site_lines = {row[3] for row in decode_sites(rule["head"]["sites"])}
     assert 6 not in site_lines, "AC-F3.5: name = 1.5 is not a site"
     assert site_lines == {2, 3, 4, 5}
 
@@ -469,12 +470,11 @@ def test_ac_f3_9_package_manager_evidence(tmp_path: Path) -> None:
     assert following == 0 and contradicting >= 1, (
         "AC-F3.9: nothing follows a Poetry rule in a uv repo"
     )
-    assert "uv.lock" in {site["file"] for site in uv_rule["head"]["sites"]}, (
+    uv_rows = decode_sites(uv_rule["head"]["sites"])
+    assert "uv.lock" in {row[1] for row in uv_rows}, (
         "AC-F3.9: the JSON names uv.lock as a contradicting site"
     )
-    assert not any(
-        site["follows"] for site in uv_rule["head"]["sites"] if site["file"] == "uv.lock"
-    )
+    assert not any(row[2] for row in uv_rows if row[1] == "uv.lock")
 
     managers = {
         "pip": ({"requirements.txt": "requests\n"}, "Use pip for dependencies."),
@@ -501,9 +501,10 @@ def test_ac_f3_9_package_manager_evidence(tmp_path: Path) -> None:
             "uv": "uv.lock",
             "pdm": "pdm.lock",
         }[manager]
-        assert any(
-            site["file"] == lockfile and site["follows"] for site in rule["head"]["sites"]
-        ), f"AC-F3.9: the lockfile {lockfile} itself is a following site"
+        rows = decode_sites(rule["head"]["sites"])
+        assert any(row[1] == lockfile and row[2] for row in rows), (
+            f"AC-F3.9: the lockfile {lockfile} itself is a following site"
+        )
 
 
 # --- AC-F3.10: checkers never run repository code -----------------------------------------------
@@ -577,7 +578,7 @@ def test_ac_f3_11_default_excludes_count_only_src(tmp_path: Path) -> None:
     following, contradicting, relevant, _sites = _counts(rule)
     assert relevant == 6, "AC-F3.11: only the six logger calls in src/app.py are relevant"
     assert (following, contradicting) == (6, 0), "AC-F3.11: adherence is 100%"
-    assert {site["file"] for site in rule["head"]["sites"]} == {"src/app.py"}
+    assert {row[1] for row in decode_sites(rule["head"]["sites"])} == {"src/app.py"}
 
 
 # --- AC-F3.12: script and test contexts are not sites ------------------------------------------
@@ -606,7 +607,7 @@ def test_ac_f3_12_script_contexts_are_not_sites(tmp_path: Path) -> None:
     _following, contradicting, relevant, _sites = _counts(rule)
     assert relevant == 5, "AC-F3.12: relevant sites = 5"
     assert contradicting == 0, "AC-F3.12: no print() in a script or test context is a site"
-    assert {site["file"] for site in rule["head"]["sites"]} == {"src/lib.py"}
+    assert {row[1] for row in decode_sites(rule["head"]["sites"])} == {"src/lib.py"}
 
 
 # --- AC-F3.13 / AC-E.14: a file that does not parse is reported, not fatal ---------------------
@@ -633,9 +634,10 @@ def test_ac_f3_13_syntax_error_file_is_skipped_and_reported(tmp_path: Path) -> N
             {"path": "src/broken.py", "reason": "syntax error"}
         ], f"AC-F3.13: exactly one entry for the broken file under {fail_on}"
         rule = _only_rule(doc, "logging")
-        files_seen = {site["file"] for site in rule["head"]["sites"]}
+        rows = decode_sites(rule["head"]["sites"])
+        files_seen = {row[1] for row in rows}
         assert files_seen == {"src/good.py"}, "AC-F3.13: the other files are analyzed"
-        assert len(rule["head"]["sites"]) == 5, "AC-F3.13: all five sites of the valid file"
+        assert len(rows) == 5, "AC-F3.13: all five sites of the valid file"
 
 
 # --- AC-F3.14: the money checker's two summary branches ----------------------------------------
@@ -687,7 +689,7 @@ def test_ac_f3_14_money_summary_branches(tmp_path: Path) -> None:
     )
     off_rules = off_report.get("rules", [])
     assert len(off_rules) == 1, "AC-F3.14: the rule is still listed"
-    assert not off_rules[0]["head"]["sites"], "AC-F3.14: the rule was not evaluated"
+    assert not decode_sites(off_rules[0]["head"]["sites"]), "AC-F3.14: the rule was not evaluated"
 
     on_code, on_summary, on_stdout, on_report = _action_money(tmp_path / "on", enabled=True)
     assert on_code == 0, "AC-F3.14: the enabled run succeeds"
