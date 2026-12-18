@@ -21,12 +21,11 @@
   local numbers are noisy; before/after pairs were taken on the same host and the latest
   retune run is labelled with its load average (~14).
 - Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-24.04), seed
-  `20261112`, evidence supplied by the DevOps Engineer. Hosted timing and stage gates are
-  green on the schema v3 PR #263 code head `069c5d0f` (run `50251749932`, base `22c43059`):
-  all 12 timing/stage/near-cap tests passed, including B10k report 1.131-1.211 s and E12
-  wall 16.54-16.893 s. Overall bench status is still **not fully green** only because the
-  AC-N2.3 regression gates found 0 usable successful main runs (needs 5); the main baseline
-  is pending promotion. Earlier Slice 1 (`689f479f`/`a3961868`) and Slice 2A
+  `20261112`, evidence supplied by the DevOps Engineer. Hosted performance gates are
+  **green**: PR #263 exact head `0412be83` (merged as `355bb32d`; promoted to main
+  `7438fa76`) passed all 14 bench tests on rerun `50257807816` attempt 2 (14 passed first
+  time, 0 rerun, 0 skipped), including the AC-N2.3 regression gates against the five-run
+  main baseline. Earlier Slice 1 (`689f479f`/`a3961868`) and Slice 2A
   (`9d016bad`/`4e362db4`) hosted runs failed B10k `report` and E12 `base-analyze`/`report`
   as listed below; the pure-Python analysis floor, earlier `bd1f071` evidence and native
   walker path are documented below.
@@ -130,12 +129,25 @@
     (runs 1.159 / 1.158 / 1.185 / 1.122 / 1.133 s, under 3.75 s); 8,859,062 site rows.
   - **B500 `bench-pr` passed:** wall median 0.89 s (under 15 s), `report` median 0.046 s
     (runs 0.046-0.047 s); 445,206 site rows.
-  - **Only failures:** AC-N2.3 regression gates `b10k` and `b500`, both because the
-    main-branch baseline still reports **0 usable successful main runs (needs 5)**. This is
-    missing baseline history, not a timing failure; T-034/CON-59 remains not fully
-    hosted-green until promotion and five successful main schedule/dispatch runs populate
-    the baseline and a bench run passes those gates. No budget, tolerance or hard limit
-    changed.
+  - **Baseline gate on the first run (fixed):** run `50257807816` attempt 1 (and the
+    earlier exact-head runs at `069c5d0f` and `2d9e0538`) failed only the two AC-N2.3
+    regression gates because the main-branch baseline had **0 usable successful main runs
+    (needs 5)**. This was missing baseline history, not a timing failure.
+  - **Main promotion and five-run baseline:** `release/develop` was promoted to `main` as
+    merge commit `7438fa76` on 2026-12-18 (promotion PR #266; main push CI run `50263916069`
+    green). Five successful main `workflow_dispatch` bench runs (`50263935190`,
+    `50263961799`, `50265245258`, `50267088770`, `50268394851`) recorded their artifacts.
+    `bench_baseline.py resolve` reports `status: ready`: main b10k medians
+    `[10.035, 15.351, 12.119, 14.873, 15.271]` s and b500 medians
+    `[0.771, 1.302, 0.906, 1.261, 1.342]` s.
+  - **Rerun with ready baseline - all 14 tests passed:** run `50257807816` attempt 2 at
+    exact head `0412be83` (event `pull_request`) completed **14 passed first time, 0 rerun,
+    0 skipped** in 403.31 s. B10k wall 10.930-11.051 s (median 10.994 s), `report`
+    0.732-0.761 s (median 0.737 s); AC-E.12 wall 15.375-15.426 s (median 15.393 s),
+    `base-analyze` 1.487-1.517 s (median 1.504 s), `report` 0.776-0.797 s (median
+    0.788 s); B500 wall 0.869-0.885 s (median 0.875 s), `report` 0.049-0.051 s (median
+    0.049 s). All timing, stage, near-cap and AC-N2.3 regression gates passed; T-034/CON-59
+    hosted budgets are green with no budget, tolerance or hard limit changed.
 
 ## Hosted baseline before tuning (base `c82938f`)
 
