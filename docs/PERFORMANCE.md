@@ -21,16 +21,15 @@
   local numbers are noisy; before/after pairs were taken on the same host and the latest
   retune run is labelled with its load average (~14).
 - Hosted runner: GitHub `ubuntu-latest` jobs (job logs report image ubuntu-24.04), seed
-  `20261112`, evidence supplied by the DevOps Engineer. Hosted confirmation is **not green**:
-  B10k and E.12 failures on the recorded heads are listed below. This record covers the Slice 1
-  baseline on PR #231's exact head `689f479f` (merged as `a3961868`) and the Slice 2A
-  native-report baseline on PR #255's exact head `9d016bad` (merged as `4e362db4`). On both,
-  B500 passed, B10k and E.12 walls passed but B10k `report` and E.12 `base-analyze`/`report`
-  failed, and both AC-N2.3 baseline gates failed only because there were 0 usable successful
-  main runs (needs 5). Slice 2A native report baseline landed, T-034/CON-59 remains
-  **not hosted-green**, and remaining Slice 2 work continues; newer bench runs do not change
-  that status. The pure-Python analysis floor, earlier `bd1f071` evidence and native walker
-  path are documented below.
+  `20261112`, evidence supplied by the DevOps Engineer. Hosted timing and stage gates are
+  green on the schema v3 PR #263 code head `069c5d0f` (run `50251749932`, base `22c43059`):
+  all 12 timing/stage/near-cap tests passed, including B10k report 1.131-1.211 s and E12
+  wall 16.54-16.893 s. Overall bench status is still **not fully green** only because the
+  AC-N2.3 regression gates found 0 usable successful main runs (needs 5); the main baseline
+  is pending promotion. Earlier Slice 1 (`689f479f`/`a3961868`) and Slice 2A
+  (`9d016bad`/`4e362db4`) hosted runs failed B10k `report` and E12 `base-analyze`/`report`
+  as listed below; the pure-Python analysis floor, earlier `bd1f071` evidence and native
+  walker path are documented below.
 
 ## Hosted report write-floor format changes (schema v2 then v3)
 
@@ -120,13 +119,23 @@
   `tests/unit/test_render_native_report.py` and the spec suites decode v3 and cover columnar
   order, flags bits, option null/table order, path runs, hostile Unicode/lone surrogates,
   chunk boundaries, native/pure byte parity and the blocked-import fallback.
-- **Hosted status:** schema v3 has **not yet been hosted-benchmarked** on an exact CI head.
-  The unchanged `bench.yml` must run on the rebased PR head to confirm the 3.75 s report
-  tolerance and overall hosted results. Local v3 report stage is 0.579-0.599 s on B10k/E12
-  (versus 1.210-1.262 s local for v2, which hosted at 4.39-4.65 s), and report bytes fell to
-  about 99 MB; this is directional only, not hosted proof. All earlier hosted numbers above
-  remain v2/v1 evidence, and T-034/CON-59 is not hosted-green until a fresh exact-head hosted
-  run passes.
+- **Hosted status:** real hosted bench run `50251749932` on PR #263 code head
+  `069c5d0f7079a3aa55302dfe4c83aa87912691ee` (base `22c43059`; exact-head CI run
+  `50251749941` passed) completed with **12 passed, 0 rerun, 0 skipped, 2 failed**:
+  - **B10k `bench-pr` passed:** wall 11.951-12.186 s (median 12.037 s, under 60 s) and
+    `report` 1.131-1.211 s (runs 1.204 / 1.131 / 1.146 / 1.211 / 1.192 s; median 1.192 s,
+    under the unchanged 3.75 s tolerance); 8,858,980 site rows.
+  - **AC-E.12 `bench-pr-5000` passed:** wall 16.54-16.893 s (median 16.813 s, under 60 s),
+    `base-analyze` 1.507-1.599 s (median 1.512 s, under 6.25 s) and `report` median 1.158 s
+    (runs 1.159 / 1.158 / 1.185 / 1.122 / 1.133 s, under 3.75 s); 8,859,062 site rows.
+  - **B500 `bench-pr` passed:** wall median 0.89 s (under 15 s), `report` median 0.046 s
+    (runs 0.046-0.047 s); 445,206 site rows.
+  - **Only failures:** AC-N2.3 regression gates `b10k` and `b500`, both because the
+    main-branch baseline still reports **0 usable successful main runs (needs 5)**. This is
+    missing baseline history, not a timing failure; T-034/CON-59 remains not fully
+    hosted-green until promotion and five successful main schedule/dispatch runs populate
+    the baseline and a bench run passes those gates. No budget, tolerance or hard limit
+    changed.
 
 ## Hosted baseline before tuning (base `c82938f`)
 
