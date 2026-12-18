@@ -270,6 +270,21 @@ class FileOutcome:
     nodes: int
 
 
+WireSiteRow = tuple[int, int, str]
+"""One site row on the compact worker wire: (line, col, option); file comes from the file."""
+FileOutcomeWire = tuple[
+    str, SkipReason | None, int, tuple[tuple[str, tuple[WireSiteRow, ...]], ...]
+]
+"""A ``FileOutcome`` with primitive site rows instead of ``Site`` objects.
+
+``Site`` is a frozen slotted dataclass, so pickling millions of them from pool workers
+dominated C7 (about 35 MB and 3.2 s of parent unpickling on E.12). The wire keeps the
+exact same values in plain tuples; the parent rebuilds the ``Site`` objects once.
+"""
+
+NativeRaw = tuple[int, tuple[tuple[str, tuple[WireSiteRow, ...]] | None, ...]]
+
+
 def site_key(site: Site) -> tuple[str, int, int, str]:
     """The I-9 site order: (file, line, col, option)."""
     return (site.file, site.line, site.col, site.option)
@@ -402,46 +417,63 @@ class Walker:
         """Whether this walker may use the optional Slice 2B native parser."""
         return _native_parse is not None and self._native_mask is not None and not self.failed
 
-    def _native_walk_outcome(
-        self,
-        path: str,
-        raw: tuple[int, tuple[tuple[str, tuple[tuple[int, int, str], ...]] | None, ...]],
-    ) -> FileOutcome:
-        """Turn native ``(nodes, entries)`` into the exact ``FileOutcome`` shape."""
+    def _native_raw(self, job: FileJob) -> NativeRaw | None:
+        native = _native_parse
+        if self.native_parse_eligible and native is not None and self._native_mask is not None:
+            return cast(
+                NativeRaw | None,
+                native.analyze(job.data, job.is_test_file, job.is_script, self._native_mask),
+            )
+        return None
+
+    def _native_wire(self, path: str, raw: NativeRaw) -> FileOutcomeWire:
+        """Turn native ``(nodes, entries)`` into the compact primitive wire shape."""
         nodes, entries = raw
-        found: dict[str, set[Site]] = {cid: set() for cid in self._options}
-        for cid, entry in zip(_NATIVE_PARSE_IDS, entries, strict=True):
-            if entry is None:
+        by_id = dict(zip(_NATIVE_PARSE_IDS, entries, strict=True))
+        rows: list[tuple[str, tuple[WireSiteRow, ...]]] = []
+        for cid in sorted(self._options):
+            if cid in self.failed:
                 continue
-            target = found.get(cid)
-            if target is None:
-                continue
-            for line, col, option in entry[1]:
-                target.add(Site(path, line, col, option))
+            entry = by_id.get(cid)
+            site_rows = () if entry is None else tuple(sorted(set(entry[1])))
+            rows.append((cid, site_rows))
+        return (path, None, nodes, tuple(rows))
+
+    def _native_walk_outcome(self, path: str, raw: NativeRaw) -> FileOutcome:
+        """Turn native ``(nodes, entries)`` into the exact ``FileOutcome`` shape."""
+        _, skipped, nodes, wire_sites = self._native_wire(path, raw)
         sites = tuple(
-            (cid, tuple(sorted(found[cid], key=site_key)))
-            for cid in sorted(found)
-            if cid not in self.failed
+            (cid, tuple(Site(path, line, col, option) for line, col, option in rows))
+            for cid, rows in wire_sites
         )
-        return FileOutcome(path, None, sites, nodes)
+        return FileOutcome(path, skipped, sites, nodes)
 
     def walk(self, job: FileJob) -> FileOutcome:
         """Parse ``job`` once, walk it once, and gather each healthy checker's sites."""
         self._renew()
-        native = _native_parse
-        if self.native_parse_eligible and native is not None and self._native_mask is not None:
-            raw = native.analyze(job.data, job.is_test_file, job.is_script, self._native_mask)
-            if raw is not None:
-                return self._native_walk_outcome(
-                    job.path,
-                    cast(
-                        tuple[
-                            int,
-                            tuple[tuple[str, tuple[tuple[int, int, str], ...]] | None, ...],
-                        ],
-                        raw,
-                    ),
-                )
+        raw = self._native_raw(job)
+        if raw is not None:
+            return self._native_walk_outcome(job.path, raw)
+        return self._walk_python_file(job)
+
+    def walk_wire(self, job: FileJob) -> FileOutcomeWire:
+        """Like :meth:`walk`, but with primitive rows for the pool's compact transport."""
+        self._renew()
+        raw = self._native_raw(job)
+        if raw is not None:
+            return self._native_wire(job.path, raw)
+        outcome = self._walk_python_file(job)
+        return (
+            outcome.path,
+            outcome.skipped,
+            outcome.nodes,
+            tuple(
+                (cid, tuple((site.line, site.col, site.option) for site in sites))
+                for cid, sites in outcome.sites
+            ),
+        )
+
+    def _walk_python_file(self, job: FileJob) -> FileOutcome:
         try:
             tree = parse(job.data)
         except FileSkipped as skip:

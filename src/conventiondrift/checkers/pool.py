@@ -37,7 +37,9 @@ from conventiondrift.checkers.base import Checker
 from conventiondrift.checkers.walk import (
     FileJob,
     FileOutcome,
+    FileOutcomeWire,
     Walker,
+    WireSiteRow,
     collect,
     is_test_file,
     site_key,
@@ -78,6 +80,111 @@ def analyze_batch(checkers: tuple[Checker, ...], jobs: tuple[FileJob, ...]) -> B
             gc.enable()
 
 
+BatchWire = tuple[tuple[FileOutcomeWire, ...], tuple[tuple[str, str], ...]]
+"""One pool batch's primitive results: (file rows, failed checker names)."""
+
+
+def _analyze_batch_wire(checkers: tuple[Checker, ...], jobs: tuple[FileJob, ...]) -> BatchWire:
+    """Pool worker task: same walk, primitive rows instead of pickled ``Site`` objects."""
+    gc_was_enabled = gc.isenabled()
+    if gc_was_enabled:
+        gc.disable()
+    try:
+        walker = Walker(checkers)
+        files = tuple(walker.walk_wire(job) for job in jobs)
+        return (files, tuple(sorted(walker.failed.items())))
+    finally:
+        if gc_was_enabled:
+            gc.enable()
+
+
+@dataclass(frozen=True, slots=True)
+class _BuiltinCheckerRef:
+    """Wire marker for an exact built-in checker, resolved to REGISTRY in the worker."""
+
+    id: CheckerId
+
+
+_CheckerSpec = Checker | _BuiltinCheckerRef
+
+
+def _encode_checker_specs(checkers: Sequence[Checker]) -> tuple[_CheckerSpec, ...]:
+    """Send exact built-ins by id so workers keep REGISTRY identity for native parsing.
+
+    Pickling a checker normally reconstructs an equal but distinct instance in the
+    spawned worker. ``native_parse_checker_mask`` deliberately certifies only exact
+    built-in identities, so without this marker every pooled worker fell back to
+    ``ast.parse``. Custom, stand-in and wrapper checkers still cross the boundary as
+    themselves and stay on the Python path.
+    """
+    from conventiondrift.checkers import REGISTRY
+
+    by_identity = {id(checker): checker.id for checker in REGISTRY}
+    specs: list[_CheckerSpec] = []
+    for checker in checkers:
+        cid = by_identity.get(id(checker))
+        specs.append(_BuiltinCheckerRef(cid) if cid is not None else checker)
+    return tuple(specs)
+
+
+def _decode_checker_specs(specs: Sequence[_CheckerSpec]) -> tuple[Checker, ...]:
+    """Resolve worker wire specs to the exact checker objects in this process."""
+    from conventiondrift.checkers import REGISTRY
+
+    by_id = {checker.id: checker for checker in REGISTRY}
+    checkers: list[Checker] = []
+    for spec in specs:
+        if isinstance(spec, _BuiltinCheckerRef):
+            checkers.append(by_id[spec.id])
+        else:
+            checkers.append(spec)
+    return tuple(checkers)
+
+
+def _analyze_batch_wire_task(
+    specs: tuple[_CheckerSpec, ...], jobs: tuple[FileJob, ...]
+) -> BatchWire:
+    """Process-pool entry point: resolve checker specs, then analyze the batch."""
+    return _analyze_batch_wire(_decode_checker_specs(specs), jobs)
+
+
+def _decode_sites(path: str, rows: tuple[WireSiteRow, ...]) -> tuple[Site, ...]:
+    """Materialise already-validated site rows as the exact frozen slotted ``Site``.
+
+    Calling ``Site``'s generated ``__init__`` millions of times costs about 60% more
+    CPU than allocating the same slots directly; the values were already validated by
+    the worker's ``Walker`` and ``rows`` is never exposed before this construction.
+    """
+    new = Site.__new__
+    put = object.__setattr__
+    sites: list[Site] = []
+    append = sites.append
+    for line, col, option in rows:
+        site = new(Site)
+        put(site, "file", path)
+        put(site, "line", line)
+        put(site, "col", col)
+        put(site, "option", option)
+        append(site)
+    return tuple(sites)
+
+
+def _decode_batch_wire(wire: BatchWire) -> BatchOutcome:
+    """Rebuild the exact ``BatchOutcome`` shape from the compact worker rows."""
+    files_wire, failed = wire
+    files: list[FileOutcome] = []
+    append = files.append
+    for path, skipped, nodes, sites in files_wire:
+        decoded: list[tuple[str, tuple[Site, ...]]] = []
+        for cid, rows in sites:
+            if rows:
+                decoded.append((cid, _decode_sites(path, rows)))
+            else:
+                decoded.append((cid, ()))
+        append(FileOutcome(path, skipped, tuple(decoded), nodes))
+    return BatchOutcome(tuple(files), failed)
+
+
 def batches(jobs: Sequence[FileJob], size: int = BATCH_SIZE) -> list[tuple[FileJob, ...]]:
     """Split ``jobs`` into consecutive batches of at most ``size`` (``size`` >= 1)."""
     if size < 1:
@@ -110,13 +217,19 @@ def _run_batches(
             return [analyze_batch(checkers, batch) for batch in work], 0
         context = multiprocessing.get_context("spawn")
         workers = min(len(work), max_workers or context.cpu_count())
+        checker_specs = _encode_checker_specs(checkers)
         with concurrent.futures.ProcessPoolExecutor(
             max_workers=workers,
             mp_context=context,
             initializer=worker_backstop,
             initargs=(root,),
         ) as pool:
-            outcomes = list(pool.map(analyze_batch, [checkers] * len(work), work))
+            # Decode each batch as it arrives: the parent rebuilds Site rows while the
+            # workers are still busy with later batches, instead of making them wait.
+            outcomes = [
+                _decode_batch_wire(item)
+                for item in pool.map(_analyze_batch_wire_task, [checker_specs] * len(work), work)
+            ]
     except KeyboardInterrupt:
         raise
     except BaseException as exc:  # noqa: BLE001 -- a broken pool fails closed as C7's own error
@@ -347,34 +460,46 @@ def incremental_base(
     covers a path that head reuses, which means the changed set is
     incomplete (a caller bug).
     """
-    if _checker_set(head) != _checker_set(base_changed):
-        raise ComponentError("checkers", "incremental base used different checker sets")
-    reused_paths = {
-        path for files in head.py_sites.values() for path in files if path not in changed_head_paths
-    } | {s.path for s in head.skipped if s.path not in changed_head_paths}
-    base_paths = {p for files in base_changed.py_sites.values() for p in files} | {
-        s.path for s in base_changed.skipped
-    }
-    if reused_paths & base_paths:
-        raise ValueError("base_changed overlaps files reused from head")
-    ids = set(head.py_sites) | set(base_changed.py_sites)
-    py: dict[str, dict[str, tuple[Site, ...]]] = {}
-    for cid in ids:
-        merged = {
-            p: s
-            for p, s in head.py_sites.get(cid, MappingProxyType({})).items()
-            if p not in changed_head_paths
+    # Merging reuses the large head mappings while allocating only acyclic dicts/lists;
+    # a cyclic GC pass here would scan millions of live Site rows for no benefit.
+    gc_was_enabled = gc.isenabled()
+    if gc_was_enabled:
+        gc.disable()
+    try:
+        if _checker_set(head) != _checker_set(base_changed):
+            raise ComponentError("checkers", "incremental base used different checker sets")
+        reused_paths = {
+            path
+            for files in head.py_sites.values()
+            for path in files
+            if path not in changed_head_paths
+        } | {s.path for s in head.skipped if s.path not in changed_head_paths}
+        base_paths = {p for files in base_changed.py_sites.values() for p in files} | {
+            s.path for s in base_changed.skipped
         }
-        merged.update(base_changed.py_sites.get(cid, MappingProxyType({})))
-        py[cid] = merged
-    skipped = [s for s in head.skipped if s.path not in changed_head_paths]
-    skipped.extend(base_changed.skipped)
-    return _build(
-        py,
-        base_changed.manifest_sites,
-        skipped,
-        set(head.failed) | set(base_changed.failed),
-        base_changed.files_parsed,
-        base_changed.ast_nodes,
-        base_changed.workers,
-    )
+        if reused_paths & base_paths:
+            raise ValueError("base_changed overlaps files reused from head")
+        ids = set(head.py_sites) | set(base_changed.py_sites)
+        py: dict[str, dict[str, tuple[Site, ...]]] = {}
+        for cid in ids:
+            merged = {
+                p: s
+                for p, s in head.py_sites.get(cid, MappingProxyType({})).items()
+                if p not in changed_head_paths
+            }
+            merged.update(base_changed.py_sites.get(cid, MappingProxyType({})))
+            py[cid] = merged
+        skipped = [s for s in head.skipped if s.path not in changed_head_paths]
+        skipped.extend(base_changed.skipped)
+        return _build(
+            py,
+            base_changed.manifest_sites,
+            skipped,
+            set(head.failed) | set(base_changed.failed),
+            base_changed.files_parsed,
+            base_changed.ast_nodes,
+            base_changed.workers,
+        )
+    finally:
+        if gc_was_enabled:
+            gc.enable()

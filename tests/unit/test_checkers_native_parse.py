@@ -970,3 +970,94 @@ def test_many_comprehension_filters_repeated_scans_do_not_leak_rss() -> None:
     proc = _run_script(root, script)
     assert proc.returncode == 0, proc.stderr
     assert "filters-leak-ok" in proc.stdout
+
+
+@needs_native
+def test_mixed_native_and_fallback_files_match_python_oracle() -> None:
+    checkers = tuple(REGISTRY)
+    jobs = [
+        job(
+            "src/a.py",
+            b"import logging\nlogger = logging.getLogger(__name__)\nprint(1)\n",
+        ),
+        job("src/b.py", b"def (:\n"),
+        job("src/c.py", b"x = 'caf\xc3\xa9'\n"),
+        job("src/d.py", b"x = 1\x00\n"),
+        job("src/e.py", b'import os\nif __name__ == "__main__":\n    print(2)\n'),
+    ]
+    nat, nat_failed = _native_outcomes(checkers, jobs)
+    py, py_failed = _pure_outcomes(checkers, jobs)
+    assert nat == py and nat_failed == py_failed
+    saved_walk = walk._native_walk
+    walk._native_walk = None
+    try:
+        pure_py, pure_failed = _pure_outcomes(checkers, jobs)
+    finally:
+        walk._native_walk = saved_walk
+    assert nat == pure_py and nat_failed == pure_failed
+
+
+@needs_native
+def test_pool_checker_wire_restores_builtin_identity_for_native_parse() -> None:
+    from conventiondrift.checkers import pool
+
+    checkers = tuple(REGISTRY)
+    specs = pool._encode_checker_specs(checkers)
+    assert all(isinstance(spec, pool._BuiltinCheckerRef) for spec in specs)
+    resolved = pool._decode_checker_specs(specs)
+    assert all(got is want for got, want in zip(resolved, checkers, strict=True))
+    assert Walker(resolved).native_parse_eligible
+
+    jobs = (
+        job(
+            "src/a.py",
+            b'import logging\nlogger = logging.getLogger(__name__)\nprint(f"{1}")\n',
+        ),
+        job("src/b.py", b"def (:\n"),
+        job("src/c.py", b"x = 'caf\xc3\xa9'\n"),
+    )
+    wire = pool._analyze_batch_wire_task(specs, jobs)
+    decoded = pool._decode_batch_wire(wire)
+    inline = pool.analyze_batch(checkers, jobs)
+    assert decoded.files == inline.files
+    assert decoded.failed == inline.failed
+
+
+@needs_native
+def test_pool_checker_wire_never_canonicalises_custom_or_copied_checkers() -> None:
+    from conventiondrift.checkers import pool
+
+    custom = CallChecker("logging", frozenset({"print"}))
+    copied = type(REGISTRY[0])()
+    specs = pool._encode_checker_specs((REGISTRY[0], custom, copied))
+    assert isinstance(specs[0], pool._BuiltinCheckerRef)
+    assert specs[1] is custom
+    assert specs[2] is copied
+    resolved = pool._decode_checker_specs(specs)
+    assert resolved[0] is REGISTRY[0]
+    assert resolved[1] is custom
+    assert resolved[2] is copied
+    assert not Walker((resolved[1],)).native_parse_eligible
+    assert not Walker((resolved[2],)).native_parse_eligible
+
+
+@needs_native
+def test_wire_batch_transport_matches_inline_batch() -> None:
+    from conventiondrift.checkers import pool
+
+    checkers = tuple(REGISTRY)
+    jobs = (
+        job(
+            "src/a.py",
+            b'import logging\nlogger = logging.getLogger(__name__)\nprint(f"{1}")\n',
+        ),
+        job("src/b.py", b"def (:\n"),
+        job("src/c.py", b"x = 'caf\xc3\xa9'\n"),
+        job("src/d.py", b"x = 1\x00\n"),
+        job("src/e.py", b"import os\nif __name__ == '__main__':\n    print(2)\n"),
+    )
+    wire = pool._analyze_batch_wire(checkers, jobs)
+    decoded = pool._decode_batch_wire(wire)
+    inline = pool.analyze_batch(checkers, jobs)
+    assert decoded.files == inline.files
+    assert decoded.failed == inline.failed
