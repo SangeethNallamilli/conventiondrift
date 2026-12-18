@@ -223,7 +223,7 @@ if QA/Manager include them in acceptance, with method and observed data.
 
 **Blocker at template time:** README quickstart targets
 `SangeethNallamilli/conventiondrift@v1` and states `v1` is not published yet; the official
-`vX.Y.Z` tag is blocked at the recorded handoff (see §7). `qa-fresh` and its fork are
+`vX.Y.Z` tag has not been created (see §7). `qa-fresh` and its fork are
 unconfigured. Do not record PASS until the README-only run actually completes with the
 required comment structure.
 
@@ -236,13 +236,13 @@ required comment structure.
 
 ## 7. Release-time prerequisites and blockers (status to re-verify; no settings changed here)
 
-| Prerequisite | Recorded status at 2026-12-17 handoff / draft time | Needed for | Verification owner | Status in this report |
+| Prerequisite | Recorded status at draft time (2026-12-18; handoff history noted) | Needed for | Verification owner | Status in this report |
 |---|---|---|---|---|
-| Final version bump from `0.1.0.dev0` to `v0.1.0` (package and CHANGELOG) | Not done at handoff; CON-62 records owner approval 2026-12-18 for non-publishing setup work and a later version/changelog bump PR | Official tag, release artifacts, AC-R.9 | RD | PENDING |
-| Tag ruleset protecting `refs/tags/v*` | Absent at handoff audit; CON-62 records owner approval for non-publishing setup; not verified here | `release.yml` verify / `github.ref_protected` | RD / owner | PENDING |
-| `release` environment with required reviewers and protected tag policy | Absent at handoff (only `copilot`); owner approval recorded for setup; not verified here | Protected PyPI publish job | RD / owner | PENDING |
+| Final version bump from `0.1.0.dev0` to `v0.1.0` (package and CHANGELOG) | Done in `release/develop` at `3fc58c23f6c25de2219c10a64c9dff5eefe31421` (PR #262, merged 2026-12-18): `__version__` and `CHANGELOG.md` are `0.1.0`; still to promote to `main`; not independently re-verified here | Official tag, release artifacts, AC-R.9 | RD | PENDING (promotion to `main` pending) |
+| Tag ruleset protecting `refs/tags/v*` | Recorded in `docs/RELEASE-LOG.md` as active on `refs/tags/v*` (`release-tags-protected`, id `29879409`) with admin bypass; not independently re-verified here | `release.yml` verify / `github.ref_protected` | RD / owner | PENDING (recorded configured; re-verify at release) |
+| `release` environment with required reviewers and protected tag policy | Recorded in `docs/RELEASE-LOG.md` as created (id `31252041654`) with required reviewer and custom tag policy `v*.*.*`, zero secrets; not independently re-verified here | Protected PyPI publish job | RD / owner | PENDING (recorded configured; re-verify at release) |
 | PyPI trusted publisher for `conventiondrift` | Package unpublished (PyPI returned 404 at handoff); publisher pending/private settings not anonymously verifiable | Later PyPI publish path | RD / owner | PENDING / blocked |
-| Official protected final `v0.1.0` tag, draft release, `SHA256SUMS`, release manifest, Sigstore attestation | Not created at handoff; no tag push/release publish performed | AC-N3.12, AC-N3.15 artifact half, AC-R.9 | RD / owner / SR | PENDING / blocked |
+| Official protected final `v0.1.0` tag, draft release, `SHA256SUMS`, release manifest, Sigstore attestation | Not created; no tag push/release publish performed. The `0.1.0` bump is merged into `release/develop` (PR #262) but still has to reach `main`. | AC-N3.12, AC-N3.15 artifact half, AC-R.9 | RD / owner / SR | PENDING / blocked |
 | Published `v1` release tag for the public README quickstart | README states `v1` not published yet | AC-F10.2 README-only run | Owner / RD | PENDING / blocked |
 | 5 successful `main` bench runs for AC-N2.3 baseline | Pending per `docs/PERFORMANCE.md` and `docs/RELEASING.md` | AC-N2.3 | RD | PENDING |
 | Security Reviewer final sign-off | Not recorded in this template | Release gate | SR | PENDING |

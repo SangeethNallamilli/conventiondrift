@@ -11,7 +11,7 @@ from the available specification and repository records for owner and QA review.
 that only the owner or QA can confirm is marked **TBD-owner/QA** in §7; this draft does not
 pretend those answers already exist.
 
-**Sources inspected (at `release/develop` `211062e59c86914cbb7e564739517640851ab7f2`):**
+**Sources inspected (at `release/develop` `3fc58c23f6c25de2219c10a64c9dff5eefe31421`):**
 `docs/SPEC.md` (rev 2, 144 acceptance criteria), `docs/TRACEABILITY.md` (§2 QA scenario
 column and §5–§6), `docs/PLAN.md` (Q-7, phases, T-043, benchmark rulings), `docs/GATES.md`,
 `TEST-STRATEGY.md`, `RELEASING.md`, `tests/manual/CHECKLIST.md`, `docs/RELEASE-LOG.md`,
@@ -68,10 +68,14 @@ IDs and keeps the mapping unchanged.
   `629fbc5a2d61a2d32b45932174ab7ead1e43f19b` (PR #243 merge, merged
   `2026-12-17T17:08:34Z`). `qa-history` was created `2026-12-17T16:50:13Z`. No live
   workflow was dispatched by DevOps and no first F4.2 run URL exists yet.
-- **Official release tag:** blocked at the recorded handoff by `__version__ = "0.1.0.dev0"`,
-  no tag ruleset for `refs/tags/v*`, no `release` environment, and no published PyPI package.
-  CON-62 records owner approval (2026-12-18) for non-publishing release setup work and a
-  later version/changelog bump; until the tag exists, release-time QA items remain pending.
+- **Official release tag:** not created. At the recorded handoff it was blocked by
+  `__version__ = "0.1.0.dev0"`, no tag ruleset for `refs/tags/v*`, no `release` environment
+  and no published PyPI package. By 2026-12-18 PR #262 (merged into `release/develop` as
+  `3fc58c23f6c25de2219c10a64c9dff5eefe31421`) bumped `__version__` and `CHANGELOG.md` to
+  `0.1.0`, and `docs/RELEASE-LOG.md` records the active `release-tags-protected` ruleset
+  and the `release` environment with required reviewer and `v*.*.*` tag policy (no secrets).
+  The bump still has to reach `main`; the tag itself, PyPI trusted publisher/publication and
+  release-time QA items remain pending.
 - **Benchmarks:** `docs/PERFORMANCE.md` records that T-034/CON-59 is **not hosted-green** at
   the base commit of this draft. No QA benchmark result is recorded in the template.
 
@@ -285,13 +289,13 @@ item. Until then the QA recommendation is `PENDING` or `BLOCKED`, never `PASS`.
 | TBD-05 | Egress audit Modes A/B: confirm the official letter mapping, target QA repo, whether to use the existing `tests/e2e/templates/egress_audit.yml` wrapper or an OS/UID-level block, and who applies it on QA request. | Mode A = open/logging, Mode B = blocked; use existing template only if owner/QA approve; not OS-level firewall. |
 | TBD-06 | `QA-REPORT.md` approval/sign-off format, who signs QA recommendation, how updates are versioned, and where artifacts are retained. | This draft's template; append-only updates. |
 | TBD-07 | Which hosted benchmark runs count as QA acceptance for AC-N2.1/AC-N2.2/AC-E.12 (Set T `bench-10k`/`bench-500` T-040 versus project CI bench) and when the 5-run `main` baseline is ready for AC-N2.3. | Record only fresh hosted runs meeting SPEC/PLAN limits; all PENDING now; T-034 not hosted-green. |
-| TBD-08 | Resolution of official release prerequisites (version bump, tag ruleset, `release` environment, published `v1`/PyPI trusted publisher) and who confirms each date. | Release-time items stay BLOCKED/PENDING until verified; no settings changed by this docs draft. |
+| TBD-08 | Resolution of official release prerequisites (promotion of the `0.1.0` bump to `main`, tag push and release artifacts, published `v1`/PyPI trusted publisher) and who confirms each date. | Version/ruleset/environment setup is recorded in `docs/RELEASE-LOG.md`; remaining release-time items stay BLOCKED/PENDING until verified; no settings changed by this docs draft. |
 | TBD-09 | AC-R.4 needs at least 5 public "good first issue" issues at launch; who approves creating them and when they are verified. | Not created by QA; remains PENDING for owner/Manager. |
 
 ## 8. Document control
 
 This is a draft for review on branch `docs/qa-release-plan-drafts` from `release/develop`
-`211062e59c86914cbb7e564739517640851ab7f2`. It changes no code, workflow, budget, threshold,
+`3fc58c23f6c25de2219c10a64c9dff5eefe31421`. It changes no code, workflow, budget, threshold,
 repository setting or secret. After owner/QA review, any approved revision should be
 committed with DCO sign-off and the normal review gates; until approved, this file and
 `docs/QA-REPORT.md` are templates only.

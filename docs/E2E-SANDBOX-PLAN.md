@@ -17,7 +17,7 @@ original rev 3, that text wins over this draft after owner/QA review; every gap 
 marked **TBD-owner/QA**. This draft changes no repository setting, workflow, secret, budget
 or threshold.
 
-**Sources inspected (at `release/develop` `211062e59c86914cbb7e564739517640851ab7f2`):**
+**Sources inspected (at `release/develop` `3fc58c23f6c25de2219c10a64c9dff5eefe31421`):**
 `docs/SPEC.md` (AC-F4.2, AC-F10.1, AC-F10.2, AC-F2.1, AC-N3.2, AC-R.7, AC-N5.1, AC-N5.2,
 §6.1), `docs/PLAN.md` (T-043, T-038, T-054, schedule constraints), `docs/TRACEABILITY.md`
 (§5.5 and §6 mapping notes 5 and 7), `docs/RELEASE-LOG.md` (Set Q record), CON-62 comments,
@@ -75,7 +75,7 @@ fork uses GitHub's default `has_issues=false`. Set T fixtures were recorded unto
 | Item | Recorded value / draft rule |
 |---|---|
 | Release-candidate commit at handoff | `629fbc5a2d61a2d32b45932174ab7ead1e43f19b` (PR #243 merge commit, merged `2026-12-17T17:08:34Z`; latest promoted `main` at handoff) |
-| Official release-candidate tag | **Not created.** `release.yml` requires a protected final `vX.Y.Z` tag on `main` matching `__version__`; package version is `0.1.0.dev0` at the recorded handoff, so no valid tag exists. |
+| Official release-candidate tag | **Not created.** `release.yml` requires a protected final `vX.Y.Z` tag on `main` matching `__version__`. At the recorded handoff the package version was `0.1.0.dev0`; PR #262 (merged into `release/develop` as `3fc58c23f6c25de2219c10a64c9dff5eefe31421`, 2026-12-18) bumped `__version__` and `CHANGELOG.md` to `0.1.0`, which must still reach `main`; no tag was pushed. |
 | QA soak handoff | `2026-12-17T17:10:52Z`, recorded after the RC merge |
 | `qa-history` created_at | `2026-12-17T16:50:13Z` (repository creation time, distinct from handoff) |
 | Soak requirement | PLAN Q-7 reserves at least 10 calendar days between the first release-candidate QA run and the release-gate decision; AC-F4.2 requires two Action runs 10 days apart in real wall-clock time (at least 10×24 hours) on the unchanged PR head. |
@@ -154,9 +154,14 @@ No workflow or matrix definition has been added by this draft.
 
 - `qa-fresh` and `conventiondrift-forks/qa-fresh` stay **unconfigured** until the final
   public README and the published `v1` release tag exist. The README quickstart targets
-  `SangeethNallamilli/conventiondrift@v1` and states that `v1` is not published yet; the
-  official `vX.Y.Z` tag is blocked at the recorded handoff by the package version, missing
-  tag ruleset, missing `release` environment and PyPI prerequisites.
+  `SangeethNallamilli/conventiondrift@v1` and states that `v1` is not published yet. No
+  official `vX.Y.Z` tag has been pushed: the handoff blockers (package version
+  `0.1.0.dev0`, missing tag ruleset and `release` environment) have since been addressed in
+  part: PR #262 merged into `release/develop` as
+  `3fc58c23f6c25de2219c10a64c9dff5eefe31421` and bumped `__version__` and `CHANGELOG.md` to
+  `0.1.0`, and `docs/RELEASE-LOG.md` records the active tag ruleset and `release`
+  environment. The `0.1.0` bump must still reach `main`, and the tag push, PyPI trusted
+  publisher and publication remain pending.
 - **AC-F10.2 (manual, QA-owned, release-time):** in a clean QA environment with only the
   public README, QA follows the README to add the check to a fresh public repo whose
   `AGENTS.md`/Python code reproduce the AC-F5.1 scenario, opens the PR, and observes a
