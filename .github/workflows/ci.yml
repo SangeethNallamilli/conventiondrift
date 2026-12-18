@@ -995,7 +995,7 @@ jobs:
           compiled = [
               n
               for n in names
-              if ("_native_walk." in n or "_native_report." in n)
+              if ("_native_walk." in n or "_native_report." in n or "_native_parse." in n)
               and n.endswith((".so", ".pyd"))
           ]
           assert not compiled, f"compiler-less wheel carried a binary: {compiled}"
@@ -1006,6 +1006,7 @@ jobs:
                   "import sys; sys.path.insert(0, sys.argv[1]); "
                   "from conventiondrift.checkers import walk; "
                   "assert walk.NATIVE_WALK_AVAILABLE is False; "
+                  "assert walk.NATIVE_PARSE_AVAILABLE is False; "
                   "from conventiondrift.render import jsonreport; "
                   "assert jsonreport.NATIVE_REPORT_AVAILABLE is False; "
                   "from conventiondrift.checkers.walk import FileJob, Walker; "
@@ -1024,19 +1025,39 @@ jobs:
         run: |
           python - <<'PY'
           import ast
-          from conventiondrift.checkers import walk
+          from conventiondrift.checkers import REGISTRY, walk
           from conventiondrift.checkers.walk import FileJob, Walker
           assert walk.NATIVE_WALK_AVAILABLE, "native extension did not build"
+          assert walk.NATIVE_PARSE_AVAILABLE, "native parse extension did not build"
           source = b"import os\nprint(1)\nif __name__ == '__main__':\n    print(2)\n"
           job = FileJob("a.py", source, False, False)
-          native = Walker([]).walk(job)
-          assert native.nodes == sum(1 for _ in ast.walk(ast.parse(source)))
-          saved = walk._native_walk
-          walk._native_walk = None
-          pure = Walker([]).walk(job)
-          walk._native_walk = saved
+          saved_parse = walk._native_parse
+          walk._native_parse = None
+          try:
+              native = Walker([]).walk(job)
+              assert native.nodes == sum(1 for _ in ast.walk(ast.parse(source)))
+              saved_walk = walk._native_walk
+              walk._native_walk = None
+              try:
+                  pure = Walker([]).walk(job)
+              finally:
+                  walk._native_walk = saved_walk
+          finally:
+              walk._native_parse = saved_parse
           assert native == pure, (native, pure)
-          print("native walker ok:", native.nodes, "nodes")
+          source_builtin = b"import logging\nlogger = logging.getLogger(__name__)\nprint(1)\n"
+          job_builtin = FileJob("a.py", source_builtin, False, False)
+          w = Walker(tuple(REGISTRY))
+          assert w.native_parse_eligible
+          nat = w.walk(job_builtin)
+          saved_parse = walk._native_parse
+          walk._native_parse = None
+          try:
+              py = Walker(tuple(REGISTRY)).walk(job_builtin)
+          finally:
+              walk._native_parse = saved_parse
+          assert nat == py and nat.nodes == sum(1 for _ in ast.walk(ast.parse(source_builtin)))
+          print("native walker ok:", native.nodes, "nodes; native parse ok:", nat.nodes, "nodes")
           PY
           python - <<'PY'
           from conventiondrift.model import (
@@ -1171,14 +1192,14 @@ jobs:
           assert len(wheels) == 1, wheels
           assert "-abi3-" in os.path.basename(wheels[0]), os.path.basename(wheels[0])
           names = set(zipfile.ZipFile(wheels[0]).namelist())
-          for module in ("_native_walk", "_native_report"):
+          for module in ("_native_walk", "_native_report", "_native_parse"):
               found = [
                   name
                   for name in names
                   if name.startswith(f"conventiondrift/{module}.")
                   and name.endswith((".so", ".pyd"))
               ]
-              assert found, (module, sorted(names))
+              assert len(found) == 1, (module, sorted(names))
           print("stable-ABI native wheel ok:", os.path.basename(wheels[0]))
           PY
 

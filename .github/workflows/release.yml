@@ -6,9 +6,9 @@
 #      the `release` environment's required reviewers are configured in GitHub
 #      (docs/RELEASING.md); this job fails closed if github.ref_protected is
 #      not true, if the tag is not vX.Y.Z, or if the commit is not on main.
-#   2. native: builds stable-ABI (Py_LIMITED_API=0x030B0000, abi3) walker and
-#      report-writer extensions on each supported OS/architecture runner and
-#      uploads them per platform tag.
+#   2. native: builds stable-ABI (Py_LIMITED_API=0x030B0000, abi3) walker,
+#      report-writer and parser extensions on each supported OS/architecture
+#      runner and uploads them per platform tag.
 #   3. build: builds the wheel, sdist and Action zip offline from one temp
 #      copy of the tagged checkout, injects the downloaded native binaries
 #      under Action `native/<platform-tag>/` outside `src/`, proves all three

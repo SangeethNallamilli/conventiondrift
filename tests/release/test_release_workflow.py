@@ -274,13 +274,24 @@ def test_wheel_tags_allow_pure_or_current_cpython_native_only() -> None:
         br.wheel_version_and_tag(Path("conventiondrift.whl"))
 
 
-def test_native_wheel_allowlist_covers_walker_and_report_modules() -> None:
+def test_native_wheel_allowlist_covers_walker_report_and_parse_modules() -> None:
     members = br.native_wheel_members()
     walker = {m for m in members if m.startswith("conventiondrift/_native_walk")}
     report = {m for m in members if m.startswith("conventiondrift/_native_report")}
-    assert walker and report
-    assert len(walker) == len(report)
+    parse = {m for m in members if m.startswith("conventiondrift/_native_parse")}
+    assert walker and report and parse
+    assert len(walker) == len(report) == len(parse)
     assert "conventiondrift/_native_report.c" not in members
+    assert "conventiondrift/_native_parse.c" not in members
+
+
+def test_action_native_allowlist_covers_all_three_extensions() -> None:
+    assert br.ACTION_NATIVE_MODULES == ("_native_walk", "_native_report", "_native_parse")
+    expected = br.expected_action_native_members()
+    assert len(expected) == len(br.ACTION_NATIVE_PLATFORMS) * 3
+    for module in br.ACTION_NATIVE_MODULES:
+        for tag in br.ACTION_NATIVE_PLATFORMS:
+            assert f"native/{tag}/{br.action_native_filename(module, tag)}" in expected
 
 
 def test_compare_source_trees_reports_missing_extra_and_changed_files() -> None:

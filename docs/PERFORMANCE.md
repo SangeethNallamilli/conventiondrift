@@ -179,7 +179,7 @@ does not change any budget, tolerance, hard limit or threshold.
   visit order, node counts (`ast.walk` parity), sites, handler failure isolation and `Site`
   defect checks, including >64-bit positive/negative positions and a fresh-process import
   fallback.
-- **Build/packaging:** `setup.py` declares both native extensions as optional and
+- **Build/packaging:** `setup.py` declares all three native extensions as optional and
   stable-ABI (`Py_LIMITED_API=0x030B0000`, `py_limited_api=True`, `cp311-abi3-<platform>`
   wheels); `pyproject.toml` ships their `.c`/`.pyi` sources as package data (so the C source
   remains in the byte-identical `src/` payload of wheel, sdist and Action archive). If no
@@ -190,12 +190,12 @@ does not change any budget, tolerance, hard limit or threshold.
   fallback parity plus the `-abi3-` wheel tag/names, and checks the compiler-unavailable
   wheel on Ubuntu 3.11. `bench.yml` installs the package from source (`pip install -e .`),
   so its CLI benchmark exercises the extensions when the runner compiler is present.
-  `scripts/ci/build_release.py` and the release tests allowlist only the two native modules
+  `scripts/ci/build_release.py` and the release tests allowlist only the three native modules
   as optional wheel binaries; all other compiled/vendored files remain forbidden and the
   vendored PyYAML stays pure-Python.
 - **Action native delivery (Slice 2C):** `entry/cd_action.py` resolves the current 64-bit
   OS/architecture tag and appends `<action-root>/native/<platform-tag>/` to
-  `conventiondrift.__path__` only when that directory and both expected stable-ABI files
+  `conventiondrift.__path__` only when that directory and all three expected stable-ABI files
   are real, non-symlink entries inside the resolved Action root (no unexpected members).
   Missing, unsupported, incomplete or symlinked native layouts fall back to pure Python;
   `action.yml` stays unchanged and never runs pip/build/setup. The release workflow has a
@@ -355,10 +355,10 @@ hosted-red, and no budget, tolerance, threshold or retry rule was changed.
     ~521 MB/s to stay within the 3.75 s tolerance; at the estimated hosted ~254 MB/s overall
     that write alone is ~7.7 s. Meeting the report budget hosted needs a decision on artifact
     size/format, runner storage, or benchmark scope; no threshold, tolerance, limit, or
-    benchmark command was changed here. Slice 2B native parser (E.12 base-analyze) remains
-    pending; Slice 2C Action binary delivery is implemented on its branch (stable-ABI
-    release matrix, native archive members and validated Action loader), with hosted
-    Action-archive evidence still pending.
+    benchmark command was changed here. Slice 2B native parser is implemented in PR #259;
+    Slice 2C Action binary delivery is merged as `05e1ade1bd24b836b827593df2431ad400422438`
+    (stable-ABI release matrix, native archive members and validated Action loader), with
+    hosted Action-archive evidence still pending.
 - **Hosted status:** recorded run `50143975134` is the exact-head Slice 2A hosted bench run
   on PR #255 (`9d016bad`, merged as `4e362db4`) and exercised the Slice 2A native report
   extension; an earlier bench run `50140823922` on head `9caa1831` (source-identical `src/`;
@@ -469,6 +469,49 @@ that status. The Action `uses:` path still falls back to pure Python without a c
 and E.12 base-analyze remains parse-bound on slow hosted hosts. Earlier hosted `bd1f071` B10k
 failed wall/head-analyze on 3/5 and 4/5 jobs respectively, and E.12 on `bd1f071` failed
 wall/base on 5/5 jobs (base-analyze 13.806-23.910 s).
+
+## Native arena parser and built-in extractors (CON-59 Slice 2B)
+
+- **Scope:** optional `src/conventiondrift/_native_parse.c` tokenizes and parses a
+  certified ASCII Python subset into an arena AST (1-based lines, UTF-8 byte column offsets,
+  node/depth/trailer/input caps) and runs C extractors with the exact semantics of the seven
+  built-in AST checkers (`exceptions`, `http-client`, `logging`, `money`, `string-format`,
+  `test-framework`, `type-hints`), plus native `main_guard_spans` and the exact `ast_nodes`
+  inventory. It has no file, network or process access and never executes or imports analyzed
+  code. Uncertified grammar, non-ASCII/BOM/NUL/backslash/escape inputs, indentation or
+  encoding edges and parse failures return `None`; the existing `ast.parse` + walker then
+  runs and preserves exact skip reasons (including `syntax error`, cap and `RecursionError`),
+  while `MemoryError` propagates. The extension is optional; the pure-Python path remains the
+  fallback when it is absent or its import is blocked.
+- **Wiring/certification:** `walk.py` exposes `NATIVE_PARSE_AVAILABLE`,
+  `native_parse_checker_mask` and `Walker.native_parse_eligible`. Native parsing runs only
+  when every enabled `python-ast` checker is the exact built-in object with its exact type and
+  built-in options; custom checkers, `FaultyComponent`/standin wrappers, modified options,
+  unsupported ids and failed checkers keep the Python/AST walker. `pool.py` batches use the
+  same `Walker` eligibility per batch.
+- **Build/allowlist:** `setup.py` declares `_native_parse` as `optional=True` with the same
+  `Py_LIMITED_API=0x030B0000`, `py_limited_api=True` stable-ABI (abi3) flags as the walker
+  and report writer; `pyproject.toml` ships `_native_parse.c` and `_native_parse.pyi`; the
+  wheel/Action native allowlist, `stage-native`, CI compiler-unavailable/native-build checks
+  and bench assertions cover all three extensions, and `entry/cd_action.py` expects the
+  three stable-ABI files (`action.yml` remains unchanged).
+- **Differential, fallback and security tests:** `tests/unit/test_checkers_native_parse.py`
+  (58 tests) compares sites, skipped reasons, node counts and outcomes against `ast.parse` +
+  the Python walker across all built-ins and certified sources, configurable script/test
+  contexts, eval synthetic `.py` fixtures, Hypothesis generated valid programs, Hypothesis
+  token soup and deterministic hostile byte fuzz; it also checks uncertified-syntax fallback,
+  parse-error skip parity, custom/FaultyComponent/FaultyChecker/copied-checker bypass, no
+  code execution or import, no Python audit events, C source forbidden-I/O includes and a
+  fresh-process blocked-import fallback.
+- **Local measurements (local developer measurements, not reproducible from committed
+  artifacts and not hosted evidence):** on the local generated B10k layout, a 500-file slice
+  took **0.398 s** native vs **3.118 s** pure Python (**7.83x**), with equal outcomes and
+  2,096,860 nodes; all 120 benchmark files and 21 repository source files accepted natively
+  matched Python node/site parity; a 1,500-case random token-soup fuzz produced 126 accepted
+  cases with 0 invalid accepted or outcome mismatches. No threshold, tolerance, budget or
+  retry limit changed. Slice 2B is implemented locally; Slice 2C Action binary delivery is
+  merged as `05e1ade1bd24b836b827593df2431ad400422438`; hosted bench confirmation remains
+  pending, and T-034/CON-59 is still **not hosted-green**.
 
 ## Correctness checks for the streaming/scope fixes
 

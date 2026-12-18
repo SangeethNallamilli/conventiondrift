@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 ### Added
 
 - `--allow-internal-errors` on `check` and `scan`: a best-effort run keeps exit 0 when an internal error was recorded and `fail-on` is `none`. The Action entry has no opt-out.
+- Optional native arena parser and built-in extractors (CON-59 Slice 2B): when `_native_parse` is built and every enabled AST checker is an exact built-in identity with built-in options, the walker parses a certified ASCII Python subset in C, computes `main_guard_spans`, the `ast_nodes` inventory and exact built-in checker sites. Custom, standin or faulty checkers, uncertified syntax and hostile or undecodable bytes keep the existing Python parse/walk path and skip reasons; the pure-Python fallback and outputs are unchanged. The extension is built as an optional stable-ABI (abi3) binary alongside the native walker and report writer. Local 500-file B10k slice: 0.398 s native vs 3.118 s pure Python (7.83x, local developer measurement).
 
 ### Changed
 

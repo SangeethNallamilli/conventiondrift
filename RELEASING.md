@@ -121,14 +121,14 @@ available the optional extension is skipped and the wheel is `py3-none-any` with
 pure-Python fallback. An Action archive may carry only the source entries above plus,
 for each of the six platform tags (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`,
 `macos-arm64`, `windows-x86_64`, `windows-arm64`), exactly
-`native/<tag>/_native_walk.abi3.so` and `native/<tag>/_native_report.abi3.so` on Unix or
-`native/<tag>/_native_walk.pyd` and `native/<tag>/_native_report.pyd` on Windows; missing,
+`native/<tag>/_native_walk.abi3.so`, `native/<tag>/_native_report.abi3.so` and
+`native/<tag>/_native_parse.abi3.so` on Unix or the matching `.pyd` files on Windows; missing,
 partial, extra, empty or non-allowlisted native members are rejected. An sdist may
 contain only `conventiondrift-<version>/{LICENSE,PKG-INFO,
 README.md,pyproject.toml,setup.cfg,setup.py}`, `conventiondrift-<version>/src/
 conventiondrift.egg-info/{PKG-INFO,SOURCES.txt,dependency_links.txt,entry_points.txt,
 top_level.txt}` and `conventiondrift-<version>/src/conventiondrift/...` (including
-`_native_walk.c`/`.pyi` and `_native_report.c`/`.pyi`). Any other file (for example a top-level
+`_native_walk.c`/`.pyi`, `_native_report.c`/`.pyi` and `_native_parse.c`/`.pyi`). Any other file (for example a top-level
 `sitecustomize.py`, an extra module, or a second top-level directory) is rejected
 before anything is signed or released.
 
@@ -170,11 +170,11 @@ action:
 - The Action archive is a deterministic zip of the tagged `action.yml`, `entry/`,
   `src/` and `native/<platform-tag>/`; the release tag itself is the Action ref
   users pin. `action.yml` is unchanged and still has no pip/build/setup step
-  (T-030). Instead, the release workflow prebuilds the two stable-ABI extensions
+  (T-030). Instead, the release workflow prebuilds the three stable-ABI extensions
   on six OS/architecture runners and injects them under `native/<platform-tag>/`.
   `entry/cd_action.py` validates that the directory for the current platform is a
   real non-symlink directory under the resolved Action root containing exactly the
-  two expected non-symlink binary files, then appends it to
+  three expected non-symlink binary files, then appends it to
   `conventiondrift.__path__` before `action.main()`. Missing, unsupported,
   incomplete or symlinked native layouts are ignored and the pure-Python fallback
   runs, so the Action still works on platforms not in the release matrix.

@@ -14,7 +14,7 @@ caller drops that checker (I-11 C7, DESIGN §4). Other checkers carry on.
 import ast
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from conventiondrift.checkers.base import Checker
 from conventiondrift.errors import FileSkipped
@@ -29,6 +29,35 @@ else:
     _native_walk = _native_extension
 
 NATIVE_WALK_AVAILABLE = _native_walk is not None
+
+_native_parse: Any = None
+try:  # optional CPython C-API arena parser + built-in extractors (Slice 2B)
+    from conventiondrift import _native_parse as _native_parse_extension
+except ImportError:  # pragma: no cover - exercised where the extension is not built
+    pass
+else:
+    _native_parse = _native_parse_extension
+
+NATIVE_PARSE_AVAILABLE = _native_parse is not None
+
+_NATIVE_PARSE_BITS: dict[str, int] = {
+    "exceptions": 1 << 0,
+    "http-client": 1 << 1,
+    "logging": 1 << 2,
+    "money": 1 << 3,
+    "string-format": 1 << 4,
+    "test-framework": 1 << 5,
+    "type-hints": 1 << 6,
+}
+_NATIVE_PARSE_IDS: tuple[str, ...] = (
+    "exceptions",
+    "http-client",
+    "logging",
+    "money",
+    "string-format",
+    "test-framework",
+    "type-hints",
+)
 
 Handler = Callable[[ast.AST, FileContext], Iterable[Site]]
 
@@ -257,12 +286,45 @@ def collect(values: Iterable[object], files: frozenset[str], options: frozenset[
     return sites
 
 
+def native_parse_checker_mask(checkers: Sequence[Checker]) -> int | None:
+    """The native-parser checker mask, or None when the Python path must run.
+
+    Exact built-in checker identities with their built-in options are required.
+    A custom checker, fault-injection/standin wrapper, unsupported id, changed
+    options or a manifest-only checker cannot certify extraction semantics, so
+    the caller keeps ``ast.parse`` + the Python native/AST walker.
+    """
+    from conventiondrift.checkers import REGISTRY
+
+    builtins = {checker.id: checker for checker in REGISTRY}
+    mask = 0
+    for checker in checkers:
+        if "python-ast" not in checker.inputs:
+            continue
+        cid = checker.id
+        bit = _NATIVE_PARSE_BITS.get(cid)
+        builtin = builtins.get(cid)
+        if (
+            bit is None
+            or builtin is None
+            or checker is not builtin
+            or type(checker) is not type(builtin)
+            or checker.options != builtin.options
+        ):
+            return None
+        mask |= bit
+    return mask
+
+
 class Walker:
     """One shared walk for a fixed set of checkers (ADR-0003).
 
     It asks each checker with the ``python-ast`` input for its handlers once.
     ``failed`` maps a checker id to the exception class name of its first
-    failure; a failed checker is never called again by this walker.
+    failure; a failed checker is never called again by this walker. When every
+    enabled AST checker is an exact built-in identity with built-in options, an
+    available Slice 2B native parser may parse/extract the file; any
+    uncertified source returns None and uses the existing parse/walk path.
     """
 
     def __init__(self, checkers: Sequence[Checker]) -> None:
@@ -278,6 +340,9 @@ class Walker:
                 continue
             self._options[checker.id] = checker.options
             self._load(checker)
+        self._native_mask = (
+            native_parse_checker_mask(self._checkers) if _native_parse is not None else None
+        )
 
     def _load(self, checker: Checker) -> None:
         """Ask ``checker`` for a new handler table; a failure marks it failed."""
@@ -332,9 +397,51 @@ class Walker:
             self._dispatch[kind] = found
         return found
 
+    @property
+    def native_parse_eligible(self) -> bool:
+        """Whether this walker may use the optional Slice 2B native parser."""
+        return _native_parse is not None and self._native_mask is not None and not self.failed
+
+    def _native_walk_outcome(
+        self,
+        path: str,
+        raw: tuple[int, tuple[tuple[str, tuple[tuple[int, int, str], ...]] | None, ...]],
+    ) -> FileOutcome:
+        """Turn native ``(nodes, entries)`` into the exact ``FileOutcome`` shape."""
+        nodes, entries = raw
+        found: dict[str, set[Site]] = {cid: set() for cid in self._options}
+        for cid, entry in zip(_NATIVE_PARSE_IDS, entries, strict=True):
+            if entry is None:
+                continue
+            target = found.get(cid)
+            if target is None:
+                continue
+            for line, col, option in entry[1]:
+                target.add(Site(path, line, col, option))
+        sites = tuple(
+            (cid, tuple(sorted(found[cid], key=site_key)))
+            for cid in sorted(found)
+            if cid not in self.failed
+        )
+        return FileOutcome(path, None, sites, nodes)
+
     def walk(self, job: FileJob) -> FileOutcome:
         """Parse ``job`` once, walk it once, and gather each healthy checker's sites."""
         self._renew()
+        native = _native_parse
+        if self.native_parse_eligible and native is not None and self._native_mask is not None:
+            raw = native.analyze(job.data, job.is_test_file, job.is_script, self._native_mask)
+            if raw is not None:
+                return self._native_walk_outcome(
+                    job.path,
+                    cast(
+                        tuple[
+                            int,
+                            tuple[tuple[str, tuple[tuple[int, int, str], ...]] | None, ...],
+                        ],
+                        raw,
+                    ),
+                )
         try:
             tree = parse(job.data)
         except FileSkipped as skip:

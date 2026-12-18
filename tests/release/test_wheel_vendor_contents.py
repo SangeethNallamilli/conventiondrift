@@ -1,7 +1,8 @@
 """T-004 release check: the built wheel ships the vendored PyYAML pure-Python.
 
-CON-59 adds optional CPython-API extensions (``conventiondrift._native_walk`` and
-``conventiondrift._native_report``) outside the vendored tree. The vendored PyYAML
+CON-59 adds optional CPython-API extensions (``conventiondrift._native_walk``,
+``conventiondrift._native_report`` and ``conventiondrift._native_parse``) outside the
+vendored tree. The vendored PyYAML
 package must still ship no compiled or C-extension files; the only compiled artifacts
 the wheel may carry are those specific native modules.
 
@@ -39,9 +40,15 @@ NATIVE_SOURCE = frozenset(
         "conventiondrift/_native_walk.pyi",
         "conventiondrift/_native_report.c",
         "conventiondrift/_native_report.pyi",
+        "conventiondrift/_native_parse.c",
+        "conventiondrift/_native_parse.pyi",
     }
 )
-NATIVE_MODULES = ("conventiondrift/_native_walk", "conventiondrift/_native_report")
+NATIVE_MODULES = (
+    "conventiondrift/_native_walk",
+    "conventiondrift/_native_report",
+    "conventiondrift/_native_parse",
+)
 
 
 def _is_native_binary(name: str) -> bool:

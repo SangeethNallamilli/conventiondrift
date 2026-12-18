@@ -55,7 +55,7 @@ ACTION_NATIVE_PLATFORMS = (
     "windows-arm64",
     "windows-x86_64",
 )
-ACTION_NATIVE_MODULES = ("_native_walk", "_native_report")
+ACTION_NATIVE_MODULES = ("_native_walk", "_native_report", "_native_parse")
 ACTION_NATIVE_UNIX_SUFFIX = ".abi3.so"
 ACTION_NATIVE_WINDOWS_SUFFIX = ".pyd"
 REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -421,6 +421,7 @@ def sdist_files(sdist: Path) -> dict[str, bytes]:
 NATIVE_MODULES = (
     "conventiondrift/_native_walk",
     "conventiondrift/_native_report",
+    "conventiondrift/_native_parse",
 )
 """Optional CPython-API extensions; the only compiled modules a wheel may carry."""
 
