@@ -29,9 +29,16 @@ boundaries and lowercased, contains a word from this fixed v1 list:
 
 ## I-9 JSON report
 
-The report is one JSON object written with sorted keys, 2-space indentation, LF line endings and one
-final newline, with no wall-clock timestamp and no absolute path, so the same input gives the same
-bytes. `render/jsonreport.py` implements it.
+The report is one JSON object written in compact form (no whitespace outside JSON string values)
+with sorted object keys, LF line endings and one final newline, with no wall-clock timestamp and no
+absolute path, so the same input gives the same bytes. The schema is `conventiondrift-report/3`:
+each side's `sites` value is an object with sorted keys `cols`, `flags`, `lines`,
+`option_ids`, `option_names`, `paths`. `cols`, `flags`, `lines` and `option_ids` are parallel
+arrays in the site sort order `(file, line, col, option)`; `flags[i]` is a 0-3 bitmask (bit 0
+`follows`, bit 1 `recent`); `option_ids[i]` indexes `option_names`, the distinct option values
+(string or null) in first-use order; and `paths` lists contiguous `[file, count]` runs in
+ascending file order. Every semantic site field and value matches v1/v2. `render/jsonreport.py`
+implements it.
 
 ### I-9.1 Report strings are raw data
 

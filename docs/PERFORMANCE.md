@@ -10,10 +10,12 @@
 - CLI benchmark command: `conventiondrift check --repo <seeded repo> --base main --head <ref>
   --format json --output <report.json> --stats-out <stats.json>` (same command as
   `tests/bench/benchlib.py::run_check`), with `PYTHONSAFEPATH=1`, no `GITHUB_*`/`GIT_*`
-  environment, and `stdout` discarded because the pretty-printed JSON report is about 2 GB on
-  B10k and is never used for timing assertions. `load_report=False` keeps the parent process from
-  parsing that file when only stats/wall are checked (`test_ac_e_12_large_pr_expected_findings`
-  keeps the default parsed report).
+  environment, and `stdout` discarded because the JSON report is large (about 99 MB on B10k
+  in schema v3; 590 MB in schema v2; the v1 pretty-printed report was about 1.95 GB) and is
+  never used for timing
+  assertions. `load_report=False` keeps the parent process from parsing that file when only
+  stats/wall are checked (`test_ac_e_12_large_pr_expected_findings` keeps the default parsed
+  report).
 - Local runner: Apple M1 Max, 10 CPUs, macOS 15.6, Python 3.11.7, Git 2.46.0. **Caveat:** the
   local host is shared with other agents (load varied from ~5 to ~36 across runs), so absolute
   local numbers are noisy; before/after pairs were taken on the same host and the latest
@@ -29,6 +31,102 @@
   **not hosted-green**, and remaining Slice 2 work continues; newer bench runs do not change
   that status. The pure-Python analysis floor, earlier `bd1f071` evidence and native walker
   path are documented below.
+
+## Hosted report write-floor format changes (schema v2 then v3)
+
+- **Approved decision (2026-12-18):** the owner approved a product-side report format change
+  with a spec update and byte-parity review, to bring the real hosted report stage inside its
+  unchanged 3.75 s tolerance on B10k and AC-E.12. No budget, tolerance, 60 s / 15 s hard limit,
+  125% rule, retry rule or benchmark command changed; no tmpfs, dropped `--output` or other
+  write shortcut was used. v2 was implemented and hosted-benchmarked first; because hosted v2
+  still missed the tolerance, the same approved format change was carried forward to schema v3
+  (columnar, normalized sites), described below.
+
+### Schema v2 hosted result (superseded)
+
+- **Format:** `REPORT_SCHEMA` was `conventiondrift-report/2`, compact JSON with each side's
+  `sites` as fixed-order six-element arrays `[col, file, follows, line, option, recent]`.
+  Every field/value was preserved from v1; native and pure-Python writers emitted identical
+  bytes. `tests/unit/test_render_json.py` and `test_render_native_report.py` covered it.
+- **Exact-head hosted bench run `50240505531` on PR #263 head `47baf606` (base `211062e5`)
+  completed FAILED:** 14 collected tests, 10 passed first time, 0 re-run, 0 skipped.
+  - CI run `50240505675` on the same head succeeded (all jobs green).
+  - **B10k `bench-pr`:** wall 40.564 / 41.538 / 41.471 / 40.767 / 42.189 s (median 41.471 s,
+    under the 60 s hard limit), but `report` was **4.456 / 4.504 / 4.461 / 4.394 / 4.511 s**
+    (all five over the unchanged 3.75 s tolerance = 125% of the 3 s budget).
+  - **AC-E.12 `bench-pr-5000`:** wall 63.795 / 67.269 / 67.838 / 68.190 / 68.902 s (median
+    67.838 s, all five over the 60 s hard limit), `base-analyze` 14.930 / 14.944 / 15.161 /
+    15.204 / 15.524 s (over the 6.25 s tolerance; E.12 base-analyze is owned by the merged
+    PR #264 `22c43059`, which the v3 branch is rebased onto), and `report` **4.576 / 4.652 /
+    4.511 / 4.653 / 4.535 s** (all five over the 3.75 s tolerance).
+  - **B500 `bench-pr` passed:** wall 2.420 / 2.378 / 2.414 / 2.457 / 2.473 s (median 2.420 s);
+    `report` 0.214 / 0.197 / 0.216 / 0.215 / 0.216 s.
+  - **AC-N2.3 regression gates** `b10k` and `b500` failed only because the main-branch baseline
+    still had **0 usable successful main runs (needs 5)**; this is a missing-baseline failure,
+    not a timing result. The 5-run successful main baseline remains pending.
+  - The 589.8 MB B10k v2 report took ~4.4-4.65 s hosted (~130-140 MB/s effective report-stage
+    throughput), so the earlier ~2.3 s estimate was wrong and was not hosted evidence. Parsing
+    the B500 v2 report showed ~52% of its bytes were repeated file strings and ~15% repeated
+    option strings, which motivated v3.
+- **Schema v2 local measurements (historical, superseded by v3; seeded `20261112` repos,
+  macOS arm64 Python 3.11.18, shared host including Slice 2B native parsing; directional, not
+  hosted evidence; 3 identical runs each):**
+
+  | Case | v1 report bytes | v2 report bytes | v2 local report stage (median of 3) | v2 local wall (median of 3) | v2 SHA-256 (3/3 identical) |
+  |---|---:|---:|---:|---:|---|
+  | B10k `bench-pr` | 1,954,053,175 | 589,762,196 | 1.262 s (1.305 / 1.220 / 1.262) | 19.080 s | `9e8077397aa62e1e3a166aec5700ab4155ec392e20d7f907e42ade4897f0b04b` |
+  | B10k `bench-pr-5000` (AC-E.12) | not re-measured in this change | 590,160,351 | 1.210 s (1.210 / 1.235 / 1.182) | 35.715 s | `2f78a7c1a4c4ce127f5f761a578d75e7df28d487ecd7d91e36ad2343e5d2666c` |
+  | B500 `bench-pr` | 98,309,912 | 29,741,749 | 0.065 s (0.065 / 0.065 / 0.064) | 1.487 s | `583e752971b8c48c2cce733c7df2cbcca2fd22f715f33c2a21a641e4d94e2600` |
+
+  B500 v2 converted back row-for-row equaled the v1 report for all 445,206 site rows and every
+  other field aside from the schema string; blocked-native pure-Python B500 bytes/SHA matched
+  native (`583e7529...`; report stage 0.152 s before / 0.180 s after the Slice 2B rebase).
+
+### Schema v3 (current): columnar normalized sites
+
+- **Format:** `REPORT_SCHEMA` is `conventiondrift-report/3`. The report remains compact JSON
+  with sorted object keys, ASCII `\uXXXX` escapes, LF and one final newline; every top-level,
+  rule, side, count, conflict, window, policy, skipped-file and internal-error field is
+  unchanged. Each side's `sites` value is now an object with sorted keys `cols`, `flags`,
+  `lines`, `option_ids`, `option_names`, `paths`: `cols`/`lines` hold each site's position,
+  `flags` is a 0-3 integer bitmask (bit 0 `follows`, bit 1 `recent`), `option_ids` indexes the
+  per-side distinct `option_names` table in deterministic first-use order (string or null),
+  and `paths` lists contiguous `[file, count]` runs in ascending file order. Every semantic
+  site value, site sort order, raw-string rule, lone-surrogate rule and deterministic byte
+  guarantee is preserved. The native `_native_report.c` writer (column buffers, cached option
+  follow flags, grouped path runs) and the pure-Python `jsonreport.py` writer emit identical
+  bytes; generic/hand-built rows keep the defensive eager path. `INTERFACES.md` I-9 and
+  `docs/user/reference/i-9-json-report.md` document v3 and its schema history. Comments,
+  summary and SARIF formats are unchanged.
+- **Measured local v3 results** (seeded `20261112` repos; branch rebased onto
+  `release/develop` `22c43059`, including merged PR #264 and version `0.1.0`; macOS arm64
+  Python 3.11.18; shared host, directional local measurements, not hosted evidence; 3 runs
+  each with identical report bytes/SHA-256):
+
+  | Case | v1 report bytes | v2 report bytes | v3 report bytes | v3 local report stage (median of 3) | v3 local wall (median of 3) | v3 SHA-256 (3/3 identical) |
+  |---|---:|---:|---:|---:|---:|---|
+  | B10k `bench-pr` | 1,954,053,175 | 589,762,196 | **98,974,460** | **0.579 s** (0.581 / 0.579 / 0.574) | 9.581 s | `64b24e1efb3476c69c0d9c6f377ca43f07b5f3dc0bd1aee7d38ade1cf716f39c` |
+  | B10k `bench-pr-5000` (AC-E.12) | not re-measured v1 | 590,160,351 | **99,399,649** | **0.599 s** (0.599 / 0.606 / 0.588) | 12.941 s | `27c208eacb08ca1e52c3e8acd8b6693464979896f3ee4fdbb4f994dd4c7d3b14` |
+  | B500 `bench-pr` | 98,309,912 | 29,741,749 | **5,073,283** | **0.040 s** (0.040 / 0.040 / 0.041) | 0.946 s | `77bfb5ec2cdb10f53a583f6d1086daa8bad4610562fa1f276dc23759c6cac791` |
+
+  B10k v3 is 16.8% of v2 bytes (5.1% of v1), E12 is 16.8% of v2, and B500 is 17.1% of v2
+  (5.2% of v1); B10k sites contain 8,858,980 rows and B500 445,206 rows, all preserved.
+- **Semantic and fallback checks:** decoding the B500 v3 report back to rows equals the B500
+  v2 report for all 445,206 site rows and every other field apart from schema
+  (`/3` vs `/2`) and `tool_version` (`0.1.0` vs the pre-bump v2 capture `0.1.0.dev0`). With
+  `conventiondrift._native_report` blocked in a fresh process, pure-Python B500 emitted the
+  same 5,073,283 bytes and SHA-256 (`77bfb5ec...`) as native; its report stage was 0.157 s
+  versus native 0.040 s median. `tests/unit/test_render_json.py`,
+  `tests/unit/test_render_native_report.py` and the spec suites decode v3 and cover columnar
+  order, flags bits, option null/table order, path runs, hostile Unicode/lone surrogates,
+  chunk boundaries, native/pure byte parity and the blocked-import fallback.
+- **Hosted status:** schema v3 has **not yet been hosted-benchmarked** on an exact CI head.
+  The unchanged `bench.yml` must run on the rebased PR head to confirm the 3.75 s report
+  tolerance and overall hosted results. Local v3 report stage is 0.579-0.599 s on B10k/E12
+  (versus 1.210-1.262 s local for v2, which hosted at 4.39-4.65 s), and report bytes fell to
+  about 99 MB; this is directional only, not hosted proof. All earlier hosted numbers above
+  remain v2/v1 evidence, and T-034/CON-59 is not hosted-green until a fresh exact-head hosted
+  run passes.
 
 ## Hosted baseline before tuning (base `c82938f`)
 
