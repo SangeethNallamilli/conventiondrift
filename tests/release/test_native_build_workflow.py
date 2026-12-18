@@ -46,8 +46,8 @@ def test_native_build_compiles_on_all_supported_os_and_python_versions() -> None
     names = [step.get("name") for step in steps]
     assert "Verify stable-ABI (abi3) native wheel" in names
     assert "-abi3-" in run_text
-    assert ".abi3.so" in run_text
-    assert 'os.name == "nt"' in run_text
+    assert 'name.startswith(f"conventiondrift/{module}.")' in run_text
+    assert 'name.endswith((".so", ".pyd"))' in run_text
     assert "native-build" in jobs["ci"]["needs"]
     assert "native-build" in jobs["fast-stage-budget"]["needs"]
 

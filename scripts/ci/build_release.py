@@ -202,19 +202,20 @@ def detect_action_platform() -> str | None:
     if sys.maxsize <= 2**32:
         return None
     machine = platform.machine().lower()
-    if sys.platform.startswith("linux"):
+    system = str(sys.platform)
+    if system.startswith("linux"):
         if machine in {"x86_64", "amd64"}:
             return "linux-x86_64"
         if machine in {"aarch64", "arm64"}:
             return "linux-aarch64"
         return None
-    if sys.platform == "darwin":
+    if system == "darwin":
         if machine == "arm64":
             return "macos-arm64"
         if machine in {"x86_64", "amd64"}:
             return "macos-x86_64"
         return None
-    if sys.platform == "win32":
+    if system == "win32":
         if machine in {"amd64", "x86_64"}:
             return "windows-x86_64"
         if machine in {"arm64", "aarch64"}:

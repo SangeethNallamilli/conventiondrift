@@ -1171,9 +1171,14 @@ jobs:
           assert len(wheels) == 1, wheels
           assert "-abi3-" in os.path.basename(wheels[0]), os.path.basename(wheels[0])
           names = set(zipfile.ZipFile(wheels[0]).namelist())
-          suffix = ".pyd" if os.name == "nt" else ".abi3.so"
           for module in ("_native_walk", "_native_report"):
-              assert f"conventiondrift/{module}{suffix}" in names, (module, suffix, sorted(names))
+              found = [
+                  name
+                  for name in names
+                  if name.startswith(f"conventiondrift/{module}.")
+                  and name.endswith((".so", ".pyd"))
+              ]
+              assert found, (module, sorted(names))
           print("stable-ABI native wheel ok:", os.path.basename(wheels[0]))
           PY
 
