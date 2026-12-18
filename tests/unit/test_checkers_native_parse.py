@@ -13,6 +13,7 @@ import ast
 import random
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, cast
@@ -85,6 +86,29 @@ _RSS_HELPER = (
     "        value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss\n"
     "        return value if sys.platform == 'darwin' else value * 1024\n"
 )
+
+
+def _run_script(root: Path, script: str) -> subprocess.CompletedProcess[str]:
+    """Run a child script with file-backed output so Windows spawns no pipe reader threads."""
+    with tempfile.TemporaryDirectory(prefix="cd-native-parse-") as tmp:
+        stdout_path = Path(tmp) / "stdout"
+        stderr_path = Path(tmp) / "stderr"
+        with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
+            proc = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter
+                [sys.executable, "-c", script],
+                cwd=root,
+                env={"PYTHONPATH": str(root / "src"), "PATH": "/usr/bin:/bin"},
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                check=False,
+            )
+        return subprocess.CompletedProcess(
+            proc.args,
+            proc.returncode,
+            stdout=stdout_path.read_text(encoding="utf-8", errors="replace"),
+            stderr=stderr_path.read_text(encoding="utf-8", errors="replace"),
+        )
 
 
 def job(path: str, src: str | bytes, *, test: bool | None = None, script: bool = False) -> FileJob:
@@ -505,32 +529,32 @@ def test_native_parse_never_executes_or_imports_analyzed_code(
 
 @needs_native
 def test_native_parse_does_not_trigger_python_audit_events() -> None:
-    events: list[str] = []
-    watched = {
-        "open",
-        "compile",
-        "exec",
-        "import",
-        "socket.connect",
-        "subprocess.Popen",
-        "os.system",
-    }
-
-    def hook(event: str, args: tuple[object, ...]) -> None:
-        if event in watched:
-            events.append(event)
-
-    source = b"import os\nprint(1)\nx = '{}'.format(2)\n"
-    before = len(events)
-    sys.addaudithook(hook)
-    try:
-        raw = _analyze(source)
-        during = events[before:]
-    finally:
-        # The hook cannot be removed; keep it harmless for the rest of this test process.
-        pass
-    assert raw is not None
-    assert during == []
+    """Observe real audit events in a child process: a permanent sys.addaudithook in
+    the pytest process runs Python bytecode inside CPython's trace-install window
+    (CON-78, tests/unit/test_paths.py), killing new threads under coverage on Windows."""
+    root = Path(__file__).resolve().parents[2]
+    script = (
+        "import sys\n"
+        "from conventiondrift.checkers import walk\n"
+        "assert walk._native_parse is not None\n"
+        "watched = {\n"
+        "    'open', 'compile', 'exec', 'import', 'socket.connect',\n"
+        "    'subprocess.Popen', 'os.system',\n"
+        "}\n"
+        "events = []\n"
+        "def hook(event, args):\n"
+        "    if event in watched:\n"
+        "        events.append(event)\n"
+        "sys.addaudithook(hook)\n"
+        "source = b\"import os\\nprint(1)\\nx = '{}'.format(2)\\n\"\n"
+        "raw = walk._native_parse.analyze(source, False, False, 127)\n"
+        "assert raw is not None\n"
+        "assert events == [], events\n"
+        "print('audit-ok')\n"
+    )
+    proc = _run_script(root, script)
+    assert proc.returncode == 0, proc.stderr
+    assert "audit-ok" in proc.stdout
 
 
 def test_native_parse_c_source_has_no_io_network_or_exec_includes() -> None:
@@ -575,14 +599,7 @@ def test_missing_native_parse_extension_falls_back_in_fresh_process() -> None:
         "print('fallback-ok')\n"
     )
     root = Path(__file__).resolve().parents[2]
-    proc = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter
-        [sys.executable, "-c", script],
-        cwd=root,
-        env={"PYTHONPATH": str(root / "src"), "PATH": "/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = _run_script(root, script)
     assert proc.returncode == 0, proc.stderr
     assert "fallback-ok" in proc.stdout
 
@@ -900,14 +917,7 @@ def test_malformed_fstring_tokenize_failure_does_not_leak_rss() -> None:
         "assert after - before < 32 * 1024 * 1024, (before, after)\n"
         "print('leak-ok')\n"
     )
-    proc = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter
-        [sys.executable, "-c", script],
-        cwd=root,
-        env={"PYTHONPATH": str(root / "src"), "PATH": "/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = _run_script(root, script)
     assert proc.returncode == 0, proc.stderr
     assert "leak-ok" in proc.stdout
 
@@ -936,14 +946,7 @@ def test_malformed_comprehension_repeated_scans_do_not_leak_rss(source: bytes) -
         "assert after - before < 4 * 1024 * 1024, (before, after)\n"
         "print('comp-leak-ok')\n"
     )
-    proc = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter
-        [sys.executable, "-c", script],
-        cwd=root,
-        env={"PYTHONPATH": str(root / "src"), "PATH": "/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = _run_script(root, script)
     assert proc.returncode == 0, proc.stderr
     assert "comp-leak-ok" in proc.stdout
 
@@ -964,13 +967,6 @@ def test_many_comprehension_filters_repeated_scans_do_not_leak_rss() -> None:
         "assert after - before < 8 * 1024 * 1024, (before, after)\n"
         "print('filters-leak-ok')\n"
     )
-    proc = subprocess.run(  # noqa: S603 - fixed argv, our own interpreter
-        [sys.executable, "-c", script],
-        cwd=root,
-        env={"PYTHONPATH": str(root / "src"), "PATH": "/usr/bin:/bin"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    proc = _run_script(root, script)
     assert proc.returncode == 0, proc.stderr
     assert "filters-leak-ok" in proc.stdout
