@@ -255,6 +255,21 @@ def test_the_pool_gives_the_same_result_as_inline() -> None:
 
 
 @pytest.mark.usefixtures("cwd_off_sys_path")
+def test_the_pool_dispatches_builtin_checkers_and_matches_inline() -> None:
+    from conventiondrift.checkers import REGISTRY
+
+    files = [*_many(130), py("pkg/broken.py", "def (:\n")]
+    checkers = reg(*REGISTRY)
+    inline = analyze(files, checkers=checkers, is_script=never, max_workers=1)
+    pooled = analyze(files, checkers=checkers, is_script=never, max_workers=2)
+    assert pooled.workers == 2
+    assert pooled.py_sites == inline.py_sites
+    assert pooled.skipped == inline.skipped
+    assert pooled.failed == inline.failed == ()
+    assert (pooled.files_parsed, pooled.ast_nodes) == (inline.files_parsed, inline.ast_nodes)
+
+
+@pytest.mark.usefixtures("cwd_off_sys_path")
 def test_the_pool_is_never_wider_than_the_batch_count(monkeypatch: pytest.MonkeyPatch) -> None:
     # The width the pool is built with, not only the width C7 reports.
     built: list[int | None] = []

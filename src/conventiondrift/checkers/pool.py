@@ -98,6 +98,56 @@ def _analyze_batch_wire(checkers: tuple[Checker, ...], jobs: tuple[FileJob, ...]
             gc.enable()
 
 
+@dataclass(frozen=True, slots=True)
+class _BuiltinCheckerRef:
+    """Wire marker for an exact built-in checker, resolved to REGISTRY in the worker."""
+
+    id: CheckerId
+
+
+_CheckerSpec = Checker | _BuiltinCheckerRef
+
+
+def _encode_checker_specs(checkers: Sequence[Checker]) -> tuple[_CheckerSpec, ...]:
+    """Send exact built-ins by id so workers keep REGISTRY identity for native parsing.
+
+    Pickling a checker normally reconstructs an equal but distinct instance in the
+    spawned worker. ``native_parse_checker_mask`` deliberately certifies only exact
+    built-in identities, so without this marker every pooled worker fell back to
+    ``ast.parse``. Custom, stand-in and wrapper checkers still cross the boundary as
+    themselves and stay on the Python path.
+    """
+    from conventiondrift.checkers import REGISTRY
+
+    by_identity = {id(checker): checker.id for checker in REGISTRY}
+    specs: list[_CheckerSpec] = []
+    for checker in checkers:
+        cid = by_identity.get(id(checker))
+        specs.append(_BuiltinCheckerRef(cid) if cid is not None else checker)
+    return tuple(specs)
+
+
+def _decode_checker_specs(specs: Sequence[_CheckerSpec]) -> tuple[Checker, ...]:
+    """Resolve worker wire specs to the exact checker objects in this process."""
+    from conventiondrift.checkers import REGISTRY
+
+    by_id = {checker.id: checker for checker in REGISTRY}
+    checkers: list[Checker] = []
+    for spec in specs:
+        if isinstance(spec, _BuiltinCheckerRef):
+            checkers.append(by_id[spec.id])
+        else:
+            checkers.append(spec)
+    return tuple(checkers)
+
+
+def _analyze_batch_wire_task(
+    specs: tuple[_CheckerSpec, ...], jobs: tuple[FileJob, ...]
+) -> BatchWire:
+    """Process-pool entry point: resolve checker specs, then analyze the batch."""
+    return _analyze_batch_wire(_decode_checker_specs(specs), jobs)
+
+
 def _decode_sites(path: str, rows: tuple[WireSiteRow, ...]) -> tuple[Site, ...]:
     """Materialise already-validated site rows as the exact frozen slotted ``Site``.
 
@@ -167,6 +217,7 @@ def _run_batches(
             return [analyze_batch(checkers, batch) for batch in work], 0
         context = multiprocessing.get_context("spawn")
         workers = min(len(work), max_workers or context.cpu_count())
+        checker_specs = _encode_checker_specs(checkers)
         with concurrent.futures.ProcessPoolExecutor(
             max_workers=workers,
             mp_context=context,
@@ -177,7 +228,7 @@ def _run_batches(
             # workers are still busy with later batches, instead of making them wait.
             outcomes = [
                 _decode_batch_wire(item)
-                for item in pool.map(_analyze_batch_wire, [checkers] * len(work), work)
+                for item in pool.map(_analyze_batch_wire_task, [checker_specs] * len(work), work)
             ]
     except KeyboardInterrupt:
         raise
