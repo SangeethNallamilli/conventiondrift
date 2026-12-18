@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -41,6 +42,20 @@ from conventiondrift.policy import Inputs, PolicySide
 from conventiondrift.policy.validate import checked_config_path
 
 __all__ = ["pipeline_run"]
+
+# ---------------------------------------------------------------------------
+# DEMO ONLY - DO NOT MERGE.
+# T-N2.3 / CON-60 deliberate production slowdown for the standing AC-N2.3
+# benchmark-regression demo (T-037 / CON-63, Release/DevOps). It exists only on
+# the t-n2.3/benchmark-slowdown branch and must never be merged.
+#
+# A compare run adds a fixed wall-clock delay per discovered head Python file.
+# On the seeded benchmarks this is 10,000 files for B10k (about +50 s on the
+# roughly 84 s pre-optimization main baseline, ~1.6x) and 500 files for B500
+# (about +2.5 s on the roughly 4.6-7.7 s main baseline, ~1.3-1.5x), so the
+# AC-N2.3 median regression gate rejects the branch (>1.20x). Findings, sites,
+# stage budgets and counters are unchanged; this is not a parser/checker bug.
+_DEMO_ONLY_DO_NOT_MERGE_SLOWDOWN_PER_FILE_S = 0.005
 
 #: The Action trigger this run refuses (I-4 exit 4).
 REFUSED_EVENT = "pull_request_target"
@@ -407,6 +422,8 @@ class _Run:
         if head.base_extraction is None:  # compare mode always extracts the base rules
             raise AssertionError("compare mode must carry the base extraction")
         self._record_checker_failures(base.analysis, head.analysis)
+        # DEMO ONLY - DO NOT MERGE: deliberate production slowdown for AC-N2.3.
+        time.sleep(_DEMO_ONLY_DO_NOT_MERGE_SLOWDOWN_PER_FILE_S * len(head.discovery.py_files))
         window_end = self.git.commit_date(head_sha)
         history_started = mark(self.stats)
         history = self._history(
