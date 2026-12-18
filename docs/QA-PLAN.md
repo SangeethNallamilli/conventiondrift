@@ -11,7 +11,7 @@ from the available specification and repository records for owner and QA review.
 that only the owner or QA can confirm is marked **TBD-owner/QA** in §7; this draft does not
 pretend those answers already exist.
 
-**Sources inspected (at `release/develop` `3fc58c23f6c25de2219c10a64c9dff5eefe31421`):**
+**Sources inspected (at `release/develop` `22c430590650a772bd19b7bca686aa9d64ed7e4e`):**
 `docs/SPEC.md` (rev 2, 144 acceptance criteria), `docs/TRACEABILITY.md` (§2 QA scenario
 column and §5–§6), `docs/PLAN.md` (Q-7, phases, T-043, benchmark rulings), `docs/GATES.md`,
 `TEST-STRATEGY.md`, `RELEASING.md`, `tests/manual/CHECKLIST.md`, `docs/RELEASE-LOG.md`,
@@ -70,8 +70,9 @@ IDs and keeps the mapping unchanged.
   workflow was dispatched by DevOps and no first F4.2 run URL exists yet.
 - **Official release tag:** not created. At the recorded handoff it was blocked by
   `__version__ = "0.1.0.dev0"`, no tag ruleset for `refs/tags/v*`, no `release` environment
-  and no published PyPI package. By 2026-12-18 PR #262 (merged into `release/develop` as
-  `3fc58c23f6c25de2219c10a64c9dff5eefe31421`) bumped `__version__` and `CHANGELOG.md` to
+  and no published PyPI package. By 2026-12-18 PR #262 (merge commit
+  `3fc58c23f6c25de2219c10a64c9dff5eefe31421`, included in the current `release/develop` tip
+  `22c430590650a772bd19b7bca686aa9d64ed7e4e`) bumped `__version__` and `CHANGELOG.md` to
   `0.1.0`, and `docs/RELEASE-LOG.md` records the active `release-tags-protected` ruleset
   and the `release` environment with required reviewer and `v*.*.*` tag policy (no secrets).
   The bump still has to reach `main`; the tag itself, PyPI trusted publisher/publication and
@@ -295,7 +296,7 @@ item. Until then the QA recommendation is `PENDING` or `BLOCKED`, never `PASS`.
 ## 8. Document control
 
 This is a draft for review on branch `docs/qa-release-plan-drafts` from `release/develop`
-`3fc58c23f6c25de2219c10a64c9dff5eefe31421`. It changes no code, workflow, budget, threshold,
+`22c430590650a772bd19b7bca686aa9d64ed7e4e`. It changes no code, workflow, budget, threshold,
 repository setting or secret. After owner/QA review, any approved revision should be
 committed with DCO sign-off and the normal review gates; until approved, this file and
 `docs/QA-REPORT.md` are templates only.
