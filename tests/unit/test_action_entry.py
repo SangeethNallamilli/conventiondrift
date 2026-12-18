@@ -52,7 +52,7 @@ def test_the_action_writes_the_four_outputs_and_both_artifacts(tmp_path: Path) -
     assert Path(outputs["sarif-path"]).is_file()
     artifacts = read_artifacts(env)
     assert set(artifacts) == {"report.json", "results.sarif"}
-    assert json.loads(artifacts["report.json"])["schema"] == "conventiondrift-report/1"
+    assert json.loads(artifacts["report.json"])["schema"] == "conventiondrift-report/3"
     assert summary(env) != ""
 
 

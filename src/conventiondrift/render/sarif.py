@@ -18,8 +18,8 @@ finding lines (approved wording, D-PM-40) and passes each whole line through
 ``new_text`` shows the finding and the most-used option without suggested text (D-PM-38).
 No other SARIF field is built from repository text except the location: the artifact URI is
 the repo-relative POSIX path through ``escape.sarif_uri`` (D-TL-97) and the region is the
-rule's line number. The serializer is the
-I-9 one, so the bytes are deterministic and ASCII-only.
+rule's line number. The serializer produces
+deterministic, ASCII-only JSON.
 """
 
 from __future__ import annotations

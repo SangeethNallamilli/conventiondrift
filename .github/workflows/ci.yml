@@ -954,6 +954,255 @@ jobs:
       - name: python -m build --no-isolation
         run: python -m build --no-isolation
 
+  native-build:
+    name: native-build (${{ matrix.os }}, ${{ matrix.python-version }})
+    needs: [lockfile]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install hash-pinned pip, then the build lock
+        run: |
+          python scripts/ci/install_pinned_pip.py
+          python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements/build.txt
+      - name: Verify source-install fallback without a C compiler
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+        run: |
+          rm -rf "${RUNNER_TEMP}/fallback-dist"
+          mkdir -p "${RUNNER_TEMP}/fallback-dist"
+          CC=/nonexistent/cc CXX=/nonexistent/cxx python -m pip wheel --no-deps --no-build-isolation --no-index --wheel-dir "${RUNNER_TEMP}/fallback-dist" .
+          python - <<'PY'
+          import glob, os, subprocess, sys, tempfile, zipfile
+          wheels = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "fallback-dist", "conventiondrift-*.whl"))
+          assert len(wheels) == 1, wheels
+          assert "py3-none-any" in os.path.basename(wheels[0]), wheels[0]
+          names = zipfile.ZipFile(wheels[0]).namelist()
+          compiled = [
+              n
+              for n in names
+              if ("_native_walk." in n or "_native_report." in n or "_native_parse." in n)
+              and n.endswith((".so", ".pyd"))
+          ]
+          assert not compiled, f"compiler-less wheel carried a binary: {compiled}"
+          with tempfile.TemporaryDirectory() as extracted:
+              with zipfile.ZipFile(wheels[0]) as archive:
+                  archive.extractall(extracted)
+              code = (
+                  "import sys; sys.path.insert(0, sys.argv[1]); "
+                  "from conventiondrift.checkers import walk; "
+                  "assert walk.NATIVE_WALK_AVAILABLE is False; "
+                  "assert walk.NATIVE_PARSE_AVAILABLE is False; "
+                  "from conventiondrift.render import jsonreport; "
+                  "assert jsonreport.NATIVE_REPORT_AVAILABLE is False; "
+                  "from conventiondrift.checkers.walk import FileJob, Walker; "
+                  "outcome = Walker([]).walk(FileJob('a.py', b'x = 1\\n', False, False)); "
+                  "assert outcome.nodes == 5, outcome; print('fallback import ok')"
+              )
+              done = subprocess.run([sys.executable, "-I", "-c", code, extracted], capture_output=True, text=True)
+              assert done.returncode == 0, done.stderr
+          print("fallback wheel has no native binary and runs pure Python:", wheels[0])
+          PY
+      - name: Install the package from source with the optional native walker
+        run: |
+          rm -rf build
+          python -m pip install --no-deps --no-build-isolation -e .
+      - name: Verify the native AST walker compiled and matches the Python fallback
+        run: |
+          python - <<'PY'
+          import ast
+          from conventiondrift.checkers import REGISTRY, walk
+          from conventiondrift.checkers.walk import FileJob, Walker
+          assert walk.NATIVE_WALK_AVAILABLE, "native extension did not build"
+          assert walk.NATIVE_PARSE_AVAILABLE, "native parse extension did not build"
+          source = b"import os\nprint(1)\nif __name__ == '__main__':\n    print(2)\n"
+          job = FileJob("a.py", source, False, False)
+          saved_parse = walk._native_parse
+          walk._native_parse = None
+          try:
+              native = Walker([]).walk(job)
+              assert native.nodes == sum(1 for _ in ast.walk(ast.parse(source)))
+              saved_walk = walk._native_walk
+              walk._native_walk = None
+              try:
+                  pure = Walker([]).walk(job)
+              finally:
+                  walk._native_walk = saved_walk
+          finally:
+              walk._native_parse = saved_parse
+          assert native == pure, (native, pure)
+          source_builtin = b"import logging\nlogger = logging.getLogger(__name__)\nprint(1)\n"
+          job_builtin = FileJob("a.py", source_builtin, False, False)
+          w = Walker(tuple(REGISTRY))
+          assert w.native_parse_eligible
+          nat = w.walk(job_builtin)
+          saved_parse = walk._native_parse
+          walk._native_parse = None
+          try:
+              py = Walker(tuple(REGISTRY)).walk(job_builtin)
+          finally:
+              walk._native_parse = saved_parse
+          assert nat == py and nat.nodes == sum(1 for _ in ast.walk(ast.parse(source_builtin)))
+          print("native walker ok:", native.nodes, "nodes; native parse ok:", nat.nodes, "nodes")
+          PY
+          python - <<'PY'
+          from conventiondrift.model import (
+              CheckerPolicy,
+              Counts,
+              InstructionFile,
+              Policy,
+              ReportCounts,
+              Result,
+              Rule,
+              RuleMatch,
+              RuleResult,
+              SideResult,
+              Site,
+              SiteResult,
+              Suggestion,
+              Thresholds,
+              TrustedSiteResults,
+              Verdict,
+              Window,
+          )
+          from conventiondrift.render import jsonreport
+
+          assert jsonreport.NATIVE_REPORT_AVAILABLE, "native report extension did not build"
+          checkers = {
+              cid: CheckerPolicy(True, ())
+              for cid in (
+                  "logging",
+                  "http-client",
+                  "test-framework",
+                  "money",
+                  "string-format",
+                  "exceptions",
+                  "type-hints",
+                  "package-manager",
+              )
+          }
+          policy = Policy(
+              effective_fail_on="none",
+              gated=False,
+              source="base",
+              history_days=90,
+              thresholds=Thresholds(80, 20, 20, 50, 70, 5),
+              excludes=(),
+              max_file_bytes=1048576,
+              checkers=checkers,
+              ignores=(),
+              markers={},
+              paths=None,
+              comment=True,
+              sarif=True,
+              after_merge_notes=(),
+              notes=(),
+          )
+          rule = Rule(
+              id="AGENTS.md:9",
+              file="AGENTS.md",
+              line=9,
+              also_at=(),
+              text="Use requests for HTTP calls",
+              normalized_text="use requests for http calls",
+              checker="http-client",
+              match=RuleMatch(frozenset({"requests"}), frozenset(), 1),
+              scope_dir="",
+              ignored=False,
+              disabled=False,
+          )
+          rows = TrustedSiteResults(
+              [SiteResult(Site("src/a.py", 1, 0, "requests"), follows=True, recent=False)]
+          )
+          head = SideResult(
+              verdict=Verdict.STALE,
+              sites=rows,
+              overall=Counts(1, 0, 1),
+              recent=None,
+              recent_unavailable_reason="no history",
+          )
+          res = Result(
+              mode="compare",
+              base_sha="a" * 40,
+              head_sha="b" * 40,
+              head_only_reason=None,
+              window=Window(end=None, days=90, available=False, unavailable_reason="no history"),
+              policy=policy,
+              instruction_files=(InstructionFile("AGENTS.md", b"# r\n", "", False),),
+              skipped_files=(),
+              rule_results=(
+                  RuleResult(
+                      rule_id=rule.id,
+                      base_rule=None,
+                      head_rule=rule,
+                      base=None,
+                      head=head,
+                      conflict_with=(),
+                      conflict_with_total=0,
+                      conflict_incomplete=False,
+                      case="made-stale-by-code",
+                      causing_files=(),
+                      suggestion=Suggestion("none", None, (), None),
+                  ),
+              ),
+              conflicts=(),
+              unattached_markers=(),
+              internal_errors=(),
+              counts=ReportCounts(0, 0, 0, 0, 0, 0),
+              notes=(),
+              analyzer_python="3.12.7",
+              recognized_rule_files=("AGENTS.md",),
+          )
+          chunks: list[bytes] = []
+          jsonreport.write_report_json(res, chunks.append)
+          expected = jsonreport.render_json(res).encode("utf-8")
+          assert b"".join(chunks) == expected, "native report bytes differ from render_json"
+          saved = jsonreport._native_report
+          jsonreport._native_report = None
+          fallback: list[bytes] = []
+          try:
+              jsonreport.write_report_json(res, fallback.append)
+          finally:
+              jsonreport._native_report = saved
+          assert b"".join(fallback) == expected, "pure-Python fallback bytes differ"
+          print("native report ok:", len(expected), "bytes")
+          PY
+      - name: Verify stable-ABI (abi3) native wheel
+        run: |
+          rm -rf "${RUNNER_TEMP}/abi3-dist"
+          mkdir -p "${RUNNER_TEMP}/abi3-dist"
+          python -m pip wheel --no-deps --no-build-isolation --no-index --wheel-dir "${RUNNER_TEMP}/abi3-dist" .
+          python - <<'PY'
+          import glob, os, zipfile
+          wheels = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "abi3-dist", "conventiondrift-*.whl"))
+          assert len(wheels) == 1, wheels
+          assert "-abi3-" in os.path.basename(wheels[0]), os.path.basename(wheels[0])
+          names = set(zipfile.ZipFile(wheels[0]).namelist())
+          for module in ("_native_walk", "_native_report", "_native_parse"):
+              found = [
+                  name
+                  for name in names
+                  if name.startswith(f"conventiondrift/{module}.")
+                  and name.endswith((".so", ".pyd"))
+              ]
+              assert len(found) == 1, (module, sorted(names))
+          print("stable-ABI native wheel ok:", os.path.basename(wheels[0]))
+          PY
+
   vendor-network:
     name: vendor-network
     needs: [lockfile]
@@ -1791,7 +2040,7 @@ jobs:
     # budgeted step intervals across the fast jobs. Slow lanes (test, test-macos,
     # git-minimum) are deliberately outside this budget.
     if: always() && !cancelled()
-    needs: [pin-lint, lockfile, lint, types, build, vendor-network, secret-scan, dependency-scan, dco, action-e2e, action-runner-matrix, action-runner-matrix-verify]
+    needs: [pin-lint, lockfile, lint, types, build, native-build, vendor-network, secret-scan, dependency-scan, dco, action-e2e, action-runner-matrix, action-runner-matrix-verify]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1847,6 +2096,7 @@ jobs:
       - types
       - test
       - build
+      - native-build
       - vendor-network
       - git-minimum
       # mutation is report-only (D-TL-29, TL decision) and runs only on

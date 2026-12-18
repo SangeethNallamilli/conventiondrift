@@ -255,6 +255,21 @@ def test_the_pool_gives_the_same_result_as_inline() -> None:
 
 
 @pytest.mark.usefixtures("cwd_off_sys_path")
+def test_the_pool_dispatches_builtin_checkers_and_matches_inline() -> None:
+    from conventiondrift.checkers import REGISTRY
+
+    files = [*_many(130), py("pkg/broken.py", "def (:\n")]
+    checkers = reg(*REGISTRY)
+    inline = analyze(files, checkers=checkers, is_script=never, max_workers=1)
+    pooled = analyze(files, checkers=checkers, is_script=never, max_workers=2)
+    assert pooled.workers == 2
+    assert pooled.py_sites == inline.py_sites
+    assert pooled.skipped == inline.skipped
+    assert pooled.failed == inline.failed == ()
+    assert (pooled.files_parsed, pooled.ast_nodes) == (inline.files_parsed, inline.ast_nodes)
+
+
+@pytest.mark.usefixtures("cwd_off_sys_path")
 def test_the_pool_is_never_wider_than_the_batch_count(monkeypatch: pytest.MonkeyPatch) -> None:
     # The width the pool is built with, not only the width C7 reports.
     built: list[int | None] = []
@@ -699,3 +714,101 @@ def test_an_entry_point_flip_handled_as_changed_matches_a_full_base() -> None:
     )
     full = analyze(files, checkers=checkers, is_script=never, entry_points=base_ep)
     assert incremental_base(head, base_changed, flipped).py_sites == full.py_sites
+
+
+def test_incremental_base_restores_gc_state_on_success_and_error() -> None:
+    """The incremental merge pauses cyclic GC only while it runs, even when it raises."""
+    import gc
+
+    checker = PRINT
+    head = analyze(HEAD, checkers=reg(checker), is_script=never)
+    base_changed = analyze(BASE_CHANGED, checkers=reg(checker), is_script=never)
+    gc.enable()
+    try:
+        incremental_base(head, base_changed, CHANGED_HEAD)
+        assert gc.isenabled()
+        with pytest.raises(ValueError, match="overlaps"):
+            incremental_base(head, base_changed, frozenset({"src/same.py"}))
+        assert gc.isenabled()
+    finally:
+        gc.enable()
+
+    gc.disable()
+    try:
+        incremental_base(head, base_changed, CHANGED_HEAD)
+        assert not gc.isenabled()
+        with pytest.raises(ValueError, match="overlaps"):
+            incremental_base(head, base_changed, frozenset({"src/same.py"}))
+        assert not gc.isenabled()
+    finally:
+        gc.enable()
+
+
+def test_analyze_batch_restores_gc_state_on_success_and_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The batch GC pause is always restored, including when a worker batch raises."""
+    import gc
+
+    from conventiondrift.checkers import pool
+    from conventiondrift.checkers.walk import Walker as RealWalker
+
+    real_walker = RealWalker
+    gc.enable()
+    try:
+        outcome = pool.analyze_batch((), ())
+        assert outcome.files == ()
+        assert gc.isenabled()
+
+        def broken_walker(checkers: object) -> object:
+            raise RuntimeError("walker failed")
+
+        monkeypatch.setattr("conventiondrift.checkers.pool.Walker", broken_walker)
+        with pytest.raises(RuntimeError, match="walker failed"):
+            pool.analyze_batch((), ())
+        assert gc.isenabled()
+    finally:
+        gc.enable()
+
+    gc.disable()
+    try:
+        monkeypatch.setattr("conventiondrift.checkers.pool.Walker", real_walker)
+        outcome = pool.analyze_batch((), ())
+        assert outcome.files == ()
+        assert not gc.isenabled()
+        monkeypatch.setattr("conventiondrift.checkers.pool.Walker", broken_walker)
+        with pytest.raises(RuntimeError, match="walker failed"):
+            pool.analyze_batch((), ())
+        assert not gc.isenabled()
+    finally:
+        gc.enable()
+        monkeypatch.setattr("conventiondrift.checkers.pool.Walker", real_walker)
+
+
+def test_analyze_restores_gc_state_when_the_pool_step_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The parent analysis GC pause is restored after pool failure or disablement."""
+    import gc
+
+    from conventiondrift.checkers import pool
+
+    def broken_pool(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("pool failed")
+
+    monkeypatch.setattr(pool, "_run_batches", broken_pool)
+    gc.enable()
+    try:
+        with pytest.raises(RuntimeError, match="pool failed"):
+            pool.analyze([], checkers={}, is_script=lambda _path: False)
+        assert gc.isenabled()
+    finally:
+        gc.enable()
+
+    gc.disable()
+    try:
+        with pytest.raises(RuntimeError, match="pool failed"):
+            pool.analyze([], checkers={}, is_script=lambda _path: False)
+        assert not gc.isenabled()
+    finally:
+        gc.enable()

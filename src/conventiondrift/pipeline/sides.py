@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from conventiondrift.checkers.pool import (
@@ -63,6 +63,9 @@ class BaseSide:
     policy's ignore markers come from the tip, because a PR must not fall back to an older
     policy (SPEC "Base / head", D-PM-22, SC-2.39).
     """
+    deferred_analysis: bool = False
+    """True when ``read_base(..., defer_analysis=True)`` left ``analysis`` empty for
+    ``read_head`` to build incrementally after the full head analysis."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -235,12 +238,53 @@ def read_head(
         if mode == "compare" and base is not None
         else None
     )
+    analysis: Analysis | None = None
+    if mode == "compare" and base is not None and base.deferred_analysis:
+        # Full head parse under head-analyze (25 s budget), then changed base files only
+        # under base-analyze (5 s budget): the inverse split exceeds both DESIGN §5 budgets.
+        with stage_or_null(stats, "head-analyze"):
+            analysis = analyze(
+                discovery.py_files,
+                checkers=enabled,
+                is_script=is_script(policy),
+                entry_points=discovery.entry_points,
+                manifests=discovery.manifest_files,
+                repo_root=repo_root,
+            )
+        rebuilt = _base_from_full_head(
+            git=git,
+            base=base,
+            head_sha=sha,
+            discovery=discovery,
+            policy=policy,
+            checkers=checkers,
+            enabled=enabled,
+            head_analysis=analysis,
+            repo_root=repo_root,
+            stats=stats,
+        )
+        if rebuilt is not None:
+            base = rebuilt
+        else:
+            # Unchanged config is the common case; on a checker-set change, script-path
+            # change or a base-side parse fault keep the legacy full-base path and its
+            # exact failure/counter behaviour. This is rare and never the benchmark case.
+            with stage_or_null(stats, "base-analyze"):
+                full_base_analysis = analyze(
+                    base.discovery.py_files,
+                    checkers=enabled_from_config(checkers, base.config),
+                    is_script=is_script_from_config(base.config),
+                    entry_points=base.discovery.entry_points,
+                    manifests=base.discovery.manifest_files,
+                    repo_root=repo_root,
+                )
+            base = replace(base, analysis=full_base_analysis, deferred_analysis=False)
+            analysis = None
     # Compare-mode incremental head analysis: reuse unchanged base files whenever the
     # changed set is known, base has no failed checkers, every enabled head checker was
     # analyzed in base, and logging script-paths match base. Fall back to full head
     # analysis otherwise.
-    analysis: Analysis | None = None
-    if mode == "compare" and base is not None and not base.analysis.failed:
+    if analysis is None and mode == "compare" and base is not None and not base.analysis.failed:
         base_checker_set = (
             frozenset(base.analysis.py_sites)
             | frozenset(base.analysis.manifest_sites)
@@ -334,6 +378,16 @@ def read_head(
     )
 
 
+def _changed_files(
+    git: TreeReader, base_sha: str, head_sha: str
+) -> Sequence[tuple[str, str | None, str]] | None:
+    """``git.changed_files`` when the reader has it, else ``None`` (cannot prove a delta)."""
+    changes = getattr(git, "changed_files", None)
+    if changes is None:
+        return None
+    return changes(base_sha, head_sha)  # type: ignore[no-any-return]
+
+
 def _changed_head_paths(git: TreeReader, base_sha: str, head_sha: str) -> frozenset[str] | None:
     """Head paths that may differ from base, or ``None`` when the reader cannot say.
 
@@ -341,10 +395,83 @@ def _changed_head_paths(git: TreeReader, base_sha: str, head_sha: str) -> frozen
     prove the head analysis equals the base one, so the caller keeps the fresh head analysis
     instead of reporting base counts for a different head.
     """
-    changes = getattr(git, "changed_files", None)
+    changes = _changed_files(git, base_sha, head_sha)
     if changes is None:
         return None
-    return frozenset(new for status, _old, new in changes(base_sha, head_sha) if new)
+    return frozenset(new for _status, _old, new in changes if new)
+
+
+def _base_from_full_head(
+    *,
+    git: TreeReader,
+    base: BaseSide,
+    head_sha: str,
+    discovery: Discovery,
+    policy: Policy,
+    checkers: Mapping[str, Checker],
+    enabled: Mapping[str, Checker],
+    head_analysis: Analysis,
+    repo_root: str,
+    stats: RunStats | None,
+) -> BaseSide | None:
+    """Build the comparison-base analysis from a full head analysis plus changed base files.
+
+    Returns ``None`` when the fast incremental path cannot prove the result equals the
+    legacy full-base path (checker set, script paths, manifest of changed paths, or no
+    ``changed_files`` support), so ``read_head`` can fall back to the legacy path.
+    """
+    # A checker fault on the full head analysis belongs to the head side only. Do not
+    # fold it into the base through incremental_base: fall back to the legacy full-base
+    # path so healthy base sites and verdicts stay identical to the eager comparison.
+    if head_analysis.failed:
+        return None
+    enabled_ids = frozenset(enabled)
+    base_enabled_ids = frozenset(enabled_from_config(checkers, base.config))
+    if not enabled_ids <= base_enabled_ids:
+        return None
+    if _script_paths_from_policy(policy) != _script_paths_from_config(base.config):
+        return None
+    changes = _changed_files(git, base.sha, head_sha)
+    if changes is None:
+        return None
+    base_paths = frozenset(f.path for f in base.discovery.py_files)
+    head_paths = frozenset(f.path for f in discovery.py_files)
+    changed_new = frozenset(new for _status, _old, new in changes if new)
+    flips = context_changed_paths(
+        (f.path for f in discovery.py_files),
+        discovery.entry_points,
+        base.discovery.entry_points,
+    )
+    reanalyze = (head_paths & (changed_new | flips)) | (head_paths - base_paths)
+    changed_head_paths = reanalyze | (base_paths - head_paths)
+    base_reanalyze: set[str] = set()
+    for status, old, new in changes:
+        if status == "R" and old is not None:
+            base_reanalyze.add(old)
+        elif status == "C":
+            continue
+        else:
+            base_reanalyze.add(new)
+    base_reanalyze.update(base_paths & flips)
+    # A head-side policy/marker change can narrow or empty the discovered scope (for
+    # example deleting AGENTS.md leaves no head instruction scope). Base files absent
+    # from the head discovery still need their own base-analysis below; ordinary
+    # deleted/renamed Python files are already in base_reanalyze via the diff.
+    base_reanalyze.update(base_paths - head_paths)
+    base_files = [f for f in base.discovery.py_files if f.path in base_reanalyze]
+    with stage_or_null(stats, "base-analyze"):
+        base_changed = analyze(
+            base_files,
+            checkers=enabled,
+            is_script=is_script(policy),
+            entry_points=base.discovery.entry_points,
+            manifests=base.discovery.manifest_files,
+            repo_root=repo_root,
+        )
+        if base_changed.failed:
+            return None
+        base_analysis = incremental_base(head_analysis, base_changed, changed_head_paths)
+    return replace(base, analysis=base_analysis, deferred_analysis=False)
 
 
 def read_base(
@@ -359,6 +486,7 @@ def read_base(
     max_file_bytes: int | None = None,
     stats: RunStats | None = None,
     policy_sha: str | None = None,
+    defer_analysis: bool = False,
 ) -> BaseSide:
     """Read the base side: config blob, discovery, and C7's analysis.
 
@@ -415,15 +543,26 @@ def read_base(
                 paths=scope_paths,
                 max_file_bytes=scope_max,
             )
-    with stage_or_null(stats, "base-analyze"):
-        analysis = analyze(
-            discovery.py_files,
-            checkers=enabled_from_config(checkers, config),
-            is_script=is_script_from_config(config),
-            entry_points=discovery.entry_points,
-            manifests=discovery.manifest_files,
-            repo_root=repo_root,
+    if defer_analysis:
+        # The compare runner asks read_head to analyse the head in full and then derive the
+        # base from it incrementally (FEASIBILITY F-3): full head parsing belongs to the
+        # 25 s head-analyze budget and the changed base files to the 5 s base-analyze one.
+        analysis = Analysis(
+            py_sites=MappingProxyType({}),
+            manifest_sites=MappingProxyType({}),
+            skipped=(),
+            failed=(),
         )
+    else:
+        with stage_or_null(stats, "base-analyze"):
+            analysis = analyze(
+                discovery.py_files,
+                checkers=enabled_from_config(checkers, config),
+                is_script=is_script_from_config(config),
+                entry_points=discovery.entry_points,
+                manifests=discovery.manifest_files,
+                repo_root=repo_root,
+            )
     return BaseSide(
         phase=phase,
         sha=sha,
@@ -431,6 +570,7 @@ def read_base(
         discovery=discovery,
         analysis=analysis,
         policy_instruction_files=policy_instruction_files,
+        deferred_analysis=defer_analysis,
     )
 
 

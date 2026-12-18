@@ -14,7 +14,6 @@ Logging arguments such as ``logger.info("%s", x)`` are not ``%`` expressions.
 """
 
 import ast
-from collections.abc import Iterator
 
 from conventiondrift.model import FileContext, Site
 
@@ -36,22 +35,22 @@ class FormatSites:
     def __init__(self) -> None:
         self._specs: set[ast.AST] = set()
 
-    def note_spec(self, node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+    def note_spec(self, node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
         """Handler for ``ast.FormattedValue``; gives no site."""
         if isinstance(node, ast.FormattedValue) and node.format_spec is not None:
             self._specs.add(node.format_spec)
-        return iter(())
+        return ()
 
-    def f_string(self, node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+    def f_string(self, node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
         """Handler for ``ast.JoinedStr``."""
         if not isinstance(node, ast.JoinedStr):
-            return
+            return ()
         if node in self._specs:
             self._specs.discard(node)
-            return
-        yield Site(ctx.path, node.lineno, node.col_offset, "f-string")
+            return ()
+        return (Site(ctx.path, node.lineno, node.col_offset, "f-string"),)
 
-    def format_call(self, node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+    def format_call(self, node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
         """Handler for ``ast.Call``."""
         if (
             isinstance(node, ast.Call)
@@ -59,13 +58,15 @@ class FormatSites:
             and node.func.attr == "format"
             and _is_str_literal(node.func.value)
         ):
-            yield Site(ctx.path, node.lineno, node.col_offset, "format")
+            return (Site(ctx.path, node.lineno, node.col_offset, "format"),)
+        return ()
 
-    def percent(self, node: ast.AST, ctx: FileContext) -> Iterator[Site]:
+    def percent(self, node: ast.AST, ctx: FileContext) -> tuple[Site, ...]:
         """Handler for ``ast.BinOp``."""
         if (
             isinstance(node, ast.BinOp)
             and isinstance(node.op, ast.Mod)
             and _is_str_literal(node.left)
         ):
-            yield Site(ctx.path, node.lineno, node.col_offset, "percent")
+            return (Site(ctx.path, node.lineno, node.col_offset, "percent"),)
+        return ()

@@ -1,9 +1,13 @@
 """C11 JSON report: INTERFACES I-9, ``--format json`` and ``report-path`` (T-026).
 
-The report is one JSON object with sorted keys, 2-space indentation, LF line endings and one
-final newline. It has no wall-clock timestamp and no absolute path, so the same input gives
-the same bytes (AC-N4.1). ``Result`` maps to I-9 one-to-one (I-13): field names follow I-9,
-``percent`` is computed here for display only, and instruction files are listed as paths.
+The report is one JSON object in compact form with sorted object keys, LF line endings and one
+final newline. Schema v3 stores each side's sites columnar: four per-site arrays
+(``cols``, ``flags``, ``lines``, ``option_ids``), an ``option_names`` table and grouped
+``paths`` runs. It contains the same semantic site fields and values as v1/v2 (flags preserves
+the two booleans bit-for-bit) while keeping millions of sites practical to write. It has no
+wall-clock timestamp and no absolute path, so the same input gives the same bytes (AC-N4.1).
+``Result`` maps to I-9 one-to-one (I-13): field names follow I-9, ``percent`` is computed here
+for display only, and instruction files are listed as paths.
 
 Repository text (rule text, paths, options, ``new_text``) is data here, not markup: the
 serializer encodes it as JSON strings with ``ensure_ascii``, so every non-ASCII character,
@@ -21,8 +25,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from itertools import islice
-from typing import Final, TypeAlias
+from typing import Any, Final, TypeAlias, cast
 
 from conventiondrift import __version__
 from conventiondrift.checkers import REGISTRY
@@ -30,6 +33,7 @@ from conventiondrift.fallback import safe_error
 from conventiondrift.model import (
     Alternative,
     CausingFile,
+    CompactSiteResults,
     Conflict,
     Counts,
     InternalError,
@@ -39,14 +43,29 @@ from conventiondrift.model import (
     SiteResult,
     SkippedFile,
     Suggestion,
+    TrustedSiteResults,
     Window,
 )
 from conventiondrift.render.display import display_rule
 
+_native_report: Any = None
+try:  # optional CPython C-API site-row writer; pure-Python writer below is the fallback
+    from conventiondrift import _native_report as _native_report_extension
+except ImportError:  # pragma: no cover - exercised where the extension is not built
+    pass
+else:
+    _native_report = _native_report_extension
+
+NATIVE_REPORT_AVAILABLE = _native_report is not None
+_MIN_I64 = -(1 << 63)
+_MAX_I64 = (1 << 63) - 1
+
 __all__ = [
     "EXPERIMENTAL_CHECKERS",
+    "NATIVE_REPORT_AVAILABLE",
     "REPORT_SCHEMA",
     "dump_json",
+    "dump_report_json",
     "ordered_rule_results",
     "percent",
     "render_json",
@@ -54,7 +73,7 @@ __all__ = [
     "write_report_json",
 ]
 
-REPORT_SCHEMA: Final = "conventiondrift-report/1"
+REPORT_SCHEMA: Final = "conventiondrift-report/3"
 """I-9 ``schema``."""
 
 EXPERIMENTAL_CHECKERS: Final = frozenset(c.id for c in REGISTRY if c.experimental)
@@ -66,20 +85,35 @@ JsonValue: TypeAlias = (
 
 
 def dump_json(obj: Mapping[str, JsonValue]) -> str:
-    """The I-9 JSON style: sorted keys, 2-space indent, ASCII only, LF, one final newline.
+    """Pretty JSON for SARIF: sorted keys, 2-space indent, ASCII only, LF, one final newline.
 
     ``allow_nan=False`` keeps the output strict JSON; no value here can be NaN or infinite.
     """
     return json.dumps(obj, sort_keys=True, indent=2, ensure_ascii=True, allow_nan=False) + "\n"
 
 
+def dump_report_json(obj: Mapping[str, JsonValue]) -> str:
+    """The I-9 v3 report style: sorted keys, compact separators, ASCII only, one final newline.
+
+    ``allow_nan=False`` keeps the output strict JSON; no value here can be NaN or infinite.
+    """
+    return (
+        json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+        + "\n"
+    )
+
+
 class _SiteRows:
-    """A side's sites, streamed straight from ``SiteResult`` (never a list of dicts)."""
+    """A side's v3 sites object, streamed straight from ``SiteResult``."""
 
-    __slots__ = ("sites",)
+    __slots__ = ("cache_key", "sites")
 
-    def __init__(self, sites: Sequence[SiteResult]) -> None:
+    def __init__(self, sites: Sequence[SiteResult], cache_key: int | None = None) -> None:
         self.sites = sites
+        self.cache_key = cache_key
+
+
+_SIDE_CHUNK_CACHE: dict[int, tuple[bytes, ...]] = {}
 
 
 class _StreamRows:
@@ -97,6 +131,8 @@ class _StreamRows:
 # The two caches below live for the process: the writer is single-run and single-threaded,
 # and the small caps bound their entry count, not their bytes. Do not reuse a thread.
 _STRING_CACHE: dict[str, bytes] = {}
+_INT_CACHE: dict[int, bytes] = {}
+_INT_TABLE: tuple[bytes, ...] = tuple(str(value).encode("ascii") for value in range(8192))
 _CACHE_LIMIT: Final = 100_000
 
 
@@ -109,6 +145,18 @@ def _string_bytes(value: str) -> bytes:
     if len(_STRING_CACHE) < _CACHE_LIMIT:
         _STRING_CACHE[value] = encoded
     return encoded
+
+
+def _int_bytes(value: int) -> bytes:
+    """``str(value).encode("ascii")`` cached: site line/column numbers repeat constantly."""
+    if 0 <= value < len(_INT_TABLE):
+        return _INT_TABLE[value]
+    cached = _INT_CACHE.get(value)
+    if cached is None:
+        cached = str(value).encode("ascii")
+        if len(_INT_CACHE) < _CACHE_LIMIT:
+            _INT_CACHE[value] = cached
+    return cached
 
 
 def _scalar_bytes(value: object) -> bytes:
@@ -127,101 +175,16 @@ def _scalar_bytes(value: object) -> bytes:
     if value is False:
         return b"false"
     if type(value) is int:
-        return str(value).encode("ascii")
+        return _int_bytes(value)
     return json.dumps(value, ensure_ascii=True, allow_nan=False).encode("ascii")
 
 
-def _site_scalar_bytes(value: object) -> bytes:
-    """One site scalar exactly as ``json.dumps`` writes it (CON-87 review B1).
-
-    A string keeps the path cache; every other value goes through ``_scalar_bytes``. So a
-    ``bool`` is ``true``/``false`` (not ``True``/``False``), ``None`` is ``null``, a string
-    is quoted, and NaN raises where the eager path raises.
-    """
-    return _string_bytes(value) if isinstance(value, str) else _scalar_bytes(value)
-
-
-def _site_template(item_level: int) -> bytes:
-    # Keep these keys in step with _site and model.Site/SiteResult. The streaming writer
-    # emits directly from SiteResult, so a field added to _site alone would change the
-    # eager bytes; the byte-identity test fails loudly if either side drifts.
-    key_indent = b" " * (2 * (item_level + 1))
-    close_indent = b" " * (2 * item_level)
-    return (
-        b"{\n"
-        + key_indent
-        + b'"col": %s,\n'
-        + key_indent
-        + b'"file": %s,\n'
-        + key_indent
-        + b'"follows": %s,\n'
-        + key_indent
-        + b'"line": %s,\n'
-        + key_indent
-        + b'"option": %s,\n'
-        + key_indent
-        + b'"recent": %s\n'
-        + close_indent
-        + b"}"
-    )
-
-
-_SITE_TEMPLATES: dict[int, bytes] = {}
-
-
-def _site_bytes(item: SiteResult, item_level: int) -> bytes:
-    """One I-9 site object, byte-identical to ``json.dumps(indent=2)``.
-
-    This runs once per site, so the common field types take exact no-encoder fast paths:
-    a plain ``int`` is ``str`` (never a ``bool``, which is checked by identity), a ``str``
-    uses the path cache, and ``None``/``bool`` map to their literals. Everything else
-    falls back to :func:`_site_scalar_bytes`, so the emitted bytes are always the JSON
-    encoder's (CON-87 review B1).
-    """
-    template = _SITE_TEMPLATES.get(item_level)
-    if template is None:
-        template = _SITE_TEMPLATES[item_level] = _site_template(item_level)
-    site = item.site
-    col = site.col
-    line = site.line
-    file = site.file
-    option = site.option
-    follows = item.follows
-    recent = item.recent
-    return template % (
-        str(col).encode("ascii") if type(col) is int else _site_scalar_bytes(col),
-        _string_bytes(file) if isinstance(file, str) else _site_scalar_bytes(file),
-        b"true"
-        if follows is True
-        else b"false"
-        if follows is False
-        else _site_scalar_bytes(follows),
-        str(line).encode("ascii") if type(line) is int else _site_scalar_bytes(line),
-        b"null"
-        if option is None
-        else _string_bytes(option)
-        if isinstance(option, str)
-        else _site_scalar_bytes(option),
-        b"null"
-        if recent is None
-        else b"true"
-        if recent is True
-        else b"false"
-        if recent is False
-        else _site_scalar_bytes(recent),
-    )
-
-
-def _indent(level: int) -> bytes:
-    return b" " * (2 * level)
-
-
 def _iter_json(value: object, level: int) -> Iterator[bytes]:
-    """Exactly the bytes ``json.dumps(..., sort_keys=True, indent=2, ensure_ascii=True)``.
+    """Exactly the bytes ``json.dumps(..., sort_keys=True, separators=(",", ":"))``.
 
     Containers are walked here; scalars go through the C encoder. A side's ``sites`` is
-    the only large list, and it has a tight per-item path, so the document never exists as
-    one string or one bytes object.
+    the only large object, and it has a tight streaming path, so the document never exists
+    as one string or one bytes object. ``level`` is kept for the internal writer contract.
     """
     if isinstance(value, _SiteRows):
         yield from _iter_sites(value, level)
@@ -242,7 +205,6 @@ def _iter_mapping(value: Mapping[str, object], level: int) -> Iterator[bytes]:
     if not value:
         yield b"{}"
         return
-    inner = _indent(level + 1)
     yield b"{"
     first = True
     for key in sorted(value):
@@ -250,13 +212,9 @@ def _iter_mapping(value: Mapping[str, object], level: int) -> Iterator[bytes]:
             first = False
         else:
             yield b","
-        yield b"\n"
-        yield inner
         yield _string_bytes(key)
-        yield b": "
+        yield b":"
         yield from _iter_json(value[key], level + 1)
-    yield b"\n"
-    yield _indent(level)
     yield b"}"
 
 
@@ -267,57 +225,428 @@ def _iter_sequence(value: Iterable[object], level: int) -> Iterator[bytes]:
     except StopIteration:
         yield b"[]"
         return
-    inner = _indent(level + 1)
     yield b"["
-    yield b"\n"
-    yield inner
     yield from _iter_json(first_item, level + 1)
     for item in items:
-        yield b",\n"
-        yield inner
+        yield b","
         yield from _iter_json(item, level + 1)
-    yield b"\n"
-    yield _indent(level)
     yield b"]"
+
+
+def _trusted_rows_are_fast(sites: Sequence[SiteResult]) -> bool:
+    """True when every trusted row has the exact scalar types the fast writers expect."""
+    for item in sites:
+        site = item.site
+        if not (
+            type(site.col) is int
+            and _MIN_I64 <= site.col <= _MAX_I64
+            and type(site.line) is int
+            and _MIN_I64 <= site.line <= _MAX_I64
+            and isinstance(site.file, str)
+            and (site.option is None or isinstance(site.option, str))
+            and type(item.follows) is bool
+            and type(item.recent) is bool
+        ):
+            return False
+    return True
+
+
+_EMPTY_SITES_OBJECT: Final = (
+    b'{"cols":[],"flags":[],"lines":[],"option_ids":[],"option_names":[],"paths":[]}'
+)
+_FLAG_BYTES: Final = (b"0", b"1", b"2", b"3")
+
+
+def _sites_object(sites: Sequence[SiteResult] | object) -> dict[str, JsonValue]:
+    """The I-9 v3 ``sites`` object for one side, built eagerly for ``report_object``.
+
+    The column arrays keep the sorted site order. ``paths`` lists each contiguous file run
+    as ``[file, count]``; ``option_names`` is the distinct option table in first-use order.
+    ``flags`` packs follows (bit 0, value 1) and recent (bit 1, value 2). Every raw string
+    value appears once in its table and is encoded by the normal JSON string encoder.
+    """
+    cols: list[JsonValue] = []
+    flags: list[JsonValue] = []
+    lines: list[JsonValue] = []
+    option_ids: list[JsonValue] = []
+    option_names: list[JsonValue] = []
+    paths: list[JsonValue] = []
+    option_lookup: dict[object, int] = {}
+    have_file = False
+    previous_file: object = None
+    run_count = 0
+    iterable = cast("Iterable[SiteResult]", sites)
+    for item in iterable:
+        site = item.site
+        follows = item.follows
+        recent = item.recent
+        if type(follows) is not bool or type(recent) is not bool:
+            raise TypeError("site follows/recent must be bool")
+        file = site.file
+        if not have_file or file != previous_file:
+            if have_file:
+                paths.append(cast("JsonValue", [previous_file, run_count]))
+            previous_file = file
+            run_count = 1
+            have_file = True
+        else:
+            run_count += 1
+        cols.append(site.col)
+        lines.append(site.line)
+        option = site.option
+        try:
+            option_id = option_lookup[option]
+        except KeyError:
+            option_id = len(option_names)
+            option_lookup[option] = option_id
+            option_names.append(cast("JsonValue", option))
+        option_ids.append(option_id)
+        flags.append((1 if follows else 0) | (2 if recent else 0))
+    if have_file:
+        paths.append(cast("JsonValue", [previous_file, run_count]))
+    return {
+        "cols": cols,
+        "flags": flags,
+        "lines": lines,
+        "option_ids": option_ids,
+        "option_names": option_names,
+        "paths": paths,
+    }
+
+
+def _render_sites_compact_py(sites: CompactSiteResults) -> bytes:
+    """Pure-Python v3 ``sites`` bytes for validated ``CompactSiteResults``."""
+    raw_sites = sites.sites
+    follow_map = sites.follow_map
+    recent_by_file = sites.recent_by_file
+    cols = bytearray()
+    flags = bytearray()
+    lines = bytearray()
+    option_ids = bytearray()
+    option_names = bytearray()
+    paths = bytearray()
+    option_meta: dict[object, tuple[int, int]] = {}
+    int_table = _INT_TABLE
+    int_limit = len(int_table)
+    string_cache_get = _STRING_CACHE.get
+    string_bytes = _string_bytes
+    flag_bytes = _FLAG_BYTES
+    have_file = False
+    previous_file: object = None
+    previous_file_bytes = b""
+    run_count = 0
+    path_pairs = 0
+    opt_count = 0
+    recent_set: frozenset[int] | None = None
+    first = True
+    for site in raw_sites:
+        col = site.col
+        line = site.line
+        file = site.file
+        option = cast("object", site.option)
+        if first:
+            first = False
+        else:
+            cols.append(44)
+            flags.append(44)
+            lines.append(44)
+            option_ids.append(44)
+        if 0 <= col < int_limit:
+            cols.extend(int_table[col])
+        else:
+            cols.extend(_int_bytes(col))
+        if 0 <= line < int_limit:
+            lines.extend(int_table[line])
+        else:
+            lines.extend(_int_bytes(line))
+        if not have_file:
+            have_file = True
+            previous_file = file
+            run_count = 1
+            cached_file = string_cache_get(file)
+            previous_file_bytes = cached_file if cached_file is not None else string_bytes(file)
+            recent_set = recent_by_file.get(file) if recent_by_file else None
+        elif file != previous_file:
+            if path_pairs:
+                paths.append(44)
+            paths.append(91)
+            paths.extend(previous_file_bytes)
+            paths.append(44)
+            paths.extend(_int_bytes(run_count))
+            paths.append(93)
+            path_pairs += 1
+            previous_file = file
+            run_count = 1
+            cached_file = string_cache_get(file)
+            previous_file_bytes = cached_file if cached_file is not None else string_bytes(file)
+            recent_set = recent_by_file.get(file) if recent_by_file else None
+        else:
+            run_count += 1
+        meta = option_meta.get(option)
+        if meta is None:
+            option_id = opt_count
+            opt_count += 1
+            follows_flag = 1 if follow_map[cast("str", option)] else 0
+            meta = (option_id, follows_flag)
+            option_meta[option] = meta
+            if option_id:
+                option_names.append(44)
+            if option is None:
+                option_names.extend(b"null")
+            else:
+                option_text = cast("str", option)
+                cached_option = string_cache_get(option_text)
+                option_names.extend(
+                    cached_option if cached_option is not None else string_bytes(option_text)
+                )
+        option_id, follows_flag = meta
+        if option_id < int_limit:
+            option_ids.extend(int_table[option_id])
+        else:
+            option_ids.extend(_int_bytes(option_id))
+        recent_flag = 2 if (recent_set is not None and line in recent_set) else 0
+        flags.extend(flag_bytes[follows_flag | recent_flag])
+    if have_file:
+        if path_pairs:
+            paths.append(44)
+        paths.append(91)
+        paths.extend(previous_file_bytes)
+        paths.append(44)
+        paths.extend(_int_bytes(run_count))
+        paths.append(93)
+    return (
+        b'{"cols":['
+        + bytes(cols)
+        + b'],"flags":['
+        + bytes(flags)
+        + b'],"lines":['
+        + bytes(lines)
+        + b'],"option_ids":['
+        + bytes(option_ids)
+        + b'],"option_names":['
+        + bytes(option_names)
+        + b'],"paths":['
+        + bytes(paths)
+        + b"]}"
+    )
+
+
+def _render_sites_trusted_py(sites: Sequence[SiteResult]) -> bytes:
+    """Pure-Python v3 ``sites`` bytes for validated ``TrustedSiteResults`` rows."""
+    cols = bytearray()
+    flags = bytearray()
+    lines = bytearray()
+    option_ids = bytearray()
+    option_names = bytearray()
+    paths = bytearray()
+    option_lookup: dict[object, int] = {}
+    int_table = _INT_TABLE
+    int_limit = len(int_table)
+    string_cache_get = _STRING_CACHE.get
+    string_bytes = _string_bytes
+    flag_bytes = _FLAG_BYTES
+    have_file = False
+    previous_file: object = None
+    previous_file_bytes = b""
+    run_count = 0
+    path_pairs = 0
+    opt_count = 0
+    first = True
+    for item in sites:
+        site = item.site
+        col = site.col
+        line = site.line
+        file = site.file
+        option = cast("object", site.option)
+        if first:
+            first = False
+        else:
+            cols.append(44)
+            flags.append(44)
+            lines.append(44)
+            option_ids.append(44)
+        if 0 <= col < int_limit:
+            cols.extend(int_table[col])
+        else:
+            cols.extend(_int_bytes(col))
+        if 0 <= line < int_limit:
+            lines.extend(int_table[line])
+        else:
+            lines.extend(_int_bytes(line))
+        if not have_file:
+            have_file = True
+            previous_file = file
+            run_count = 1
+            cached_file = string_cache_get(file)
+            previous_file_bytes = cached_file if cached_file is not None else string_bytes(file)
+        elif file != previous_file:
+            if path_pairs:
+                paths.append(44)
+            paths.append(91)
+            paths.extend(previous_file_bytes)
+            paths.append(44)
+            paths.extend(_int_bytes(run_count))
+            paths.append(93)
+            path_pairs += 1
+            previous_file = file
+            run_count = 1
+            cached_file = string_cache_get(file)
+            previous_file_bytes = cached_file if cached_file is not None else string_bytes(file)
+        else:
+            run_count += 1
+        option_id = option_lookup.get(option)
+        if option_id is None:
+            option_id = opt_count
+            opt_count += 1
+            option_lookup[option] = option_id
+            if option_id:
+                option_names.append(44)
+            if option is None:
+                option_names.extend(b"null")
+            else:
+                option_text = cast("str", option)
+                cached_option = string_cache_get(option_text)
+                option_names.extend(
+                    cached_option if cached_option is not None else string_bytes(option_text)
+                )
+        if option_id < int_limit:
+            option_ids.extend(int_table[option_id])
+        else:
+            option_ids.extend(_int_bytes(option_id))
+        flags.extend(flag_bytes[(1 if item.follows else 0) | (2 if item.recent else 0)])
+    if have_file:
+        if path_pairs:
+            paths.append(44)
+        paths.append(91)
+        paths.extend(previous_file_bytes)
+        paths.append(44)
+        paths.extend(_int_bytes(run_count))
+        paths.append(93)
+    return (
+        b'{"cols":['
+        + bytes(cols)
+        + b'],"flags":['
+        + bytes(flags)
+        + b'],"lines":['
+        + bytes(lines)
+        + b'],"option_ids":['
+        + bytes(option_ids)
+        + b'],"option_names":['
+        + bytes(option_names)
+        + b'],"paths":['
+        + bytes(paths)
+        + b"]}"
+    )
+
+
+def _native_site_chunks(sites: object) -> Iterator[bytes] | None:
+    """Native chunk iterator for validated compact/trusted rows, or None for fallback."""
+    native = _native_report
+    if native is None:
+        return None
+    if isinstance(sites, CompactSiteResults) and sites.fast_json:
+        follow_map = sites.follow_map
+        recent_by_file = sites.recent_by_file
+        if type(sites.sites) is tuple and type(follow_map) is dict and type(recent_by_file) is dict:
+            chunks: Iterator[bytes] = native.iter_sites(
+                0,
+                sites.sites,
+                follow_map,
+                recent_by_file,
+                _string_bytes,
+            )
+            return chunks
+        return None
+    if type(sites) is TrustedSiteResults and _trusted_rows_are_fast(sites):
+        chunks = native.iter_sites(1, sites, {}, {}, _string_bytes)
+        return chunks
+    return None
 
 
 def _iter_sites(rows: _SiteRows, level: int) -> Iterator[bytes]:
     sites = rows.sites
     if not sites:
-        yield b"[]"
+        yield _EMPTY_SITES_OBJECT
         return
-    item_level = level + 1
-    inner = _indent(item_level)
-    yield b"["
-    yield b"\n"
-    yield inner
-    yield _site_bytes(sites[0], item_level)
-    for item in islice(sites, 1, None):
-        yield b",\n"
-        yield inner
-        yield _site_bytes(item, item_level)
-    yield b"\n"
-    yield _indent(level)
-    yield b"]"
+    cached = _SIDE_CHUNK_CACHE.get(rows.cache_key) if rows.cache_key is not None else None
+    if cached is not None:
+        yield from cached
+        return
+    output: list[bytes] | None = [] if rows.cache_key is not None else None
+    native_chunks = _native_site_chunks(sites)
+    if native_chunks is not None:
+        for chunk in native_chunks:
+            if output is not None:
+                output.append(chunk)
+            yield chunk
+        if output is not None and rows.cache_key is not None:
+            _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
+        return
+    if (
+        isinstance(sites, CompactSiteResults)
+        and sites.fast_json
+        and type(sites.sites) is tuple
+        and type(sites.follow_map) is dict
+        and type(sites.recent_by_file) is dict
+    ):
+        chunk = _render_sites_compact_py(sites)
+        if output is not None:
+            output.append(chunk)
+        yield chunk
+        if output is not None and rows.cache_key is not None:
+            _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
+        return
+    if type(sites) is TrustedSiteResults and _trusted_rows_are_fast(sites):
+        chunk = _render_sites_trusted_py(sites)
+        if output is not None:
+            output.append(chunk)
+        yield chunk
+        if output is not None and rows.cache_key is not None:
+            _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
+        return
+    for chunk in _iter_json(_sites_object(sites), level):
+        if output is not None:
+            output.append(chunk)
+        yield chunk
+    if output is not None and rows.cache_key is not None:
+        _SIDE_CHUNK_CACHE[rows.cache_key] = tuple(output)
 
 
 def write_report_json(result: Result, write: Callable[[bytes], None]) -> None:
     """Stream the I-9 report to ``write`` in bounded chunks, byte-identical to ``render_json``.
 
     The document is never materialised as one ``str`` or one ``bytes``: containers are
-    walked, a side's sites are emitted one at a time, and chunks are flushed at about 1 MiB.
+    walked, native compact/trusted site chunks are written directly, and >=512 KiB chunks
+    pass straight through without a join/copy; small structural pieces are joined once.
     """
-    buffer: list[bytes] = []
-    buffered = 0
-    for chunk in _iter_json(_report_document(result), 0):
-        buffer.append(chunk)
-        buffered += len(chunk)
-        if buffered >= 1 << 20:
-            write(b"".join(buffer))
-            buffer.clear()
-            buffered = 0
-    buffer.append(b"\n")
-    write(b"".join(buffer))
+    threshold = 1 << 19
+    pending: list[bytes] = []
+    pending_size = 0
+
+    def flush() -> None:
+        nonlocal pending_size
+        if pending:
+            write(b"".join(pending))
+            pending.clear()
+            pending_size = 0
+
+    _SIDE_CHUNK_CACHE.clear()
+    try:
+        for chunk in _iter_json(_report_document(result), 0):
+            if not chunk:
+                continue
+            if len(chunk) >= threshold:
+                flush()
+                write(chunk)
+                continue
+            pending.append(chunk)
+            pending_size += len(chunk)
+            if pending_size >= threshold:
+                flush()
+        pending.append(b"\n")
+        flush()
+    finally:
+        _SIDE_CHUNK_CACHE.clear()
 
 
 def ordered_rule_results(result: Result) -> tuple[RuleResult, ...]:
@@ -361,37 +690,28 @@ def _counts(counts: Counts) -> dict[str, JsonValue]:
     }
 
 
-def _site(item: SiteResult) -> dict[str, JsonValue]:
-    site = item.site
-    return {
-        "file": site.file,
-        "line": site.line,
-        "col": site.col,
-        "option": site.option,
-        "follows": item.follows,
-        "recent": item.recent,
-    }
-
-
 def _side(side: SideResult | None) -> dict[str, JsonValue] | None:
     if side is None:
         return None
     return {
         "verdict": str(side.verdict.value),
-        "sites": [_site(item) for item in side.sites],
+        "sites": _sites_object(side.sites),
         "overall": _counts(side.overall),
         "recent": _counts(side.recent) if side.recent is not None else None,
         "recent_unavailable_reason": side.recent_unavailable_reason,
     }
 
 
-def _side_stream(side: SideResult | None) -> dict[str, JsonValue] | None:
-    """``_side`` without materialising the site dicts: the writer streams ``_SiteRows``."""
+def _side_stream(
+    side: SideResult | None, duplicate_ids: frozenset[int] = frozenset()
+) -> dict[str, JsonValue] | None:
+    """``_side`` with the v3 sites object left lazy as ``_SiteRows`` for the writer."""
     if side is None:
         return None
+    key = id(side.sites)
     return {
         "verdict": str(side.verdict.value),
-        "sites": _SiteRows(side.sites),  # type: ignore[dict-item]
+        "sites": _SiteRows(side.sites, key if key in duplicate_ids else None),  # type: ignore[dict-item]
         "overall": _counts(side.overall),
         "recent": _counts(side.recent) if side.recent is not None else None,
         "recent_unavailable_reason": side.recent_unavailable_reason,
@@ -472,11 +792,11 @@ def report_object(result: Result) -> dict[str, JsonValue]:
     """The I-9 object for ``result``, before serialization.
 
     Sort orders (I-9): ``rules`` by (file, line, rule_id) - the defined order, see
-    :func:`ordered_rule_results` - ``sites`` by (file, line, col, option) and
-    ``skipped_files`` by (path, reason). ``sites`` arrive sorted (I-13 invariants);
-    instruction files, rules and skipped files are sorted here so neither file-system order
-    nor C10's internal tie-break can leak into the bytes. ``analyzer_python`` is never
-    written (DESIGN §10 B3).
+    :func:`ordered_rule_results` - sites by (file, line, col, option) and
+    ``skipped_files`` by (path, reason). Sites arrive sorted (I-13 invariants) and are
+    encoded in v3 columnar form; instruction files, rules and skipped files are sorted here
+    so neither file-system order nor C10's internal tie-break can leak into the bytes.
+    ``analyzer_python`` is never written (DESIGN §10 B3).
     """
     counts = result.counts
     return {
@@ -509,6 +829,17 @@ def report_object(result: Result) -> dict[str, JsonValue]:
 def _report_document(result: Result) -> dict[str, JsonValue]:
     """``report_object`` with the rules and every side's sites left lazy for the writer."""
     counts = result.counts
+    ordered = ordered_rule_results(result)
+    side_counts: dict[int, int] = {}
+    for item in ordered:
+        for side in (item.base, item.head):
+            if side is not None:
+                side_counts[id(side.sites)] = side_counts.get(id(side.sites), 0) + 1
+    duplicate_ids = frozenset(key for key, count in side_counts.items() if count > 1)
+
+    def side_of(side: SideResult | None) -> dict[str, JsonValue] | None:
+        return _side_stream(side, duplicate_ids)
+
     return {
         "schema": REPORT_SCHEMA,
         "tool_version": __version__,
@@ -523,7 +854,7 @@ def _report_document(result: Result) -> dict[str, JsonValue]:
             for item in sorted(result.skipped_files, key=lambda s: (s.path, s.reason))
         ],
         "rules": _StreamRows(  # type: ignore[dict-item]
-            lambda: (_rule(item, side_of=_side_stream) for item in ordered_rule_results(result))
+            lambda: (_rule(item, side_of=side_of) for item in ordered)
         ),
         "conflicts": [_conflict(item) for item in result.conflicts],
         "internal_errors": [_internal_error(error) for error in result.internal_errors],
@@ -539,5 +870,5 @@ def _report_document(result: Result) -> dict[str, JsonValue]:
 
 
 def render_json(result: Result) -> str:
-    """The I-9 report text for ``--format json`` and ``report-path``."""
-    return dump_json(report_object(result))
+    """The I-9 v3 report text for ``--format json`` and ``report-path``."""
+    return dump_report_json(report_object(result))

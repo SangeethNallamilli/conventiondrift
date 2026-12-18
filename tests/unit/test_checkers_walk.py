@@ -593,3 +593,15 @@ def test_pool_batches_ask_for_a_table_per_file() -> None:
     )
     assert len(outcome.files) == 3
     assert checker.remembered == [["a"], ["b"], ["c"]]
+
+
+def test_pool_wire_batches_ask_for_a_table_per_file() -> None:
+    from conventiondrift.checkers.pool import _analyze_batch_wire, _decode_batch_wire
+
+    checker = TableCounter()
+    wire = _analyze_batch_wire(
+        (checker,), (job("a.py", "a\n"), job("b.py", "b\n"), job("c.py", "c\n"))
+    )
+    outcome = _decode_batch_wire(wire)
+    assert len(outcome.files) == 3
+    assert checker.remembered == [["a"], ["b"], ["c"]]
