@@ -1,12 +1,16 @@
 /*
- * _native_report.c: optional CPython-API JSON site-row writer (CON-59 Slice 2A).
+ * _native_report.c: optional CPython-API JSON report site writer (CON-59).
  *
  * The C writer is used only for validated CompactSiteResults and TrustedSiteResults.
  * Unique path/option strings are pre-escaped through the existing Python
  * _string_bytes (json.dumps(ensure_ascii=True)) once and interned into a C table.
- * Each chunk packs a bounded batch of rows while holding the GIL, then renders the
- * byte-identical JSON text into a C buffer with the GIL released. Generic or
- * hand-built rows never reach here; jsonreport.py keeps the defensive Python path.
+ * Schema v3 renders a side's sites as one compact columnar JSON object:
+ *   {"cols":[...],"flags":[...],"lines":[...],"option_ids":[...],
+ *    "option_names":[...],"paths":[[file,count],...]}
+ * where flags bit 0 is follows and bit 1 is recent. Rows are packed in bounded batches
+ * while holding the GIL; the column buffers keep every raw value and are assembled into
+ * one byte-identical JSON object chunk. Generic or hand-built rows never reach here;
+ * jsonreport.py keeps the defensive Python path.
  */
 #define PY_SSIZE_T_CLEAN
 #ifndef Py_LIMITED_API
@@ -25,10 +29,16 @@ typedef struct {
     int64_t col;
     int64_t line;
     Py_ssize_t file_id;
-    Py_ssize_t option_id; /* -1 means JSON null */
+    Py_ssize_t option_id; /* intern id; -1 means JSON null */
     int follows;
     int recent;
 } Row;
+
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} Buf;
 
 typedef struct {
     PyObject_HEAD
@@ -46,21 +56,18 @@ typedef struct {
     PyObject *key_recent;
     Py_ssize_t total;
     Py_ssize_t pos;
-
-    char *seg[7];
-    Py_ssize_t seg_len[7];
-    char *inner;
-    Py_ssize_t inner_len;
-    char *separating;
-    Py_ssize_t sep_len;
-    char *closing;
-    Py_ssize_t closing_len;
+    int done;
 
     PyObject *intern;
     char **str_data;
     Py_ssize_t *str_len;
+    Py_ssize_t *str_opt_slot; /* option table index per intern id, or -1 */
+    int8_t *str_opt_follow; /* cached follow_map bool per intern id, or -1 */
     size_t n_str;
     size_t cap_str;
+    Py_ssize_t none_opt_slot;
+    int8_t none_opt_follow;
+    Py_ssize_t opt_name_count;
 
     PyObject *last_file;
     Py_ssize_t last_file_id;
@@ -70,35 +77,66 @@ typedef struct {
     Py_ssize_t last_option_id;
 
     Row *rows;
-    char *out;
-    size_t out_cap;
-    size_t out_len;
+    Buf cols;
+    Buf flags;
+    Buf lines;
+    Buf opt_ids;
+    Buf opt_names;
+    Buf paths;
+    Py_ssize_t rows_built;
+    int have_path_run;
+    Py_ssize_t path_file_id;
+    Py_ssize_t path_run_count;
+    Py_ssize_t path_pairs;
 } Writer;
 
 static PyTypeObject *WriterType = NULL;
 
-static int append_bytes(Writer *w, const char *data, size_t len) {
+static int buf_reserve(Buf *b, size_t extra) {
+    if (extra > (size_t)-1 - b->len) {
+        return -1;
+    }
+    size_t need = b->len + extra;
+    if (need <= b->cap) {
+        return 0;
+    }
+    size_t cap = b->cap ? b->cap : 256;
+    while (cap < need) {
+        if (cap > (size_t)-1 / 2) {
+            return -1;
+        }
+        cap *= 2;
+    }
+    char *grown = (char *)realloc(b->data, cap);
+    if (grown == NULL) {
+        return -1;
+    }
+    b->data = grown;
+    b->cap = cap;
+    return 0;
+}
+
+static int buf_append(Buf *b, const char *data, size_t len) {
     if (len == 0) {
         return 0;
     }
-    if (w->out_len + len > w->out_cap) {
-        size_t cap = w->out_cap ? w->out_cap : 65536;
-        while (cap < w->out_len + len) {
-            if (cap > (size_t)-1 / 2) {
-                return -1;
-            }
-            cap *= 2;
-        }
-        char *grown = (char *)realloc(w->out, cap);
-        if (grown == NULL) {
-            return -1;
-        }
-        w->out = grown;
-        w->out_cap = cap;
+    if (buf_reserve(b, len) < 0) {
+        return -1;
     }
-    memcpy(w->out + w->out_len, data, len);
-    w->out_len += len;
+    memcpy(b->data + b->len, data, len);
+    b->len += len;
     return 0;
+}
+
+static int buf_append_ch(Buf *b, char ch) {
+    return buf_append(b, &ch, 1);
+}
+
+static void buf_free(Buf *b) {
+    free(b->data);
+    b->data = NULL;
+    b->len = 0;
+    b->cap = 0;
 }
 
 static int format_i64(int64_t value, char *buf) {
@@ -123,6 +161,12 @@ static int format_i64(int64_t value, char *buf) {
     return pos;
 }
 
+static int buf_append_i64(Buf *b, int64_t value) {
+    char num[32];
+    int n = format_i64(value, num);
+    return buf_append(b, num, (size_t)n);
+}
+
 static int ensure_str_cap(Writer *w) {
     if (w->n_str < w->cap_str) {
         return 0;
@@ -138,6 +182,20 @@ static int ensure_str_cap(Writer *w) {
         return -1;
     }
     w->str_len = lens;
+    Py_ssize_t *slots = (Py_ssize_t *)realloc(w->str_opt_slot, cap * sizeof(Py_ssize_t));
+    if (slots == NULL) {
+        return -1;
+    }
+    int8_t *follows = (int8_t *)realloc(w->str_opt_follow, cap * sizeof(int8_t));
+    if (follows == NULL) {
+        return -1;
+    }
+    for (size_t i = w->cap_str; i < cap; i++) {
+        slots[i] = -1;
+        follows[i] = -1;
+    }
+    w->str_opt_slot = slots;
+    w->str_opt_follow = follows;
     w->cap_str = cap;
     return 0;
 }
@@ -194,6 +252,8 @@ static int intern_string(Writer *w, PyObject *value, Py_ssize_t *out_id) {
     Py_ssize_t id = (Py_ssize_t)w->n_str;
     w->str_data[w->n_str] = copy;
     w->str_len[w->n_str] = len;
+    w->str_opt_slot[w->n_str] = -1;
+    w->str_opt_follow[w->n_str] = -1;
     w->n_str += 1;
     PyObject *id_obj = PyLong_FromSsize_t(id);
     if (id_obj == NULL) {
@@ -227,33 +287,32 @@ static int get_int64(PyObject *obj, const char *what, int64_t *out) {
 }
 
 static int pack_compact_row(Writer *w, PyObject *site, Row *row) {
-    PyObject *col_obj = PyObject_GetAttr(site, w->key_col);
-    if (col_obj == NULL) {
-        return -1;
-    }
-    PyObject *line_obj = PyObject_GetAttr(site, w->key_line);
-    if (line_obj == NULL) {
-        Py_DECREF(col_obj);
-        return -1;
-    }
-    PyObject *file_obj = PyObject_GetAttr(site, w->key_file);
-    if (file_obj == NULL) {
-        Py_DECREF(col_obj);
-        Py_DECREF(line_obj);
-        return -1;
-    }
-    PyObject *option_obj = PyObject_GetAttr(site, w->key_option);
-    if (option_obj == NULL) {
-        Py_DECREF(col_obj);
-        Py_DECREF(line_obj);
-        Py_DECREF(file_obj);
-        return -1;
-    }
+    PyObject *col_obj = NULL;
+    PyObject *line_obj = NULL;
+    PyObject *file_obj = NULL;
+    PyObject *option_obj = NULL;
+    PyObject *follow_obj = NULL;
     int rc = -1;
     Py_ssize_t file_id = 0;
     Py_ssize_t option_id = -1;
-    PyObject *follow_obj = NULL;
     int recent = 0;
+
+    col_obj = PyObject_GetAttr(site, w->key_col);
+    if (col_obj == NULL) {
+        goto done;
+    }
+    line_obj = PyObject_GetAttr(site, w->key_line);
+    if (line_obj == NULL) {
+        goto done;
+    }
+    file_obj = PyObject_GetAttr(site, w->key_file);
+    if (file_obj == NULL) {
+        goto done;
+    }
+    option_obj = PyObject_GetAttr(site, w->key_option);
+    if (option_obj == NULL) {
+        goto done;
+    }
     if (get_int64(col_obj, "col", &row->col) < 0 ||
         get_int64(line_obj, "line", &row->line) < 0) {
         goto done;
@@ -268,8 +327,7 @@ static int pack_compact_row(Writer *w, PyObject *site, Row *row) {
     }
     if (file_obj == w->last_file) {
         file_id = w->last_file_id;
-        Py_DECREF(file_obj);
-        file_obj = NULL;
+        Py_CLEAR(file_obj);
     } else {
         if (intern_string(w, file_obj, &file_id) < 0) {
             goto done;
@@ -296,8 +354,7 @@ static int pack_compact_row(Writer *w, PyObject *site, Row *row) {
     }
     if (option_obj == w->last_option) {
         option_id = w->last_option_id;
-        Py_DECREF(option_obj);
-        option_obj = NULL;
+        Py_CLEAR(option_obj);
     } else {
         if (option_obj == Py_None) {
             option_id = -1;
@@ -309,20 +366,32 @@ static int pack_compact_row(Writer *w, PyObject *site, Row *row) {
         option_obj = NULL;
         w->last_option_id = option_id;
     }
-    follow_obj = PyDict_GetItemWithError(w->follow_map, option_obj != NULL ? option_obj
-                                                                       : (w->last_option));
-    /* option_obj was transferred to last_option in the cache path above. */
-    if (follow_obj == NULL) {
-        if (!PyErr_Occurred()) {
-            PyErr_SetObject(PyExc_KeyError, w->last_option);
+    int follows_flag;
+    if (option_id < 0) {
+        follows_flag = w->none_opt_follow;
+    } else {
+        follows_flag = w->str_opt_follow[option_id];
+    }
+    if (follows_flag < 0) {
+        follow_obj = PyDict_GetItemWithError(w->follow_map, w->last_option);
+        if (follow_obj == NULL) {
+            if (!PyErr_Occurred()) {
+                PyErr_SetObject(PyExc_KeyError, w->last_option);
+            }
+            goto done;
         }
-        goto done;
+        if (follow_obj != Py_True && follow_obj != Py_False) {
+            PyErr_SetString(PyExc_TypeError, "follow_map values must be bool");
+            goto done;
+        }
+        follows_flag = follow_obj == Py_True ? 1 : 0;
+        if (option_id < 0) {
+            w->none_opt_follow = (int8_t)follows_flag;
+        } else {
+            w->str_opt_follow[option_id] = (int8_t)follows_flag;
+        }
     }
-    if (follow_obj != Py_True && follow_obj != Py_False) {
-        PyErr_SetString(PyExc_TypeError, "follow_map values must be bool");
-        goto done;
-    }
-    row->follows = (follow_obj == Py_True);
+    row->follows = follows_flag;
     if (w->last_recent != NULL) {
         int contains = w->last_recent_is_set
                            ? PySet_Contains(w->last_recent, line_obj)
@@ -346,62 +415,51 @@ done:
 }
 
 static int pack_trusted_row(Writer *w, PyObject *item, Row *row) {
-    PyObject *site_obj = PyObject_GetAttr(item, w->key_site);
-    if (site_obj == NULL) {
-        return -1;
-    }
-    PyObject *follow_obj = PyObject_GetAttr(item, w->key_follows);
-    if (follow_obj == NULL) {
-        Py_DECREF(site_obj);
-        return -1;
-    }
-    PyObject *recent_obj = PyObject_GetAttr(item, w->key_recent);
-    if (recent_obj == NULL) {
-        Py_DECREF(site_obj);
-        Py_DECREF(follow_obj);
-        return -1;
-    }
-    if (!PyBool_Check(follow_obj) || !PyBool_Check(recent_obj)) {
-        Py_DECREF(site_obj);
-        Py_DECREF(follow_obj);
-        Py_DECREF(recent_obj);
-        PyErr_SetString(PyExc_TypeError, "trusted follows/recent must be bool");
-        return -1;
-    }
-    row->follows = (follow_obj == Py_True);
-    row->recent = (recent_obj == Py_True);
-    Py_DECREF(follow_obj);
-    Py_DECREF(recent_obj);
-
-    PyObject *col_obj = PyObject_GetAttr(site_obj, w->key_col);
-    if (col_obj == NULL) {
-        Py_DECREF(site_obj);
-        return -1;
-    }
-    PyObject *line_obj = PyObject_GetAttr(site_obj, w->key_line);
-    if (line_obj == NULL) {
-        Py_DECREF(site_obj);
-        Py_DECREF(col_obj);
-        return -1;
-    }
-    PyObject *file_obj = PyObject_GetAttr(site_obj, w->key_file);
-    if (file_obj == NULL) {
-        Py_DECREF(site_obj);
-        Py_DECREF(col_obj);
-        Py_DECREF(line_obj);
-        return -1;
-    }
-    PyObject *option_obj = PyObject_GetAttr(site_obj, w->key_option);
-    Py_DECREF(site_obj);
-    if (option_obj == NULL) {
-        Py_DECREF(col_obj);
-        Py_DECREF(line_obj);
-        Py_DECREF(file_obj);
-        return -1;
-    }
+    PyObject *site_obj = NULL;
+    PyObject *follow_obj = NULL;
+    PyObject *recent_obj = NULL;
+    PyObject *col_obj = NULL;
+    PyObject *line_obj = NULL;
+    PyObject *file_obj = NULL;
+    PyObject *option_obj = NULL;
     int rc = -1;
     Py_ssize_t file_id = 0;
     Py_ssize_t option_id = -1;
+
+    site_obj = PyObject_GetAttr(item, w->key_site);
+    if (site_obj == NULL) {
+        goto done;
+    }
+    follow_obj = PyObject_GetAttr(item, w->key_follows);
+    if (follow_obj == NULL) {
+        goto done;
+    }
+    recent_obj = PyObject_GetAttr(item, w->key_recent);
+    if (recent_obj == NULL) {
+        goto done;
+    }
+    if (!PyBool_Check(follow_obj) || !PyBool_Check(recent_obj)) {
+        PyErr_SetString(PyExc_TypeError, "trusted follows/recent must be bool");
+        goto done;
+    }
+    row->follows = (follow_obj == Py_True);
+    row->recent = (recent_obj == Py_True);
+    col_obj = PyObject_GetAttr(site_obj, w->key_col);
+    if (col_obj == NULL) {
+        goto done;
+    }
+    line_obj = PyObject_GetAttr(site_obj, w->key_line);
+    if (line_obj == NULL) {
+        goto done;
+    }
+    file_obj = PyObject_GetAttr(site_obj, w->key_file);
+    if (file_obj == NULL) {
+        goto done;
+    }
+    option_obj = PyObject_GetAttr(site_obj, w->key_option);
+    if (option_obj == NULL) {
+        goto done;
+    }
     if (get_int64(col_obj, "col", &row->col) < 0 ||
         get_int64(line_obj, "line", &row->line) < 0) {
         goto done;
@@ -443,10 +501,13 @@ static int pack_trusted_row(Writer *w, PyObject *item, Row *row) {
     rc = 0;
 
 done:
-    Py_DECREF(col_obj);
-    Py_DECREF(line_obj);
-    Py_DECREF(file_obj);
-    Py_DECREF(option_obj);
+    Py_XDECREF(site_obj);
+    Py_XDECREF(follow_obj);
+    Py_XDECREF(recent_obj);
+    Py_XDECREF(col_obj);
+    Py_XDECREF(line_obj);
+    Py_XDECREF(file_obj);
+    Py_XDECREF(option_obj);
     return rc;
 }
 
@@ -464,6 +525,9 @@ static PyObject *seq_fast_item(PyObject *seq, Py_ssize_t index) {
 static int pack_batch(Writer *w, Py_ssize_t count) {
     for (Py_ssize_t i = 0; i < count; i++) {
         PyObject *item = seq_fast_item(w->sites, w->pos + i);
+        if (item == NULL) {
+            return -1;
+        }
         int rc = w->mode == 0 ? pack_compact_row(w, item, &w->rows[i])
                               : pack_trusted_row(w, item, &w->rows[i]);
         if (rc < 0) {
@@ -473,171 +537,159 @@ static int pack_batch(Writer *w, Py_ssize_t count) {
     return 0;
 }
 
-static int render_row(Writer *w, const Row *row) {
-    char num[32];
-    int n = format_i64(row->col, num);
-    if (append_bytes(w, w->seg[0], (size_t)w->seg_len[0]) < 0 ||
-        append_bytes(w, num, (size_t)n) < 0 ||
-        append_bytes(w, w->seg[1], (size_t)w->seg_len[1]) < 0 ||
-        append_bytes(w, w->str_data[row->file_id], (size_t)w->str_len[row->file_id]) < 0 ||
-        append_bytes(w, w->seg[2], (size_t)w->seg_len[2]) < 0 ||
-        append_bytes(w, row->follows ? "true" : "false", row->follows ? 4 : 5) < 0 ||
-        append_bytes(w, w->seg[3], (size_t)w->seg_len[3]) < 0) {
-        return -1;
-    }
-    n = format_i64(row->line, num);
-    if (append_bytes(w, num, (size_t)n) < 0 ||
-        append_bytes(w, w->seg[4], (size_t)w->seg_len[4]) < 0) {
-        return -1;
-    }
-    if (row->option_id < 0) {
-        if (append_bytes(w, "null", 4) < 0) {
+static int flush_path_run(Writer *w) {
+    if (w->path_pairs > 0) {
+        if (buf_append_ch(&w->paths, ',') < 0) {
             return -1;
         }
-    } else if (append_bytes(w, w->str_data[row->option_id],
-                            (size_t)w->str_len[row->option_id]) < 0) {
+    }
+    if (buf_append_ch(&w->paths, '[') < 0 ||
+        buf_append(&w->paths, w->str_data[w->path_file_id],
+                   (size_t)w->str_len[w->path_file_id]) < 0 ||
+        buf_append_ch(&w->paths, ',') < 0 ||
+        buf_append_i64(&w->paths, (int64_t)w->path_run_count) < 0 ||
+        buf_append_ch(&w->paths, ']') < 0) {
         return -1;
     }
-    if (append_bytes(w, w->seg[5], (size_t)w->seg_len[5]) < 0 ||
-        append_bytes(w, row->recent ? "true" : "false", row->recent ? 4 : 5) < 0 ||
-        append_bytes(w, w->seg[6], (size_t)w->seg_len[6]) < 0) {
+    w->path_pairs += 1;
+    return 0;
+}
+
+static int append_option_name(Writer *w, Py_ssize_t option_id) {
+    Py_ssize_t slot;
+    if (option_id < 0) {
+        slot = w->none_opt_slot;
+        if (slot < 0) {
+            slot = w->opt_name_count;
+            w->none_opt_slot = slot;
+            w->opt_name_count += 1;
+            if (slot > 0 && buf_append_ch(&w->opt_names, ',') < 0) {
+                return -1;
+            }
+            if (buf_append(&w->opt_names, "null", 4) < 0) {
+                return -1;
+            }
+        }
+        return (int)slot;
+    }
+    slot = w->str_opt_slot[option_id];
+    if (slot < 0) {
+        slot = w->opt_name_count;
+        w->str_opt_slot[option_id] = slot;
+        w->opt_name_count += 1;
+        if (slot > 0 && buf_append_ch(&w->opt_names, ',') < 0) {
+            return -1;
+        }
+        if (buf_append(&w->opt_names, w->str_data[option_id],
+                       (size_t)w->str_len[option_id]) < 0) {
+            return -1;
+        }
+    }
+    return (int)slot;
+}
+
+static int render_row_columns(Writer *w, const Row *row) {
+    if (w->rows_built > 0) {
+        if (buf_append_ch(&w->cols, ',') < 0 || buf_append_ch(&w->flags, ',') < 0 ||
+            buf_append_ch(&w->lines, ',') < 0 || buf_append_ch(&w->opt_ids, ',') < 0) {
+            return -1;
+        }
+    }
+    if (buf_append_i64(&w->cols, row->col) < 0 ||
+        buf_append_i64(&w->lines, row->line) < 0) {
+        return -1;
+    }
+    char flag = (char)('0' + (row->follows ? 1 : 0) + (row->recent ? 2 : 0));
+    if (buf_append_ch(&w->flags, flag) < 0) {
+        return -1;
+    }
+    int opt_slot = append_option_name(w, row->option_id);
+    if (opt_slot < 0) {
+        return -1;
+    }
+    char num[32];
+    int n = format_i64((int64_t)opt_slot, num);
+    if (buf_append(&w->opt_ids, num, (size_t)n) < 0) {
+        return -1;
+    }
+    if (!w->have_path_run) {
+        w->have_path_run = 1;
+        w->path_file_id = row->file_id;
+        w->path_run_count = 1;
+    } else if (row->file_id == w->path_file_id) {
+        w->path_run_count += 1;
+    } else {
+        if (flush_path_run(w) < 0) {
+            return -1;
+        }
+        w->path_file_id = row->file_id;
+        w->path_run_count = 1;
+    }
+    w->rows_built += 1;
+    return 0;
+}
+
+static int process_all_rows(Writer *w) {
+    while (w->pos < w->total) {
+        Py_ssize_t remaining = w->total - w->pos;
+        Py_ssize_t count = remaining < NATIVE_CHUNK_ROWS ? remaining : NATIVE_CHUNK_ROWS;
+        if (pack_batch(w, count) < 0) {
+            return -1;
+        }
+        for (Py_ssize_t i = 0; i < count; i++) {
+            if (render_row_columns(w, &w->rows[i]) < 0) {
+                PyErr_NoMemory();
+                return -1;
+            }
+        }
+        w->pos += count;
+    }
+    if (w->have_path_run && flush_path_run(w) < 0) {
+        PyErr_NoMemory();
         return -1;
     }
     return 0;
 }
 
-static int render_batch(Writer *w, Py_ssize_t count, Py_ssize_t start_pos) {
-    w->out_len = 0;
-    const char *prefix = start_pos == 0 ? "[\n" : ",\n";
-    if (append_bytes(w, prefix, 2) < 0 ||
-        append_bytes(w, w->inner, (size_t)w->inner_len) < 0) {
+static int finish_object(Writer *w, Buf *out) {
+    if (buf_append(out, "{\"cols\":[", 9) < 0 ||
+        buf_append(out, w->cols.data, w->cols.len) < 0 ||
+        buf_append(out, "],\"flags\":[", 11) < 0 ||
+        buf_append(out, w->flags.data, w->flags.len) < 0 ||
+        buf_append(out, "],\"lines\":[", 11) < 0 ||
+        buf_append(out, w->lines.data, w->lines.len) < 0 ||
+        buf_append(out, "],\"option_ids\":[", 16) < 0 ||
+        buf_append(out, w->opt_ids.data, w->opt_ids.len) < 0 ||
+        buf_append(out, "],\"option_names\":[", 18) < 0 ||
+        buf_append(out, w->opt_names.data, w->opt_names.len) < 0 ||
+        buf_append(out, "],\"paths\":[", 11) < 0 ||
+        buf_append(out, w->paths.data, w->paths.len) < 0 ||
+        buf_append(out, "]}", 2) < 0) {
         return -1;
-    }
-    for (Py_ssize_t i = 0; i < count; i++) {
-        if (i > 0) {
-            if (append_bytes(w, w->separating, (size_t)w->sep_len) < 0) {
-                return -1;
-            }
-        }
-        if (render_row(w, &w->rows[i]) < 0) {
-            return -1;
-        }
-    }
-    if (start_pos + count >= w->total) {
-        if (append_bytes(w, w->closing, (size_t)w->closing_len) < 0) {
-            return -1;
-        }
     }
     return 0;
 }
 
 static PyObject *writer_iternext(Writer *w) {
-    if (w->pos >= w->total) {
+    if (w->done) {
         return NULL;
     }
-    Py_ssize_t start = w->pos;
-    Py_ssize_t remaining = w->total - start;
-    Py_ssize_t count = remaining < NATIVE_CHUNK_ROWS ? remaining : NATIVE_CHUNK_ROWS;
-    if (pack_batch(w, count) < 0) {
+    if (process_all_rows(w) < 0) {
         return NULL;
     }
-    w->pos = start + count;
-
-    int render_rc = 0;
-    Py_BEGIN_ALLOW_THREADS
-    render_rc = render_batch(w, count, start);
-    Py_END_ALLOW_THREADS
-    if (render_rc < 0) {
+    w->done = 1;
+    Buf out = {NULL, 0, 0};
+    if (finish_object(w, &out) < 0) {
+        buf_free(&out);
         return PyErr_NoMemory();
     }
-    return PyBytes_FromStringAndSize(w->out, (Py_ssize_t)w->out_len);
-}
-
-static int copy_bytes(PyObject *obj, char **out_data, Py_ssize_t *out_len) {
-    if (!PyBytes_Check(obj)) {
-        PyErr_SetString(PyExc_TypeError, "expected bytes");
-        return -1;
-    }
-    Py_ssize_t len = 0;
-    char *raw = NULL;
-    if (PyBytes_AsStringAndSize(obj, &raw, &len) < 0) {
-        return -1;
-    }
-    size_t alloc_len = len > 0 ? (size_t)len : 1;
-    char *copy = (char *)malloc(alloc_len);
-    if (copy == NULL) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    if (len > 0) {
-        memcpy(copy, raw, (size_t)len);
-    }
-    *out_data = copy;
-    *out_len = len;
-    return 0;
-}
-
-static int parse_template(Writer *w, PyObject *template) {
-    if (!PyBytes_Check(template)) {
-        PyErr_SetString(PyExc_TypeError, "template must be bytes");
-        return -1;
-    }
-    Py_ssize_t len = 0;
-    char *raw = NULL;
-    if (PyBytes_AsStringAndSize(template, &raw, &len) < 0) {
-        return -1;
-    }
-    Py_ssize_t start = 0;
-    int part = 0;
-    for (Py_ssize_t i = 0; i + 1 < len; i++) {
-        if (raw[i] == '%' && raw[i + 1] == 's') {
-            if (part >= 6) {
-                PyErr_SetString(PyExc_ValueError, "template has more than six %s placeholders");
-                return -1;
-            }
-            Py_ssize_t seg_len = i - start;
-            size_t alloc_len = seg_len > 0 ? (size_t)seg_len : 1;
-            char *copy = (char *)malloc(alloc_len);
-            if (copy == NULL) {
-                PyErr_NoMemory();
-                return -1;
-            }
-            if (seg_len > 0) {
-                memcpy(copy, raw + start, (size_t)seg_len);
-            }
-            w->seg[part] = copy;
-            w->seg_len[part] = seg_len;
-            part++;
-            i++;
-            start = i + 1;
-        }
-    }
-    if (part != 6) {
-        PyErr_SetString(PyExc_ValueError, "template must contain six %s placeholders");
-        return -1;
-    }
-    Py_ssize_t seg_len = len - start;
-    char *copy = (char *)malloc(seg_len > 0 ? (size_t)seg_len : 1);
-    if (copy == NULL) {
-        PyErr_NoMemory();
-        return -1;
-    }
-    if (seg_len > 0) {
-        memcpy(copy, raw + start, (size_t)seg_len);
-    }
-    w->seg[6] = copy;
-    w->seg_len[6] = seg_len;
-    return 0;
+    PyObject *result = PyBytes_FromStringAndSize(out.data, (Py_ssize_t)out.len);
+    buf_free(&out);
+    return result;
 }
 
 static void writer_dealloc(Writer *w) {
     PyTypeObject *type = Py_TYPE((PyObject *)w);
-    for (int i = 0; i < 7; i++) {
-        free(w->seg[i]);
-    }
-    free(w->inner);
-    free(w->separating);
-    free(w->closing);
     if (w->str_data != NULL) {
         for (size_t i = 0; i < w->n_str; i++) {
             free(w->str_data[i]);
@@ -645,6 +697,8 @@ static void writer_dealloc(Writer *w) {
         free(w->str_data);
     }
     free(w->str_len);
+    free(w->str_opt_slot);
+    free(w->str_opt_follow);
     Py_XDECREF(w->sites);
     Py_XDECREF(w->follow_map);
     Py_XDECREF(w->recent_by_file);
@@ -661,7 +715,12 @@ static void writer_dealloc(Writer *w) {
     Py_XDECREF(w->last_recent);
     Py_XDECREF(w->last_option);
     free(w->rows);
-    free(w->out);
+    buf_free(&w->cols);
+    buf_free(&w->flags);
+    buf_free(&w->lines);
+    buf_free(&w->opt_ids);
+    buf_free(&w->opt_names);
+    buf_free(&w->paths);
     PyObject_Del(w);
     Py_DECREF(type);
 }
@@ -680,13 +739,9 @@ static PyObject *native_iter_sites(PyObject *module, PyObject *args) {
     PyObject *sites = NULL;
     PyObject *follow_map = NULL;
     PyObject *recent_by_file = NULL;
-    PyObject *template = NULL;
-    PyObject *inner = NULL;
-    PyObject *separating = NULL;
-    PyObject *closing = NULL;
     PyObject *string_bytes = NULL;
-    if (!PyArg_ParseTuple(args, "iOOOOOOOO", &mode, &sites, &follow_map, &recent_by_file,
-                          &template, &inner, &separating, &closing, &string_bytes)) {
+    if (!PyArg_ParseTuple(args, "iOOOO", &mode, &sites, &follow_map, &recent_by_file,
+                          &string_bytes)) {
         return NULL;
     }
     if (mode != 0 && mode != 1) {
@@ -720,6 +775,9 @@ static PyObject *native_iter_sites(PyObject *module, PyObject *args) {
     w->string_bytes = string_bytes;
     Py_INCREF(string_bytes);
     w->total = seq_fast_size(fast);
+    w->none_opt_slot = -1;
+    w->none_opt_follow = -1;
+    w->last_option_id = -1;
     w->intern = PyDict_New();
     if (w->intern == NULL) {
         Py_DECREF(w);
@@ -738,12 +796,6 @@ static PyObject *native_iter_sites(PyObject *module, PyObject *args) {
         Py_DECREF(w);
         return NULL;
     }
-    if (parse_template(w, template) < 0 || copy_bytes(inner, &w->inner, &w->inner_len) < 0 ||
-        copy_bytes(separating, &w->separating, &w->sep_len) < 0 ||
-        copy_bytes(closing, &w->closing, &w->closing_len) < 0) {
-        Py_DECREF(w);
-        return NULL;
-    }
     w->rows = (Row *)malloc(sizeof(Row) * NATIVE_CHUNK_ROWS);
     if (w->rows == NULL) {
         Py_DECREF(w);
@@ -754,14 +806,14 @@ static PyObject *native_iter_sites(PyObject *module, PyObject *args) {
 
 static PyMethodDef module_methods[] = {
     {"iter_sites", native_iter_sites, METH_VARARGS,
-     "Yield byte-identical JSON site-row chunks for validated compact/trusted rows."},
+     "Yield one byte-identical v3 sites object for validated compact/trusted rows."},
     {NULL, NULL, 0, NULL},
 };
 
 static struct PyModuleDef moduledef = {
     PyModuleDef_HEAD_INIT,
     .m_name = "_native_report",
-    .m_doc = "Optional native JSON site-row writer for conventiondrift (CON-59).",
+    .m_doc = "Optional native JSON report site writer for conventiondrift (CON-59).",
     .m_size = -1,
     .m_methods = module_methods,
 };

@@ -249,7 +249,8 @@ def run_check(
     """One CLI compare run: `check --base main --head <ref> --stats-out` (I-4, I-12).
 
     ``stdout`` is discarded (the JSON report is read from ``--output`` when requested):
-    on B10k the pretty-printed report is about 2 GB, and capturing it into a Python string
+    on B10k the compact JSON report is still large (about 99 MB in schema v3; 590 MB in
+    schema v2; the v1 pretty-printed report was about 1.95 GB), and capturing it into a string
     burns memory/time outside the product's measured stages. ``load_report=False`` also
     skips parsing that file for benchmarks that only assert ``stats``/exit/wall; callers
     needing the parsed report (AC-E.12 findings) keep the default ``True``.

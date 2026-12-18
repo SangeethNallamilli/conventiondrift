@@ -182,7 +182,7 @@ def run(runner: str, out_dir: Path) -> dict[str, Any]:
         document: Any = json.loads(report.decode("utf-8"))
         if not isinstance(document, dict):
             raise HarnessError("report.json is not a JSON object")
-        if document.get("schema") != "conventiondrift-report/1":
+        if document.get("schema") != "conventiondrift-report/3":
             raise HarnessError(f"report schema is {document.get('schema')!r}")
         if document.get("mode") != "compare":
             raise HarnessError(f"report mode is {document.get('mode')!r}, expected compare")

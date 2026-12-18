@@ -37,7 +37,7 @@ def test_json_report_streams_to_stdout_without_output() -> None:
     sink = CliSinks(ParsedArgs(command="check", format="json"), stdout=stdout)
     sink.report(_rendered(res), json_writer=lambda write: write_report_json(res, write))
     assert stdout.getvalue() == render_json(res)
-    assert json.loads(stdout.getvalue())["schema"] == "conventiondrift-report/1"
+    assert json.loads(stdout.getvalue())["schema"] == "conventiondrift-report/3"
 
 
 def test_json_report_streams_the_same_bytes_to_stdout_and_output(tmp_path: Path) -> None:
@@ -50,7 +50,7 @@ def test_json_report_streams_the_same_bytes_to_stdout_and_output(tmp_path: Path)
     )
     sink.report(_rendered(res), json_writer=lambda write: write_report_json(res, write))
     assert stdout.getvalue() == output.read_text(encoding="ascii") == render_json(res)
-    assert json.loads(output.read_bytes())["schema"] == "conventiondrift-report/1"
+    assert json.loads(output.read_bytes())["schema"] == "conventiondrift-report/3"
 
 
 def test_json_report_streams_to_a_binary_stdout_buffer_and_output(tmp_path: Path) -> None:

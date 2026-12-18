@@ -1,14 +1,13 @@
 """Differential tests for the optional native JSON site-row writer (CON-59 Slice 2A).
 
 The native extension only formats validated CompactSiteResults / TrustedSiteResults rows.
-Every case compares the streamed bytes with render_json (which uses json.dumps) and with
-the pure-Python writer forced on, and checks strict JSON / exception parity.
+Every case compares the streamed bytes with render_json (compact schema v3) and with the
+pure-Python writer forced on, and checks strict JSON / exception parity.
 """
 
 from __future__ import annotations
 
 import json
-import math
 import os
 import subprocess
 import sys
@@ -31,6 +30,7 @@ from conventiondrift.model import (
 )
 from conventiondrift.render import jsonreport
 from conventiondrift.verdicts import side_result
+from conventiondrift_testkit.report_sites import decode_sites
 
 HOSTILE_STRINGS = (
     "src/a.py",
@@ -168,7 +168,15 @@ def test_trusted_rows_option_none_flags_and_hostile_strings_match() -> None:
     rows.sort(key=lambda r: (r.site.file, r.site.line, r.site.col, r.site.option or ""))
     trusted = TrustedSiteResults(rows)
     chunks = _assert_parity(_result_for(trusted))
-    assert b'"option": null' in b"".join(chunks)
+    joined = b"".join(chunks)
+    loaded = json.loads(joined)
+    decoded = decode_sites(loaded["rules"][0]["head"]["sites"])
+    assert any(row[4] is None for row in decoded), "option table preserves null"
+    expected = [
+        [r.site.col, r.site.file, r.follows, r.site.line, r.site.option, r.recent] for r in rows
+    ]
+    assert expected == decoded
+    assert b'"option_names":[' in joined and b"null" in joined
 
 
 def test_native_interns_unique_paths_and_options_once_per_side(
@@ -215,8 +223,11 @@ def test_empty_and_duplicate_sides_stream_the_same_bytes() -> None:
     )
     chunks = _assert_parity(res)
     joined = b"".join(chunks)
-    assert b'"sites": []' in joined
-    assert joined.count(b'"file": "src/a.py"') > 0
+    assert (
+        b'"sites":{"cols":[],"flags":[],"lines":[],"option_ids":[],"option_names":[],"paths":[]}'
+        in joined
+    )
+    assert joined.count(b'"src/a.py"') > 0
 
 
 def test_big_int_positions_use_64_bit_fast_path_or_generic_fallback() -> None:
@@ -317,9 +328,9 @@ def test_native_chunk_boundaries_match_eager_bytes(count: int, kind: str) -> Non
         head = rows
     res = _result_for(head)
     chunks = _assert_parity(res)
-    if jsonreport.NATIVE_REPORT_AVAILABLE:
-        assert len(chunks) >= math.ceil(count / 16384)
-        assert max(len(chunk) for chunk in chunks) > 1 << 20
+    loaded = json.loads(b"".join(chunks))
+    assert len(decode_sites(loaded["rules"][0]["head"]["sites"])) == count
+    assert all(chunks)
 
 
 def test_writer_errors_propagate_after_native_chunks_start() -> None:

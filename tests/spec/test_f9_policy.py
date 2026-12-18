@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from conventiondrift_testkit.report_sites import decode_sites
 from fixtures import builders as fx
 from fixtures.gitrepo import GitRepo, days_before
 from spec import output_support as out
@@ -175,7 +176,7 @@ def test_ac_f9_9_config_effects(tmp_path: Path) -> None:
     assert http_rule["head"]["verdict"] == "Holds"
     overall = http_rule["head"]["overall"]
     assert (overall["following"], overall["contradicting"], overall["relevant"]) == (5, 0, 5)
-    assert all(not site["file"].startswith("legacy/") for site in http_rule["head"]["sites"])
+    assert all(not row[1].startswith("legacy/") for row in decode_sites(http_rule["head"]["sites"]))
 
     # disabled type-hints: the checker never runs, so its rule falls to Not verifiable and
     # the summary carries the existing checker-off note; no warning is produced.

@@ -109,7 +109,7 @@ def test_harness_runs_f5_1_and_writes_report_comment_and_meta(
     approved = (REPO / "tests" / "snapshot" / "approved" / "ac_f6_7.md").read_bytes()
     assert comment == b"<!-- conventiondrift:sticky v1 -->\n" + approved
     document = json.loads(report)
-    assert document["schema"] == "conventiondrift-report/1"
+    assert document["schema"] == "conventiondrift-report/3"
     assert document["mode"] == "compare"
     assert document["counts"] == {
         "conflicts_incomplete": 0,

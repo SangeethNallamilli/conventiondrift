@@ -117,7 +117,7 @@ def test_near_cap_absolute_guard_fails_a_slow_run_the_ratio_would_pass() -> None
 def test_run_check_discards_stdout_and_can_skip_loading_the_large_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Benchmarks never capture the ~2 GB JSON stdout or parse the report when not needed."""
+    """Benchmarks never capture the large JSON stdout or parse the report when not needed."""
     import types
 
     seen: dict[str, object] = {}
@@ -127,7 +127,7 @@ def test_run_check_discards_stdout_and_can_skip_loading_the_large_report(
         stats_path = Path(str(cmd[cmd.index("--stats-out") + 1]))
         report_path = Path(str(cmd[cmd.index("--output") + 1]))
         stats_path.write_text('{"schema": "conventiondrift-stats/1"}\n', encoding="utf-8")
-        report_path.write_text('{"schema": "conventiondrift-report/1"}\n', encoding="utf-8")
+        report_path.write_text('{"schema": "conventiondrift-report/3"}\n', encoding="utf-8")
         return types.SimpleNamespace(returncode=0, stderr="")
 
     monkeypatch.setattr(benchlib.subprocess, "run", fake_run)
@@ -138,7 +138,7 @@ def test_run_check_discards_stdout_and_can_skip_loading_the_large_report(
     assert result.stats == {"schema": "conventiondrift-stats/1"}
     assert result.report is None
     loaded = benchlib.run_check(tmp_path, "bench-pr", tmp_path / "out", 1)
-    assert loaded.report == {"schema": "conventiondrift-report/1"}
+    assert loaded.report == {"schema": "conventiondrift-report/3"}
 
 
 def test_regression_statistic_median_vs_median() -> None:
