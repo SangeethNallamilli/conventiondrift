@@ -51,16 +51,25 @@ such as `v1` are refused).
 
 ### What a tag push does (no publication)
 
-`push` of a protected `vX.Y.Z` tag runs three jobs:
+`push` of a protected `vX.Y.Z` tag runs four jobs:
 
 - **verify**: protected final tag, commit on `main`, tag matches `__version__`.
-- **build**: installs the hash-pinned build lock, runs
-  `python scripts/ci/build_release.py build --root . --out dist --tag v0.1.0
-  --commit <sha> --repository <owner/repo>`, verifies `sha256sum -c SHA256SUMS`,
-  then attests the wheel, sdist and Action archive with
-  `actions/attest-build-provenance` (a Sigstore-signed SLSA build provenance
-  attestation naming this repository and `release.yml`). The signed bundle is kept
-  as `attestation.json`; the run artifacts are uploaded as `release-artifacts`.
+- **native**: six runners (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`,
+  `macos-arm64`, `windows-x86_64`, `windows-arm64`) each run
+  `python scripts/ci/build_release.py stage-native --root . --out <dir>
+  --platform <tag>` to build stable-ABI (`Py_LIMITED_API=0x030B0000`, `abi3`)
+  walker and report-writer binaries and upload them as `action-native-<tag>`.
+- **build**: downloads those native artifacts, installs the hash-pinned build
+  lock, and runs `python scripts/ci/build_release.py build --root . --out dist
+  --native-dir <downloaded-native> --tag v0.1.0 --commit <sha> --repository
+  <owner/repo>`. The reviewed script injects the binaries into the Action
+  archive under `native/<platform-tag>/`, proves the three artifacts carry
+  byte-identical `src/` payloads, verifies the native-member allowlist, and
+  checks `sha256sum -c SHA256SUMS`. The job then attests the wheel, sdist and
+  Action archive with `actions/attest-build-provenance` (a Sigstore-signed SLSA
+  build provenance attestation naming this repository and `release.yml`). The
+  signed bundle is kept as `attestation.json`; the run artifacts are uploaded as
+  `release-artifacts`.
 - **draft-release**: creates (or refreshes, only if still a draft) a **draft**
   GitHub release carrying the wheel, sdist, Action archive, `SHA256SUMS`,
   `release-manifest.json` and `attestation.json`.
@@ -90,13 +99,15 @@ gh attestation verify release-assets/conventiondrift-action-0.1.0.zip \
 ```
 
 `release-manifest.json` records the version, tag, commit, repository, the canonical
-`source_tree_sha256` and each artifact's own SHA-256. The build script proved that
-the wheel, sdist and Action archive each contain byte-identical `src/` payloads
+`source_tree_sha256`, each artifact's own SHA-256 and the `action_native` list of
+injected native members with their SHA-256 hashes. The build script proved that the
+wheel, sdist and Action archive each contain byte-identical `src/` payloads
 matching the tagged checkout, and that none contains a `tests/` path,
 `conventiondrift_testkit` or the fault-injection seam identifiers
 (`InjectedFault`, `FaultyComponent`, `REPLACEABLE_PARTS`, `replace_checker`,
 `make_components`, `components_class`). The Action archive contains only
-`action.yml`, `entry/` and `src/`.
+`action.yml`, `entry/`, `src/` and the allowlisted `native/<platform-tag>/` members;
+the native binaries live outside `src/`, so the source hash parity is unchanged.
 
 The complete member list of the wheel and sdist is also allowlisted, not just the
 `conventiondrift/` payload. A wheel may contain only the `conventiondrift/` package
@@ -105,9 +116,15 @@ suffix>` and `conventiondrift/_native_report<extension-suffix>` (built from the
 shipped `_native_walk.c` / `_native_report.c` by `setup.py`), plus
 `conventiondrift-<version>.dist-info/{METADATA,WHEEL,entry_points.txt,
 top_level.txt,RECORD,licenses/LICENSE,licenses/src/conventiondrift/_vendor/LICENSE}`.
-With a compiler the wheel is tagged for the current CPython/platform; if no compiler
-is available the optional extension is skipped and the wheel installs the pure-Python
-fallback. An sdist may contain only `conventiondrift-<version>/{LICENSE,PKG-INFO,
+With a compiler the wheel is stable-ABI `cp311-abi3-<platform>`; if no compiler is
+available the optional extension is skipped and the wheel is `py3-none-any` with the
+pure-Python fallback. An Action archive may carry only the source entries above plus,
+for each of the six platform tags (`linux-x86_64`, `linux-aarch64`, `macos-x86_64`,
+`macos-arm64`, `windows-x86_64`, `windows-arm64`), exactly
+`native/<tag>/_native_walk.abi3.so` and `native/<tag>/_native_report.abi3.so` on Unix or
+`native/<tag>/_native_walk.pyd` and `native/<tag>/_native_report.pyd` on Windows; missing,
+partial, extra, empty or non-allowlisted native members are rejected. An sdist may
+contain only `conventiondrift-<version>/{LICENSE,PKG-INFO,
 README.md,pyproject.toml,setup.cfg,setup.py}`, `conventiondrift-<version>/src/
 conventiondrift.egg-info/{PKG-INFO,SOURCES.txt,dependency_links.txt,entry_points.txt,
 top_level.txt}` and `conventiondrift-<version>/src/conventiondrift/...` (including
@@ -150,10 +167,17 @@ action:
 - The wheel and sdist are built offline in a temp copy of the checkout with only
   the hash-pinned build lock; the sdist is not stripped, because the same
   `src/`-match and packaging checks run against it and the Action archive.
-- The Action archive is a deterministic zip of the tagged `action.yml`, `entry/`
-  and `src/`; the release tag itself is the Action ref users pin. It carries the C
-  source but no build step (T-030 forbids pip/setup in `action.yml`), so a `uses:`
-  Action run uses the pure-Python walker fallback.
+- The Action archive is a deterministic zip of the tagged `action.yml`, `entry/`,
+  `src/` and `native/<platform-tag>/`; the release tag itself is the Action ref
+  users pin. `action.yml` is unchanged and still has no pip/build/setup step
+  (T-030). Instead, the release workflow prebuilds the two stable-ABI extensions
+  on six OS/architecture runners and injects them under `native/<platform-tag>/`.
+  `entry/cd_action.py` validates that the directory for the current platform is a
+  real non-symlink directory under the resolved Action root containing exactly the
+  two expected non-symlink binary files, then appends it to
+  `conventiondrift.__path__` before `action.main()`. Missing, unsupported,
+  incomplete or symlinked native layouts are ignored and the pure-Python fallback
+  runs, so the Action still works on platforms not in the release matrix.
 - The workflow runs only on protected final tags and manual dispatches on a tag;
   it never runs on pull requests and never uses `pull_request_target` or
   `workflow_run`.

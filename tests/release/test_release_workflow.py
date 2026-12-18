@@ -31,14 +31,30 @@ WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 class _BuildRelease(Protocol):
     ReleaseError: type[ValueError]
     MECHANISM_NAMES: frozenset[str]
+    ACTION_NATIVE_PLATFORMS: tuple[str, ...]
+    ACTION_NATIVE_MODULES: tuple[str, ...]
 
     def read_version(self, root: Path = ...) -> str: ...
 
     def check_tag(self, root: Path, tag: str) -> str: ...
 
+    def detect_action_platform(self) -> str | None: ...
+
+    def action_native_filename(self, module: str, platform_tag: str) -> str: ...
+
+    def expected_action_native_members(self) -> set[str]: ...
+
+    def action_native_tree(self, native_dir: Path) -> dict[str, bytes]: ...
+
+    def validate_action_native_members(self, files: dict[str, bytes]) -> None: ...
+
     def source_tree(self, root: Path) -> dict[str, bytes]: ...
 
-    def action_tree(self, root: Path) -> dict[str, bytes]: ...
+    def action_tree(self, root: Path, native_dir: Path | None = ...) -> dict[str, bytes]: ...
+
+    def stage_action_native(
+        self, root: Path = ..., out: Path = ..., *, platform_tag: str | None = ...
+    ) -> list[Path]: ...
 
     def tree_hash(self, files: dict[str, bytes]) -> str: ...
 
@@ -68,6 +84,7 @@ class _BuildRelease(Protocol):
         root: Path = ...,
         out: Path = ...,
         *,
+        native_dir: Path,
         tag: str | None = ...,
         commit: str | None = ...,
         repository: str | None = ...,
@@ -89,6 +106,7 @@ ATTEST_ACTION = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1e
 DOWNLOAD_ARTIFACT = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
 UPLOAD_ARTIFACT = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+SETUP_PYTHON = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
 
 
 def _workflow() -> dict[str, Any]:
@@ -115,6 +133,18 @@ def _steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     steps = job["steps"]
     assert isinstance(steps, list)
     return [step for step in steps if isinstance(step, dict)]
+
+
+def _synthetic_native_dir(root: Path) -> Path:
+    """A complete native staging tree for archive-parity tests (bytes need not be loadable)."""
+    native = root / "native-binaries"
+    for tag in br.ACTION_NATIVE_PLATFORMS:
+        platform_dir = native / tag
+        platform_dir.mkdir(parents=True)
+        for module in br.ACTION_NATIVE_MODULES:
+            name = br.action_native_filename(module, tag)
+            (platform_dir / name).write_bytes(f"{tag}:{module}".encode())
+    return native
 
 
 # --- build_release.py pure helpers -------------------------------------------
@@ -152,6 +182,7 @@ def test_source_tree_ignores_caches_and_hashes_content_and_paths(tmp_path: Path)
 
 
 def test_action_tree_contains_only_action_entries(tmp_path: Path) -> None:
+    assert set(br.ACTION_ARCHIVE_ENTRIES) == {"action.yml", "entry", "src", "native"}
     root = tmp_path / "repo"
     (root / "entry").mkdir(parents=True)
     (root / "src" / "conventiondrift").mkdir(parents=True)
@@ -168,6 +199,20 @@ def test_action_tree_contains_only_action_entries(tmp_path: Path) -> None:
         "entry/cd_action.py",
         "src/conventiondrift/__init__.py",
     ]
+    native = _synthetic_native_dir(tmp_path)
+    with_native = br.action_tree(root, native)
+    assert set(with_native) - set(tree) == br.expected_action_native_members()
+    assert all(
+        with_native[name] == (native / name.removeprefix("native/")).read_bytes()
+        for name in br.expected_action_native_members()
+    )
+    incomplete = tmp_path / "incomplete-native"
+    (incomplete / br.ACTION_NATIVE_PLATFORMS[0]).mkdir(parents=True)
+    with pytest.raises(ValueError, match="missing platforms"):
+        br.action_tree(root, incomplete)
+    (native / "linux-x86_64" / "extra.py").write_text("x = 1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="has"):
+        br.action_tree(root, native)
 
 
 def test_mechanism_hits_and_test_code_paths_are_precise() -> None:
@@ -219,6 +264,10 @@ def test_wheel_tags_allow_pure_or_current_cpython_native_only() -> None:
     major, minor = sys.version_info[:2]
     assert br._allowed_wheel_tag(f"cp{major}{minor}-cp{major}{minor}-linux_x86_64")
     assert br._allowed_wheel_tag(f"cp{major}{minor}-abi3-macosx_11_0_arm64")
+    assert br._allowed_wheel_tag("cp311-abi3-linux_x86_64")
+    assert br._allowed_wheel_tag("cp312-abi3-win_amd64")
+    assert not br._allowed_wheel_tag("cp310-abi3-linux_x86_64")
+    assert not br._allowed_wheel_tag("cp39-abi3-linux_x86_64")
     assert not br._allowed_wheel_tag("py2-none-any")
     assert not br._allowed_wheel_tag("cp39-cp39-linux_x86_64")
     with pytest.raises(ValueError, match="unexpected artifact name"):
@@ -249,10 +298,12 @@ def test_compare_source_trees_reports_missing_extra_and_changed_files() -> None:
 
 def test_manifest_writes_checksums_and_manifest(tmp_path: Path) -> None:
     out = tmp_path / "dist"
+    native_dir = _synthetic_native_dir(tmp_path)
     version = br.read_version(REPO_ROOT)
     manifest = br.build_release(
         REPO_ROOT,
         out,
+        native_dir=native_dir,
         tag=f"v{version}",
         commit=COMMIT,
         repository="example/repo",
@@ -268,7 +319,14 @@ def test_manifest_writes_checksums_and_manifest(tmp_path: Path) -> None:
         "tests_code_absent": True,
         "testkit_and_fault_seam_absent": True,
         "member_allowlist_verified": True,
+        "action_native_binaries_verified": True,
     }
+    native_manifest = manifest["action_native"]
+    assert isinstance(native_manifest, list)
+    assert {item["path"] for item in native_manifest} == br.expected_action_native_members()
+    for item in native_manifest:
+        assert item["size"] > 0
+        assert len(item["sha256"]) == 64
     artifacts = manifest["artifacts"]
     assert isinstance(artifacts, list)
     names = [item["name"] for item in artifacts if isinstance(item, dict)]
@@ -295,16 +353,20 @@ def test_manifest_writes_checksums_and_manifest(tmp_path: Path) -> None:
     assert "conventiondrift/__init__.py" in br.wheel_files(out / names[0])
     assert not br.test_code_paths(br.wheel_files(out / names[0]))
     assert not br.mechanism_hits(br.wheel_files(out / names[0]))
+    action_members = br.wheel_files(out / names[2])
+    assert br.expected_action_native_members() <= set(action_members)
     manifest_on_disk = json.loads((out / "release-manifest.json").read_text(encoding="utf-8"))
     assert manifest_on_disk == manifest
 
 
 @pytest.fixture(scope="module")
-def built_dist(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
-    out = tmp_path_factory.mktemp("release-dist")
+def built_dist(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str, Path]:
+    root = tmp_path_factory.mktemp("release-dist")
+    out = root / "dist"
+    native_dir = _synthetic_native_dir(root)
     version = br.read_version(REPO_ROOT)
-    br.build_release(REPO_ROOT, out, tag=f"v{version}")
-    return out, version
+    br.build_release(REPO_ROOT, out, native_dir=native_dir, tag=f"v{version}")
+    return out, version, native_dir
 
 
 def _artifact_paths(out: Path, version: str) -> tuple[Path, Path, Path]:
@@ -323,9 +385,12 @@ def _rewrite_zip(
     *,
     extra: dict[str, bytes] | None = None,
     changes: dict[str, bytes] | None = None,
+    remove: set[str] | None = None,
 ) -> None:
     with zipfile.ZipFile(source) as src, zipfile.ZipFile(dest, "w") as out:
         for info in src.infolist():
+            if info.filename in (remove or set()):
+                continue
             data = (changes or {}).get(info.filename, src.read(info))
             out.writestr(info, data)
         for name, data in (extra or {}).items():
@@ -365,9 +430,9 @@ def _rewrite_sdist(
 
 
 def test_build_release_detects_a_tampered_artifact_source(
-    built_dist: tuple[Path, str], tmp_path: Path
+    built_dist: tuple[Path, str, Path], tmp_path: Path
 ) -> None:
-    out, version = built_dist
+    out, version, native_dir = built_dist
     wheel, sdist, action = _artifact_paths(out, version)
     variant = tmp_path / "tampered-wheel"
     variant.mkdir()
@@ -379,15 +444,19 @@ def test_build_release_detects_a_tampered_artifact_source(
     )
     with pytest.raises(ValueError, match="src payload does not match"):
         br.verify_artifacts(
-            tampered, sdist, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+            tampered,
+            sdist,
+            action,
+            br.source_tree(REPO_ROOT),
+            br.action_tree(REPO_ROOT, native_dir),
         )
 
 
 @pytest.mark.parametrize("extra_name", ["sitecustomize.py", "evil_extra.py"])
 def test_build_release_rejects_extra_top_level_wheel_files(
-    built_dist: tuple[Path, str], tmp_path: Path, extra_name: str
+    built_dist: tuple[Path, str, Path], tmp_path: Path, extra_name: str
 ) -> None:
-    out, version = built_dist
+    out, version, native_dir = built_dist
     wheel, sdist, action = _artifact_paths(out, version)
     variant = tmp_path / f"extra-wheel-{extra_name}"
     variant.mkdir()
@@ -395,14 +464,18 @@ def test_build_release_rejects_extra_top_level_wheel_files(
     _rewrite_zip(wheel, tampered, extra={extra_name: b"raise SystemExit(1)\n"})
     with pytest.raises(ValueError, match="unexpected files"):
         br.verify_artifacts(
-            tampered, sdist, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+            tampered,
+            sdist,
+            action,
+            br.source_tree(REPO_ROOT),
+            br.action_tree(REPO_ROOT, native_dir),
         )
 
 
 def test_build_release_rejects_unlisted_compiled_wheel_member(
-    built_dist: tuple[Path, str], tmp_path: Path
+    built_dist: tuple[Path, str, Path], tmp_path: Path
 ) -> None:
-    out, version = built_dist
+    out, version, native_dir = built_dist
     wheel, sdist, action = _artifact_paths(out, version)
     variant = tmp_path / "extra-so"
     variant.mkdir()
@@ -414,14 +487,18 @@ def test_build_release_rejects_unlisted_compiled_wheel_member(
     )
     with pytest.raises(ValueError, match="unexpected files"):
         br.verify_artifacts(
-            tampered, sdist, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+            tampered,
+            sdist,
+            action,
+            br.source_tree(REPO_ROOT),
+            br.action_tree(REPO_ROOT, native_dir),
         )
 
 
 def test_build_release_rejects_extra_sdist_files(
-    built_dist: tuple[Path, str], tmp_path: Path
+    built_dist: tuple[Path, str, Path], tmp_path: Path
 ) -> None:
-    out, version = built_dist
+    out, version, native_dir = built_dist
     wheel, sdist, action = _artifact_paths(out, version)
     root = f"conventiondrift-{version}"
     for index, extra_name in enumerate(
@@ -433,15 +510,19 @@ def test_build_release_rejects_extra_sdist_files(
         _rewrite_sdist(sdist, tampered, extra={extra_name: b"print('unexpected')\n"})
         with pytest.raises(ValueError, match="unexpected files"):
             br.verify_artifacts(
-                wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+                wheel,
+                tampered,
+                action,
+                br.source_tree(REPO_ROOT),
+                br.action_tree(REPO_ROOT, native_dir),
             )
 
 
 @pytest.mark.parametrize("kind", ["symlink", "hardlink", "fifo", "chr", "blk"])
 def test_build_release_rejects_extra_sdist_special_members(
-    built_dist: tuple[Path, str], tmp_path: Path, kind: str
+    built_dist: tuple[Path, str, Path], tmp_path: Path, kind: str
 ) -> None:
-    out, version = built_dist
+    out, version, native_dir = built_dist
     wheel, sdist, action = _artifact_paths(out, version)
     root = f"conventiondrift-{version}"
     info = tarfile.TarInfo(
@@ -471,14 +552,18 @@ def test_build_release_rejects_extra_sdist_special_members(
     _rewrite_sdist(sdist, tampered, specials=[info])
     with pytest.raises(ValueError, match="not a regular file or directory"):
         br.verify_artifacts(
-            wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+            wheel,
+            tampered,
+            action,
+            br.source_tree(REPO_ROOT),
+            br.action_tree(REPO_ROOT, native_dir),
         )
 
 
 def test_build_release_rejects_symlink_replacing_allowed_sdist_file(
-    built_dist: tuple[Path, str], tmp_path: Path
+    built_dist: tuple[Path, str, Path], tmp_path: Path
 ) -> None:
-    out, version = built_dist
+    out, version, native_dir = built_dist
     wheel, sdist, action = _artifact_paths(out, version)
     root = f"conventiondrift-{version}"
     info = tarfile.TarInfo(f"{root}/pyproject.toml")
@@ -490,15 +575,19 @@ def test_build_release_rejects_symlink_replacing_allowed_sdist_file(
     _rewrite_sdist(sdist, tampered, replaces={f"{root}/pyproject.toml": info})
     with pytest.raises(ValueError, match="not a regular file or directory"):
         br.verify_artifacts(
-            wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+            wheel,
+            tampered,
+            action,
+            br.source_tree(REPO_ROOT),
+            br.action_tree(REPO_ROOT, native_dir),
         )
 
 
 @pytest.mark.parametrize("case", ["duplicate-file-symlink", "duplicate-file-dir", "duplicate-dirs"])
 def test_build_release_rejects_duplicate_sdist_member_names(
-    built_dist: tuple[Path, str], tmp_path: Path, case: str
+    built_dist: tuple[Path, str, Path], tmp_path: Path, case: str
 ) -> None:
-    out, version = built_dist
+    out, version, native_dir = built_dist
     wheel, sdist, action = _artifact_paths(out, version)
     root = f"conventiondrift-{version}"
     if case == "duplicate-file-symlink":
@@ -522,14 +611,18 @@ def test_build_release_rejects_duplicate_sdist_member_names(
     _rewrite_sdist(sdist, tampered, specials=specials)
     with pytest.raises(ValueError, match="duplicate member"):
         br.verify_artifacts(
-            wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+            wheel,
+            tampered,
+            action,
+            br.source_tree(REPO_ROOT),
+            br.action_tree(REPO_ROOT, native_dir),
         )
 
 
 def test_build_release_rejects_tampered_sdist_source(
-    built_dist: tuple[Path, str], tmp_path: Path
+    built_dist: tuple[Path, str, Path], tmp_path: Path
 ) -> None:
-    out, version = built_dist
+    out, version, native_dir = built_dist
     wheel, sdist, action = _artifact_paths(out, version)
     variant = tmp_path / "tampered-sdist"
     variant.mkdir()
@@ -541,14 +634,18 @@ def test_build_release_rejects_tampered_sdist_source(
     )
     with pytest.raises(ValueError, match="sdist src payload does not match"):
         br.verify_artifacts(
-            wheel, tampered, action, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+            wheel,
+            tampered,
+            action,
+            br.source_tree(REPO_ROOT),
+            br.action_tree(REPO_ROOT, native_dir),
         )
 
 
 def test_build_release_rejects_extra_and_tampered_action_archive(
-    built_dist: tuple[Path, str], tmp_path: Path
+    built_dist: tuple[Path, str, Path], tmp_path: Path
 ) -> None:
-    out, version = built_dist
+    out, version, native_dir = built_dist
     wheel, sdist, action = _artifact_paths(out, version)
     cases = [
         ("extra-root.zip", {"sitecustomize.py": b"print('unexpected')\n"}, None),
@@ -563,20 +660,97 @@ def test_build_release_rejects_extra_and_tampered_action_archive(
         _rewrite_zip(action, tampered, extra=extra, changes=changes)
         with pytest.raises(ValueError, match="Action archive"):
             br.verify_artifacts(
-                wheel, sdist, tampered, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT)
+                wheel,
+                sdist,
+                tampered,
+                br.source_tree(REPO_ROOT),
+                br.action_tree(REPO_ROOT, native_dir),
             )
+
+
+def test_build_release_rejects_bad_action_native_members(
+    built_dist: tuple[Path, str, Path], tmp_path: Path
+) -> None:
+    out, version, native_dir = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    native_name = sorted(br.expected_action_native_members())[0]
+    cases = [
+        ("tampered-native.zip", None, {native_name: b"tampered"}, set(), "Action archive"),
+        (
+            "extra-native.zip",
+            {"native/linux-x86_64/sitecustomize.py": b"print('no')\n"},
+            None,
+            set(),
+            "unexpected native members",
+        ),
+        (
+            "unknown-platform.zip",
+            {"native/linux-riscv64/_native_walk.abi3.so": b"x"},
+            None,
+            set(),
+            "unexpected native members",
+        ),
+        ("missing-native.zip", None, None, {native_name}, "native set is incomplete"),
+        ("empty-native.zip", None, {native_name: b""}, set(), "native member is empty"),
+    ]
+    for name, extra, changes, remove, needle in cases:
+        variant = tmp_path / name
+        variant.mkdir()
+        tampered = variant / action.name
+        _rewrite_zip(action, tampered, extra=extra, changes=changes, remove=remove)
+        with pytest.raises(ValueError, match=needle):
+            br.verify_artifacts(
+                wheel,
+                sdist,
+                tampered,
+                br.source_tree(REPO_ROOT),
+                br.action_tree(REPO_ROOT, native_dir),
+            )
+
+
+def test_action_archive_native_member_fault_identifier_is_rejected(
+    built_dist: tuple[Path, str, Path], tmp_path: Path
+) -> None:
+    out, version, native_dir = built_dist
+    wheel, sdist, action = _artifact_paths(out, version)
+    native_name = sorted(br.expected_action_native_members())[0]
+    variant = tmp_path / "faulty-native"
+    variant.mkdir()
+    tampered = variant / action.name
+    _rewrite_zip(action, tampered, changes={native_name: b"FaultyComponent"})
+    with pytest.raises(ValueError, match="fault-injection/testkit mechanism"):
+        br.verify_artifacts(
+            wheel, sdist, tampered, br.source_tree(REPO_ROOT), br.action_tree(REPO_ROOT, native_dir)
+        )
+
+
+def test_stage_action_native_builds_stable_abi_files(tmp_path: Path) -> None:
+    tag = br.detect_action_platform()
+    assert tag in br.ACTION_NATIVE_PLATFORMS
+    out = tmp_path / "staged"
+    paths = br.stage_action_native(REPO_ROOT, out, platform_tag=tag)
+    expected = {
+        out / tag / br.action_native_filename(module, tag) for module in br.ACTION_NATIVE_MODULES
+    }
+    assert set(paths) == expected
+    for path in paths:
+        assert len(path.read_bytes()) > 100
+    with pytest.raises(ValueError, match="does not match this host"):
+        wrong = next(platform for platform in br.ACTION_NATIVE_PLATFORMS if platform != tag)
+        br.stage_action_native(REPO_ROOT, tmp_path / "wrong", platform_tag=wrong)
 
 
 def test_build_release_rejects_tag_mismatch_and_nonempty_output(tmp_path: Path) -> None:
     version = br.read_version(REPO_ROOT)
+    native_dir = _synthetic_native_dir(tmp_path)
     with pytest.raises(ValueError, match="does not match package version"):
-        br.build_release(REPO_ROOT, tmp_path / "never", tag="v99.99.99")
+        br.build_release(REPO_ROOT, tmp_path / "never", native_dir=native_dir, tag="v99.99.99")
     assert not (tmp_path / "never").exists()
     out = tmp_path / "dist"
     out.mkdir()
     (out / "existing.txt").write_text("keep", encoding="utf-8")
     with pytest.raises(ValueError, match="not empty"):
-        br.build_release(REPO_ROOT, out, tag=f"v{version}")
+        br.build_release(REPO_ROOT, out, native_dir=native_dir, tag=f"v{version}")
     assert (out / "existing.txt").read_text(encoding="utf-8") == "keep"
 
 
@@ -624,8 +798,47 @@ def test_release_verify_job_requires_protected_final_tag_on_main() -> None:
     assert "scripts/ci/build_release.py check-tag" in script
 
 
+def test_release_native_job_builds_stable_abi_matrix_and_build_consumes_it() -> None:
+    native = _job("native")
+    assert native["needs"] == ["verify"]
+    assert native["permissions"] == {"contents": "read"}
+    assert native["strategy"]["fail-fast"] is False
+    matrix = native["strategy"]["matrix"]["include"]
+    expected = {
+        "linux-x86_64": "ubuntu-22.04",
+        "linux-aarch64": "ubuntu-22.04-arm",
+        "macos-x86_64": "macos-15-intel",
+        "macos-arm64": "macos-15",
+        "windows-x86_64": "windows-2025",
+        "windows-arm64": "windows-11-arm",
+    }
+    assert {item["platform"]: item["runner"] for item in matrix} == expected
+    assert set(expected) == set(br.ACTION_NATIVE_PLATFORMS)
+    steps = _steps(native)
+    assert steps[0]["uses"] == CHECKOUT
+    assert steps[1]["uses"] == SETUP_PYTHON
+    run_text = "\n".join(str(step.get("run", "")) for step in steps)
+    assert "scripts/ci/install_pinned_pip.py" in run_text
+    assert "-r requirements/build.txt" in run_text
+    assert "scripts/ci/build_release.py stage-native" in run_text
+    assert '--platform "${NATIVE_PLATFORM}"' in run_text
+    upload = next(step for step in steps if step.get("uses") == UPLOAD_ARTIFACT)
+    assert upload["with"]["name"] == "action-native-${{ matrix.platform }}"
+    assert upload["with"]["if-no-files-found"] == "error"
+    build = _job("build")
+    assert build["needs"] == ["verify", "native"]
+    build_steps = _steps(build)
+    download = next(step for step in build_steps if step.get("uses") == DOWNLOAD_ARTIFACT)
+    assert download["with"]["pattern"] == "action-native-*"
+    assert download["with"]["merge-multiple"] is True
+    assert "action-native-download" in str(download["with"]["path"])
+    build_run = "\n".join(str(step.get("run", "")) for step in build_steps)
+    assert '--native-dir "${RUNNER_TEMP}/action-native-download"' in build_run
+
+
 def test_release_build_job_builds_verifies_and_attests() -> None:
     build = _job("build")
+    assert build["needs"] == ["verify", "native"]
     assert build["permissions"] == {
         "contents": "read",
         "id-token": "write",
@@ -634,12 +847,18 @@ def test_release_build_job_builds_verifies_and_attests() -> None:
     }
     steps = _steps(build)
     assert steps[0]["uses"] == CHECKOUT
-    assert steps[1]["uses"] == ("actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
+    assert steps[1]["uses"] == SETUP_PYTHON
     run_text = "\n".join(str(step.get("run", "")) for step in steps)
     assert "scripts/ci/install_pinned_pip.py" in run_text
     assert "-r requirements/build.txt" in run_text
     assert "scripts/ci/build_release.py build" in run_text
-    for flag in ("--root .", "--out dist", '--tag "${TAG}"', '--commit "${COMMIT}"'):
+    for flag in (
+        "--root .",
+        "--out dist",
+        '--native-dir "${RUNNER_TEMP}/action-native-download"',
+        '--tag "${TAG}"',
+        '--commit "${COMMIT}"',
+    ):
         assert flag in run_text
     assert "sha256sum -c SHA256SUMS" in run_text
     attest = next(step for step in steps if step.get("id") == "attest")

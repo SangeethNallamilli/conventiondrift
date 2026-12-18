@@ -990,6 +990,7 @@ jobs:
           import glob, os, subprocess, sys, tempfile, zipfile
           wheels = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "fallback-dist", "conventiondrift-*.whl"))
           assert len(wheels) == 1, wheels
+          assert "py3-none-any" in os.path.basename(wheels[0]), wheels[0]
           names = zipfile.ZipFile(wheels[0]).namelist()
           compiled = [
               n
@@ -1158,6 +1159,27 @@ jobs:
               jsonreport._native_report = saved
           assert b"".join(fallback) == expected, "pure-Python fallback bytes differ"
           print("native report ok:", len(expected), "bytes")
+          PY
+      - name: Verify stable-ABI (abi3) native wheel
+        run: |
+          rm -rf "${RUNNER_TEMP}/abi3-dist"
+          mkdir -p "${RUNNER_TEMP}/abi3-dist"
+          python -m pip wheel --no-deps --no-build-isolation --no-index --wheel-dir "${RUNNER_TEMP}/abi3-dist" .
+          python - <<'PY'
+          import glob, os, zipfile
+          wheels = glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "abi3-dist", "conventiondrift-*.whl"))
+          assert len(wheels) == 1, wheels
+          assert "-abi3-" in os.path.basename(wheels[0]), os.path.basename(wheels[0])
+          names = set(zipfile.ZipFile(wheels[0]).namelist())
+          for module in ("_native_walk", "_native_report"):
+              found = [
+                  name
+                  for name in names
+                  if name.startswith(f"conventiondrift/{module}.")
+                  and name.endswith((".so", ".pyd"))
+              ]
+              assert found, (module, sorted(names))
+          print("stable-ABI native wheel ok:", os.path.basename(wheels[0]))
           PY
 
   vendor-network:

@@ -8,6 +8,9 @@
  * order, same node counts, same per-checker failure isolation and Site checks.
  */
 #define PY_SSIZE_T_CLEAN
+#ifndef Py_LIMITED_API
+#define Py_LIMITED_API 0x030B0000
+#endif
 #include <Python.h>
 
 #include <stdint.h>
@@ -361,14 +364,22 @@ static int validate_site(WalkState *st, CheckerTable *table, PyObject *item)
 static int call_handler(
     WalkState *st, CheckerTable *table, PyObject *handler, PyObject *node)
 {
-    PyObject *call_args[2];
+    PyObject *call_args;
     PyObject *result;
     PyObject *iter;
     int status = 0;
 
-    call_args[0] = node;
-    call_args[1] = st->ctx;
-    result = PyObject_Vectorcall(handler, call_args, 2, NULL);
+    /* PyObject_Vectorcall is outside the 3.11 limited API; a 2-tuple keeps the
+     * stable-ABI build byte-for-byte equivalent while handler calls stay rare. */
+    call_args = PyTuple_Pack(2, node, st->ctx);
+    if (call_args == NULL) {
+        if (PyErr_ExceptionMatches(PyExc_KeyboardInterrupt)) {
+            return -1;
+        }
+        return fail_checker(st, table, NULL);
+    }
+    result = PyObject_CallObject(handler, call_args);
+    Py_DECREF(call_args);
     if (result == NULL) {
         if (PyErr_ExceptionMatches(PyExc_KeyboardInterrupt)) {
             return -1;
@@ -419,9 +430,9 @@ static int push_children(WalkState *st, PyObject *node, TypeInfo *info,
                          unsigned long long *nodes)
 {
     Py_ssize_t fi;
-    Py_ssize_t nfields = PyTuple_GET_SIZE(info->fields);
+    Py_ssize_t nfields = PyTuple_Size(info->fields);
     for (fi = nfields - 1; fi >= 0; fi--) {
-        PyObject *name = PyTuple_GET_ITEM(info->fields, fi);
+        PyObject *name = PyTuple_GetItem(info->fields, fi);
         PyObject *value = PyObject_GetAttr(node, name);
         if (value == NULL) {
             if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
@@ -431,10 +442,10 @@ static int push_children(WalkState *st, PyObject *node, TypeInfo *info,
             return -1;
         }
         if (PyList_CheckExact(value)) {
-            Py_ssize_t count = PyList_GET_SIZE(value);
+            Py_ssize_t count = PyList_Size(value);
             Py_ssize_t i;
             for (i = count - 1; i >= 0; i--) {
-                PyObject *child = PyList_GET_ITEM(value, i);
+                PyObject *child = PyList_GetItem(value, i);
                 if (st->name_fast && Py_TYPE(child) == st->name_type) {
                     *nodes += 2; /* Name + its expr_context child, as in pure Python */
                     continue;
@@ -501,7 +512,7 @@ static PyObject *native_walk(PyObject *self, PyObject *args)
     st.ast_type = (PyTypeObject *)ast_type_obj;
     st.name_type = (PyTypeObject *)name_type_obj;
     st.name_fast = name_fast;
-    st.table_count = PyTuple_GET_SIZE(checkers);
+    st.table_count = PyTuple_Size(checkers);
     st.tables = (CheckerTable *)PyMem_Calloc(
         (size_t)(st.table_count ? st.table_count : 1), sizeof(CheckerTable));
     if (st.tables == NULL) {
@@ -536,17 +547,17 @@ static PyObject *native_walk(PyObject *self, PyObject *args)
         return NULL;
     }
     for (i = 0; i < st.table_count; i++) {
-        PyObject *entry = PyTuple_GET_ITEM(checkers, i);
+        PyObject *entry = PyTuple_GetItem(checkers, i);
         PyObject *cid, *handlers, *options, *target;
         int contains;
-        if (!PyTuple_Check(entry) || PyTuple_GET_SIZE(entry) != 4) {
+        if (!PyTuple_Check(entry) || PyTuple_Size(entry) != 4) {
             PyErr_SetString(PyExc_TypeError, "checker table entry must be a 4-tuple");
             goto error;
         }
-        cid = PyTuple_GET_ITEM(entry, 0);
-        handlers = PyTuple_GET_ITEM(entry, 1);
-        options = PyTuple_GET_ITEM(entry, 2);
-        target = PyTuple_GET_ITEM(entry, 3);
+        cid = PyTuple_GetItem(entry, 0);
+        handlers = PyTuple_GetItem(entry, 1);
+        options = PyTuple_GetItem(entry, 2);
+        target = PyTuple_GetItem(entry, 3);
         if (!PyDict_Check(handlers) || !PyAnySet_Check(options) || !PyAnySet_Check(target)) {
             PyErr_SetString(PyExc_TypeError, "invalid checker table entry");
             goto error;
