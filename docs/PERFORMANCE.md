@@ -61,7 +61,7 @@
     `report` 0.214 / 0.197 / 0.216 / 0.215 / 0.216 s.
   - **AC-N2.3 regression gates** `b10k` and `b500` failed only because the main-branch baseline
     still had **0 usable successful main runs (needs 5)**; this is a missing-baseline failure,
-    not a timing result. The 5-run successful main baseline remains pending.
+    not a timing result. At the time of that v2 run the 5-run successful main baseline was still pending; it was later populated after promotion (see schema v3 hosted status above).
   - The 589.8 MB B10k v2 report took ~4.4-4.65 s hosted (~130-140 MB/s effective report-stage
     throughput), so the earlier ~2.3 s estimate was wrong and was not hosted evidence. Parsing
     the B500 v2 report showed ~52% of its bytes were repeated file strings and ~15% repeated
@@ -196,8 +196,8 @@ base-analyze/history/report): run 1 0.011/5.390/**53.317**/**28.753**/3.205/0.02
 run 4 0.010/3.843/**39.138**/**20.242**/4.888/0.022; run 5
 0.011/5.475/**54.589**/**29.411**/3.168/0.028. All five reports were valid JSON with the expected
 finding `("AGENTS.md:6", "made-stale-by-code")`; `workers=4`, files_parsed=15000,
-ast_nodes=55,374,637. The wall gaps were ~10.9-22.0 s. This failed run is recorded honestly:
-T-034 is **not** performance-green.
+ast_nodes=55,374,637. The wall gaps were ~10.9-22.0 s. This failed run is recorded honestly: at that head
+T-034 was **not** performance-green (later schema v3 hosted runs are recorded above).
 
 ## Hosted retune on `d35b31f` (B10k run `49985908010`, B500 run `49987535146`)
 
@@ -347,8 +347,8 @@ does not change any budget, tolerance, hard limit or threshold.
   (`9d016bad`, merged as `4e362db4`). On both, B500 passed, B10k/E.12 walls passed but B10k
   `report` and E.12 `base-analyze`/`report` failed, and both AC-N2.3 baseline gates failed
   because the main baseline had 0 usable successful runs (needs 5), not on a timing result.
-  T-034/CON-59 is **still not hosted-green**; the Slice 2A native report baseline has landed
-  and remaining Slice 2 work continues, with budgets/tolerances unchanged. The walker cannot
+  At that point T-034/CON-59 was **still not hosted-green**; the Slice 2A native report
+  baseline had landed and remaining Slice 2 work continued, with budgets/tolerances unchanged. The walker cannot
   reduce the Python parser cost: on the hosted slow host, E.12 `base-analyze` was already
   parse-bound and a C walker alone is not expected to bring 13.806-23.910 s under the 6.25 s
   tolerance (a full native parser would be required). Slice 2C now adds prebuilt
@@ -366,8 +366,9 @@ This section records hosted runs on PR #231's exact head
 `689f479f0c6c8cfb2b6ad6e1157a47e9ef828cb8` (merged into `release/develop` as squash
 `a39618686872cbeb0c3349166ec013f79934c353`). This records the Slice 1 hosted baseline
 evidence; the later Slice 2A native report baseline landed as merge `4e362db4` and its
-hosted evidence is below. It is **not performance-green**: T-034/CON-59 remains
-hosted-red, and no budget, tolerance, threshold or retry rule was changed.
+hosted evidence is below. At that Slice 1 head it was **not performance-green**: T-034/CON-59
+was hosted-red, and no budget, tolerance, threshold or retry rule was changed (later schema v3
+hosted runs are recorded above).
 
 - **Required CI run `50130666884` completed successfully** on exact head `689f479f`.
 - **Bench run `50130666708` completed with failure: 4 failed, 10 passed, 0 skipped**
@@ -382,7 +383,7 @@ hosted-red, and no budget, tolerance, threshold or retry rule was changed.
 - **Both AC-N2.3 regression gates** (`b10k` and `b500`) failed only because the main baseline
   had **0 usable successful main runs (needs 5)**: `main-branch baseline is not ready: found
   0 usable successful main runs, need 5`. This is a missing-baseline failure, not a timing
-  result; the 5-run successful main baseline remains pending.
+  result; at that time the 5-run successful main baseline was still pending; it was later populated after promotion (see schema v3 hosted status above).
 - **Earlier code-identical head `3d402cc8`:** bench run `50125091990` failed similarly
   (4 failed, 10 passed, 0 skipped; B10k `report` 8.880-9.339 s; E.12 `base-analyze`
   9.933-10.309 s and `report` 8.949-9.582 s). The exact-head run `50130666708` above is the
@@ -482,10 +483,10 @@ hosted-red, and no budget, tolerance, threshold or retry rule was changed.
   on PR #255 (`9d016bad`, merged as `4e362db4`) and exercised the Slice 2A native report
   extension; an earlier bench run `50140823922` on head `9caa1831` (source-identical `src/`;
   workflow/test-only differences) also exercised it. The Slice 2A native report baseline
-  landed as merge `4e362db4`, but T-034/CON-59 remains **not hosted-green** and remaining
-  Slice 2 work (Slice 2B native parser plus Slice 2C hosted validation) continues; newer
-  bench runs do not change that status, and no threshold, tolerance, budget or hard limit was
-  changed.
+  landed as merge `4e362db4`, but at that point T-034/CON-59 remained **not hosted-green**
+  and remaining Slice 2 work (Slice 2B native parser plus Slice 2C hosted validation)
+  continued; later schema v3 hosted runs are recorded above, and no threshold, tolerance,
+  budget or hard limit was changed.
   - **Required CI run `50143975157` completed successfully** on exact head `9d016bad`.
   - **Bench run `50143975134` completed with failure: 4 failed, 10 passed, 0 skipped**
     (14 collected, 0 re-run).
@@ -499,7 +500,7 @@ hosted-red, and no budget, tolerance, threshold or retry rule was changed.
   - **Both AC-N2.3 regression gates** (`b10k` and `b500`) failed only because the main baseline
     had **0 usable successful main runs (needs 5)**: `main-branch baseline is not ready: found
     0 usable successful main runs, need 5`. This is a missing-baseline failure, not a timing
-    result; the 5-run successful main baseline remains pending.
+    result; at that time the 5-run successful main baseline was still pending; it was later populated after promotion (see schema v3 hosted status above).
 
 ## Local baseline before tuning (base branch `c82938f`)
 
@@ -582,10 +583,11 @@ successful main runs (needs 5), not on a timing result. The Slice 1 exact-head r
 (`689f479f`, merged as `a3961868`) is also recorded above: required CI run `50130666884`
 passed; bench run `50130666708` failed 4 of 14 tests (10 passed, 0 skipped) with the same
 stage failures and missing baseline. This record covers the Slice 1 baseline `689f479f` and
-Slice 2A `9d016bad`; Slice 2A native report baseline landed as merge `4e362db4`, T-034/CON-59
-is **not hosted-green**, remaining Slice 2 work continues, and newer bench runs do not change
-that status. The Action `uses:` path still falls back to pure Python without a compiler step,
-and E.12 base-analyze remains parse-bound on slow hosted hosts. Earlier hosted `bd1f071` B10k
+Slice 2A `9d016bad`; Slice 2A native report baseline landed as merge `4e362db4`, and at that
+point T-034/CON-59 was **not hosted-green** while remaining Slice 2 work continued; later
+schema v3 hosted runs are recorded above. The Action `uses:` path still falls back to pure
+Python without a compiler step, and E.12 base-analyze was parse-bound on slow hosted hosts
+before the native-parser pool fix. Earlier hosted `bd1f071` B10k
 failed wall/head-analyze on 3/5 and 4/5 jobs respectively, and E.12 on `bd1f071` failed
 wall/base on 5/5 jobs (base-analyze 13.806-23.910 s).
 
@@ -629,8 +631,9 @@ wall/base on 5/5 jobs (base-analyze 13.806-23.910 s).
   matched Python node/site parity; a 1,500-case random token-soup fuzz produced 126 accepted
   cases with 0 invalid accepted or outcome mismatches. No threshold, tolerance, budget or
   retry limit changed. Slice 2B is implemented locally; Slice 2C Action binary delivery is
-  merged as `05e1ade1bd24b836b827593df2431ad400422438`; hosted bench confirmation remains
-  pending, and T-034/CON-59 is still **not hosted-green**.
+  merged as `05e1ade1bd24b836b827593df2431ad400422438`; at that point hosted bench
+  confirmation was still pending and T-034/CON-59 was **not hosted-green**; later schema v3
+  hosted runs are recorded above.
 
 ## Correctness checks for the streaming/scope fixes
 
