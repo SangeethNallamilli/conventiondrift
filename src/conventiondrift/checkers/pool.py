@@ -12,6 +12,10 @@ output doesn't depend on scheduling.
 A checker that raises, or returns an invalid site, on any file is dropped as
 a whole and reported as ``ComponentError("checker:<id>")``; the others carry
 on (DESIGN §4). A file that doesn't parse is skipped and listed (AC-E.14).
+Each batch's ``Walker`` uses the optional Slice 2B native parser only when the
+enabled ``python-ast`` checkers are exact built-in identities with built-in
+options; custom, standin or fault-injection wrapper checkers keep
+``ast.parse`` + the Python/AST walker. Uncertified source also falls back.
 
 Worker isolation (I-13 C7 ruling 8, SR C-1 on #31): before any process is
 created, ``conventiondrift.isolation.pool_allowed`` decides whether the pool may

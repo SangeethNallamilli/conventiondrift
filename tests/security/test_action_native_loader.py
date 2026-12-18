@@ -2,7 +2,7 @@
 
 The shipped launcher may append ``<action-tree>/native/<platform-tag>/`` to
 ``conventiondrift.__path__`` only when that directory is a real, non-symlink directory
-under the resolved Action root, holds exactly the two expected stable-ABI extension files
+under the resolved Action root, holds exactly the three expected stable-ABI extension files
 as real non-symlink files, and is for the current interpreter's OS/architecture tag.
 Anything else leaves the pure-Python package in place. These tests run the shipped
 ``entry/cd_action.py`` as a subprocess against throwaway Action trees, plus direct checks
@@ -73,27 +73,43 @@ def _write_path_probe_action(tree: Path, native_dir: Path) -> None:
     )
 
 
-def _write_extension_import_action(tree: Path, native_file: Path) -> None:
-    """Stub action: imports the real native walker and reports where it loaded from."""
+def _write_extension_import_action(tree: Path, names: tuple[str, str, str]) -> None:
+    """Stub action: imports all three native extensions and checks where they loaded from."""
+    expected = {
+        "_native_walk": names[0],
+        "_native_report": names[1],
+        "_native_parse": names[2],
+    }
     (tree / "src" / "conventiondrift" / "action.py").write_text(
         "def main() -> int:\n"
         "    import importlib\n"
+        f"    expected = {expected!r}\n"
         "    try:\n"
-        "        module = importlib.import_module('conventiondrift._native_walk')\n"
+        "        modules = {\n"
+        "            name: importlib.import_module('conventiondrift.' + name)\n"
+        "            for name in expected\n"
+        "        }\n"
         "    except Exception:\n"
         f"        return {PURE}\n"
-        "    loaded = getattr(module, '__file__', None)\n"
-        "    if not loaded:\n"
-        "        return 99\n"
-        "    normalized = loaded.replace('\\\\', '/')\n"
-        f"    return {NATIVE_IMPORTED} if normalized.endswith({str(native_file.name)!r}) else 99\n",
+        "    for name, module in modules.items():\n"
+        "        loaded = getattr(module, '__file__', None)\n"
+        "        if not loaded:\n"
+        "            return 99\n"
+        "        normalized = loaded.replace('\\\\', '/')\n"
+        "        if not normalized.endswith(expected[name]):\n"
+        "            return 99\n"
+        f"    return {NATIVE_IMPORTED}\n",
         encoding="utf-8",
     )
 
 
-def _native_files(tag: str) -> tuple[str, str]:
+def _native_files(tag: str) -> tuple[str, str, str]:
     suffix = ".pyd" if tag.startswith("windows-") else ".abi3.so"
-    return (f"_native_walk{suffix}", f"_native_report{suffix}")
+    return (
+        f"_native_walk{suffix}",
+        f"_native_report{suffix}",
+        f"_native_parse{suffix}",
+    )
 
 
 def _make_valid_native(tree: Path, tag: str, *, payload: bytes = b"placeholder") -> Path:
@@ -178,9 +194,12 @@ def test_valid_native_directory_is_appended_to_package_path(tmp_path: Path) -> N
 
 def test_real_stable_abi_extension_loads_from_the_native_directory(tmp_path: Path) -> None:
     from conventiondrift.checkers import walk
+    from conventiondrift.render import jsonreport
 
-    if walk._native_walk is None:
+    if walk._native_walk is None or jsonreport._native_report is None:
         return  # source tree built without a compiler: the fallback is already tested above
+    if walk._native_parse is None:
+        return
     module = _load_launcher()
     tag = module._platform_tag()
     assert tag is not None
@@ -188,13 +207,15 @@ def test_real_stable_abi_extension_loads_from_the_native_directory(tmp_path: Pat
     _write_launcher(tree)
     native = tree / "native" / tag
     native.mkdir(parents=True)
-    source_binary = Path(walk._native_walk.__file__).read_bytes()
-    walk_name, report_name = _native_files(tag)
-    (native / walk_name).write_bytes(source_binary)
-    report_binary = getattr(walk._native_walk, "__file__", None)
-    assert report_binary
-    (native / report_name).write_bytes(source_binary)
-    _write_extension_import_action(tree, native / walk_name)
+    names = _native_files(tag)
+    binaries = (
+        Path(walk._native_walk.__file__).read_bytes(),
+        Path(jsonreport._native_report.__file__).read_bytes(),
+        Path(walk._native_parse.__file__).read_bytes(),
+    )
+    for name, binary in zip(names, binaries, strict=True):
+        (native / name).write_bytes(binary)
+    _write_extension_import_action(tree, names)
     work = tmp_path / "work"
     work.mkdir()
     proc = _run(tree, work)
@@ -248,8 +269,23 @@ def test_incomplete_native_directory_is_ignored(tmp_path: Path) -> None:
     _write_launcher(tree)
     native = tree / "native" / tag
     native.mkdir(parents=True)
-    walk_name, _report_name = _native_files(tag)
+    walk_name, _report_name, _parse_name = _native_files(tag)
     (native / walk_name).write_bytes(b"only one")
+    _write_path_probe_action(tree, native.resolve())
+    work = tmp_path / "work"
+    work.mkdir()
+    proc = _run(tree, work)
+    assert proc.returncode == PURE
+
+
+def test_native_directory_missing_parse_extension_is_ignored(tmp_path: Path) -> None:
+    module = _load_launcher()
+    tag = module._platform_tag()
+    assert tag is not None
+    tree = tmp_path / "action"
+    _write_launcher(tree)
+    native = _make_valid_native(tree, tag)
+    (native / _native_files(tag)[2]).unlink()
     _write_path_probe_action(tree, native.resolve())
     work = tmp_path / "work"
     work.mkdir()
@@ -316,7 +352,7 @@ def test_symlinked_native_extension_file_is_refused(tmp_path: Path) -> None:
     tree = tmp_path / "action"
     _write_launcher(tree)
     native = _make_valid_native(tree, tag)
-    walk_name, _ = _native_files(tag)
+    walk_name = _native_files(tag)[0]
     foreign = tmp_path / "foreign.so"
     foreign.write_bytes(b"foreign")
     (native / walk_name).unlink()

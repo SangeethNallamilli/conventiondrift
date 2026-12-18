@@ -1,12 +1,13 @@
-"""Build configuration for the optional native walker and report writer (CON-59).
+"""Build configuration for the optional native walker, report writer and parser (CON-59).
 
-Both extensions are intentionally optional: if no C compiler is available (or
+All three extensions are intentionally optional: if no C compiler is available (or
 compilation fails), setuptools logs the failure and builds/installs the
-pure-Python package, which runs the fallback walker/report writer in
-``conventiondrift.checkers.walk`` and ``conventiondrift.render.jsonreport``.
-They use CPython's stable ABI (``Py_LIMITED_API=0x030B0000``) so one abi3
-binary per platform works on Python 3.11 and later, including the prebuilt
-Action native delivery path. Parsing always stays in Python.
+pure-Python package, which runs the fallback walker/report writer and Python
+parser in ``conventiondrift.checkers.walk`` and
+``conventiondrift.render.jsonreport``. They use CPython's stable ABI
+(``Py_LIMITED_API=0x030B0000``) so one abi3 binary per platform works on Python
+3.11 and later, including the prebuilt Action native delivery path. The native
+parser handles only a certified ASCII subset and falls back to Python otherwise.
 """
 
 from pathlib import Path
@@ -28,7 +29,7 @@ if _bdist_wheel is not None:
         def get_tag(self):  # type: ignore[no-untyped-def]
             package_dir = Path(self.bdist_dir) / "conventiondrift"
             has_native = package_dir.is_dir() and any(
-                path.name.startswith(("_native_walk.", "_native_report."))
+                path.name.startswith(("_native_walk.", "_native_report.", "_native_parse."))
                 and path.suffix in {".so", ".pyd"}
                 for path in package_dir.iterdir()
             )
@@ -53,6 +54,13 @@ setup(
         Extension(
             "conventiondrift._native_report",
             sources=["src/conventiondrift/_native_report.c"],
+            define_macros=NATIVE_DEFINE_MACROS,
+            py_limited_api=True,
+            optional=True,
+        ),
+        Extension(
+            "conventiondrift._native_parse",
+            sources=["src/conventiondrift/_native_parse.c"],
             define_macros=NATIVE_DEFINE_MACROS,
             py_limited_api=True,
             optional=True,

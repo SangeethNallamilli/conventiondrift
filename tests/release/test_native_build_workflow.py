@@ -38,9 +38,13 @@ def test_native_build_compiles_on_all_supported_os_and_python_versions() -> None
     run_text = "\n".join(str(step.get("run", "")) for step in steps)
     assert "python -m pip install --no-deps --no-build-isolation -e ." in run_text
     assert "NATIVE_WALK_AVAILABLE" in run_text
+    assert "NATIVE_PARSE_AVAILABLE" in run_text
     assert "NATIVE_REPORT_AVAILABLE" in run_text
     assert "walk._native_walk = None" in run_text
+    assert "walk._native_parse = None" in run_text
+    assert "native walker ok" in run_text
     assert "native report ok" in run_text
+    assert "native parse ok" in run_text
     assert "render_support" not in run_text
     assert "TrustedSiteResults" in run_text
     names = [step.get("name") for step in steps]
@@ -48,6 +52,7 @@ def test_native_build_compiles_on_all_supported_os_and_python_versions() -> None
     assert "-abi3-" in run_text
     assert 'name.startswith(f"conventiondrift/{module}.")' in run_text
     assert 'name.endswith((".so", ".pyd"))' in run_text
+    assert 'for module in ("_native_walk", "_native_report", "_native_parse"):' in run_text
     assert "native-build" in jobs["ci"]["needs"]
     assert "native-build" in jobs["fast-stage-budget"]["needs"]
 
@@ -66,16 +71,19 @@ def test_native_build_checks_compiler_unavailable_fallback() -> None:
     assert "conventiondrift-*.whl" in run_text
     assert '"_native_walk." in n' in run_text
     assert '"_native_report." in n' in run_text
+    assert '"_native_parse." in n' in run_text
     assert "py3-none-any" in run_text
+    assert "NATIVE_PARSE_AVAILABLE is False" in run_text
     assert "fallback wheel has no native binary" in run_text
 
 
 def test_extensions_are_built_as_limited_api_stable_abi() -> None:
     setup_text = (REPO / "setup.py").read_text(encoding="utf-8")
     assert '("Py_LIMITED_API", "0x030B0000")' in setup_text
-    assert setup_text.count("py_limited_api=True") >= 2
+    assert setup_text.count("py_limited_api=True") >= 3
     assert '"py_limited_api": "cp311"' in setup_text
-    for source in ("_native_walk.c", "_native_report.c"):
+    assert '"_native_parse."' in setup_text
+    for source in ("_native_walk.c", "_native_report.c", "_native_parse.c"):
         text = (REPO / "src" / "conventiondrift" / source).read_text(encoding="utf-8")
         assert "Py_LIMITED_API 0x030B0000" in text
 
@@ -97,6 +105,8 @@ def test_bench_workflow_asserts_native_extensions_are_active() -> None:
     assert install < verify
     run_text = str(steps[verify]["run"])
     assert "walk.NATIVE_WALK_AVAILABLE" in run_text
+    assert "walk.NATIVE_PARSE_AVAILABLE" in run_text
     assert "jsonreport.NATIVE_REPORT_AVAILABLE" in run_text
     assert 'endswith((".so", ".pyd"))' in run_text
     assert "native report:" in run_text
+    assert "native parse:" in run_text

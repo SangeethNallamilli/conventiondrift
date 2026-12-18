@@ -44,7 +44,7 @@ SYMLINKED_SRC: Final = "conventiondrift: error: the Action tree's src directory 
 WRONG_PACKAGE: Final = "conventiondrift: error: the package did not load from the Action tree"
 
 NATIVE_ROOT_NAME: Final = "native"
-NATIVE_MODULES: Final = ("_native_walk", "_native_report")
+NATIVE_MODULES: Final = ("_native_walk", "_native_report", "_native_parse")
 NATIVE_SUFFIX_UNIX: Final = ".abi3.so"
 NATIVE_SUFFIX_WINDOWS: Final = ".pyd"
 REPARSE_POINT: Final = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -102,7 +102,7 @@ def _native_extension_dir(tree: Path) -> Path | None:
     """Return the validated real ``native/<tag>`` directory, or None to use pure Python.
 
     The directory must be a real directory under the resolved Action root, contain
-    exactly the two stable-ABI extension files for this platform, and contain no
+    exactly the three stable-ABI extension files for this platform, and contain no
     symlinks or unexpected entries. Any failure is a safe fallback to the package's
     built-in pure-Python implementation rather than executing an unverified path.
     """
