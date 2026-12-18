@@ -701,6 +701,34 @@ def test_an_entry_point_flip_handled_as_changed_matches_a_full_base() -> None:
     assert incremental_base(head, base_changed, flipped).py_sites == full.py_sites
 
 
+def test_incremental_base_restores_gc_state_on_success_and_error() -> None:
+    """The incremental merge pauses cyclic GC only while it runs, even when it raises."""
+    import gc
+
+    checker = PRINT
+    head = analyze(HEAD, checkers=reg(checker), is_script=never)
+    base_changed = analyze(BASE_CHANGED, checkers=reg(checker), is_script=never)
+    gc.enable()
+    try:
+        incremental_base(head, base_changed, CHANGED_HEAD)
+        assert gc.isenabled()
+        with pytest.raises(ValueError, match="overlaps"):
+            incremental_base(head, base_changed, frozenset({"src/same.py"}))
+        assert gc.isenabled()
+    finally:
+        gc.enable()
+
+    gc.disable()
+    try:
+        incremental_base(head, base_changed, CHANGED_HEAD)
+        assert not gc.isenabled()
+        with pytest.raises(ValueError, match="overlaps"):
+            incremental_base(head, base_changed, frozenset({"src/same.py"}))
+        assert not gc.isenabled()
+    finally:
+        gc.enable()
+
+
 def test_analyze_batch_restores_gc_state_on_success_and_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
