@@ -11,7 +11,7 @@ from the available specification and repository records for owner and QA review.
 that only the owner or QA can confirm is marked **TBD-owner/QA** in §7; this draft does not
 pretend those answers already exist.
 
-**Sources inspected (at `release/develop` `05e1ade1bd24b836b827593df2431ad400422438`):**
+**Sources inspected (at `release/develop` `211062e59c86914cbb7e564739517640851ab7f2`):**
 `docs/SPEC.md` (rev 2, 144 acceptance criteria), `docs/TRACEABILITY.md` (§2 QA scenario
 column and §5–§6), `docs/PLAN.md` (Q-7, phases, T-043, benchmark rulings), `docs/GATES.md`,
 `TEST-STRATEGY.md`, `RELEASING.md`, `tests/manual/CHECKLIST.md`, `docs/RELEASE-LOG.md`,
@@ -291,7 +291,7 @@ item. Until then the QA recommendation is `PENDING` or `BLOCKED`, never `PASS`.
 ## 8. Document control
 
 This is a draft for review on branch `docs/qa-release-plan-drafts` from `release/develop`
-`05e1ade1bd24b836b827593df2431ad400422438`. It changes no code, workflow, budget, threshold,
+`211062e59c86914cbb7e564739517640851ab7f2`. It changes no code, workflow, budget, threshold,
 repository setting or secret. After owner/QA review, any approved revision should be
 committed with DCO sign-off and the normal review gates; until approved, this file and
 `docs/QA-REPORT.md` are templates only.

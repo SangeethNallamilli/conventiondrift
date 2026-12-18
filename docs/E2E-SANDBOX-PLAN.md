@@ -17,7 +17,7 @@ original rev 3, that text wins over this draft after owner/QA review; every gap 
 marked **TBD-owner/QA**. This draft changes no repository setting, workflow, secret, budget
 or threshold.
 
-**Sources inspected (at `release/develop` `05e1ade1bd24b836b827593df2431ad400422438`):**
+**Sources inspected (at `release/develop` `211062e59c86914cbb7e564739517640851ab7f2`):**
 `docs/SPEC.md` (AC-F4.2, AC-F10.1, AC-F10.2, AC-F2.1, AC-N3.2, AC-R.7, AC-N5.1, AC-N5.2,
 §6.1), `docs/PLAN.md` (T-043, T-038, T-054, schedule constraints), `docs/TRACEABILITY.md`
 (§5.5 and §6 mapping notes 5 and 7), `docs/RELEASE-LOG.md` (Set Q record), CON-62 comments,
