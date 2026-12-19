@@ -121,7 +121,7 @@ ledger is Appendix A.
 | S-17 | Fork, bot, draft and trigger security | 6 (+ shared AC-E.22) | PENDING / not run | — | AC-N3.15 artifact half release-time |
 | S-18 | Egress and no telemetry | 3 | PENDING / not run | — | Set Q egress Modes A/B not configured; optional on QA request |
 | S-19 | Accuracy evaluation | 5 | PENDING / not run | — | — |
-| S-20 | Performance and regression benchmarks | 3 (+ shared AC-E.12) | PENDING / not run | — | `docs/PERFORMANCE.md` T-034 not hosted-green; baseline pending |
+| S-20 | Performance and regression benchmarks | 3 (+ shared AC-E.12) | PENDING / not run | — | `docs/PERFORMANCE.md`: hosted CON-59 project-CI bench green 2026-12-18; T-040 sandbox absolute benchmark FAILED stage budgets 2026-12-19; QA acceptance PENDING |
 | S-21 | Compatibility matrix | 2 | PENDING / not run | — | `qa-matrix` matrix rows TBD-owner/QA; README-only now |
 | S-22 | Conflicts, no code and no Python files | 3 | PENDING / not run | — | — |
 | S-23 | Release deliverables and artifacts | 10 | PENDING / not run | — | Release-time items pending (see §7) |

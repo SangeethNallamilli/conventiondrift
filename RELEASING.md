@@ -11,8 +11,10 @@ The protected release workflow is `.github/workflows/release.yml` (T-041 / CON-5
 It builds the wheel, sdist and Action archive from one tag, proves all three carry
 the same `src/` contents, checks that no test code or fault-injection testkit ships,
 signs build provenance, keeps a draft GitHub release and publishes to PyPI only
-through trusted publishing after the release gate. No release has been tagged or
-published yet: AC-N3.12, AC-N3.15 and AC-R.9 remain release-time checks.
+through trusted publishing after the release gate. `v0.1.0` is tagged at `main`
+`987470a8` with a draft GitHub release and verified artifacts; nothing has been published
+to PyPI or Marketplace yet, so AC-N3.12, AC-N3.15 and AC-R.9 release-time publication
+checks remain open.
 
 ### One-time GitHub and PyPI setup
 
