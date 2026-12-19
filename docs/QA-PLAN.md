@@ -68,17 +68,23 @@ IDs and keeps the mapping unchanged.
   `629fbc5a2d61a2d32b45932174ab7ead1e43f19b` (PR #243 merge, merged
   `2026-12-17T17:08:34Z`). `qa-history` was created `2026-12-17T16:50:13Z`. No live
   workflow was dispatched by DevOps and no first F4.2 run URL exists yet.
-- **Official release tag:** not created. At the recorded handoff it was blocked by
+- **Official release tag:** not created at the 2026-12-17 handoff (blocked then by
   `__version__ = "0.1.0.dev0"`, no tag ruleset for `refs/tags/v*`, no `release` environment
-  and no published PyPI package. By 2026-12-18 PR #262 (merge commit
-  `3fc58c23f6c25de2219c10a64c9dff5eefe31421`, included in the current `release/develop` tip
-  `22c430590650a772bd19b7bca686aa9d64ed7e4e`) bumped `__version__` and `CHANGELOG.md` to
-  `0.1.0`, and `docs/RELEASE-LOG.md` records the active `release-tags-protected` ruleset
-  and the `release` environment with required reviewer and `v*.*.*` tag policy (no secrets).
-  The bump still has to reach `main`; the tag itself, PyPI trusted publisher/publication and
-  release-time QA items remain pending.
-- **Benchmarks:** `docs/PERFORMANCE.md` records that T-034/CON-59 is **not hosted-green** at
-  the base commit of this draft. No QA benchmark result is recorded in the template.
+  and no published PyPI package). By 2026-12-18 PR #262 (merge commit
+  `3fc58c23f6c25de2219c10a64c9dff5eefe31421`) bumped `__version__` and `CHANGELOG.md` to
+  `0.1.0`; the bump was promoted to `main` `987470a8`, and `docs/RELEASE-LOG.md` records the
+  active `release-tags-protected` ruleset and the `release` environment with required
+  reviewer and `v*.*.*` tag policy (no secrets). On 2026-12-19 the protected annotated
+  `v0.1.0` tag was created at `main` `987470a8` and `release.yml` run `50423429799` built and
+  verified the draft release artifacts (isDraft=true; no PyPI or Marketplace publication).
+  Public release publication, PyPI trusted publisher/publication and release-time QA items
+  remain pending.
+- **Benchmarks:** at the base commit of this draft `docs/PERFORMANCE.md` recorded
+  T-034/CON-59 as not hosted-green. It now records the hosted project-CI bench green in
+  run `50257807816` attempt 2 at `0412be83` (14/14, five-run `main` baseline ready), but the
+  T-040 sandbox absolute benchmark on the released `v0.1.0` archive ran on 2026-12-19 and
+  FAILED the unchanged stage budgets (docs/PERFORMANCE.md). No QA benchmark acceptance result
+  is recorded in the template.
 
 ### 2.3 Entry conditions for executing this plan
 
@@ -138,13 +144,13 @@ test is green.
 | S-14 | `suggest-precedence`. Prints the exact sentence, Xu/Wu/arXiv:2610.30571 attribution and at least one placement location, exit 0; running it creates, modifies or deletes no repo or home file. | AC-F8.1, AC-F8.2 | Local CLI evidence; QA may observe on candidate CLI |
 | S-15 | Configuration, ignores, outputs and skips. Unparseable files are skipped/listed while valid files analyze and the run succeeds (AC-F3.13, E.14, including the base-only skip note); `exclude`, `comment: false`, `sarif: false/true`, default and custom config, the four outputs, config thresholds/excludes/disabled checker/ignored rule, inline ignore marker, invalid config fallback, and base-policy vs head-policy behaviour for gating, inline ignores and `fail-on` all match SPEC (AC-F9.3–F9.14). | AC-F3.13, AC-F9.3, AC-F9.4, AC-F9.5, AC-F9.7, AC-F9.8, AC-F9.9, AC-F9.10, AC-F9.11, AC-F9.12, AC-F9.13, AC-F9.14, AC-E.14 | Local/spec/Action evidence; joint TE+SR for AC-F9.12; QA reviews observable evidence where applicable |
 | S-16 | Hostile input and bounds. Oversized instruction/Python/manifest/lockfile/config by one byte is skipped with "size limit" (or config fallback); traversal paths rejected; symlinked instruction/Python/folder/config never read and listed as skipped; hostile rule text/path renders with no active HTML/mention/link and verbatim plain text in summary/annotations/SARIF; workflow-command injection produces only expected outputs/annotations and no env/mask/path changes; branch/expression payloads create none of the three `/tmp` injection marker files named in the AC and leak no token; undecodable and binary files are skipped and valid PEP 263 decodes. | AC-N3.7, AC-N3.8, AC-N3.9, AC-N3.10, AC-N3.13, AC-N3.14, AC-E.15, AC-E.16, AC-E.17 | Local/spec/release evidence; Set T live evidence for AC-N3.10/N3.13/N3.14; joint with SR |
-| S-17 | Fork, bot, draft and trigger security. No `pull_request_target` in repo workflows; a test using `pull_request_target` makes the Action refuse with unsupported-trigger message, exit 4, zero writes. A fork PR succeeds with no comment/comment-write attempt, annotations and summary say comment skipped because token is read-only. Bot write-token PR comments; Dependabot PR is read-only with summary/SARIF finding; draft PR comments; a repeated run keeps one unchanged comment (AC-E.22 shared with S-09). Released artifacts contain no fault-injection identifiers and the trigger matrix produces no Internal error/same results (AC-N3.15, joint with SR; release-time artifact half remains pending). | AC-N3.5, AC-N3.6, AC-N3.15, AC-E.6, AC-E.23, AC-E.24, AC-E.22 | Set T live evidence for AC-N3.5/N3.6/N3.15/E.6/E.22/E.23/E.24; release-time evidence for AC-N3.15 artifact half; joint with SR |
+| S-17 | Fork, bot, draft and trigger security. No `pull_request_target` in repo workflows; a test using `pull_request_target` makes the Action refuse with unsupported-trigger message, exit 4, zero writes. A fork PR succeeds with no comment/comment-write attempt, annotations and summary say comment skipped because token is read-only. Bot write-token PR comments; Dependabot PR is read-only with summary/SARIF finding; draft PR comments; a repeated run keeps one unchanged comment (AC-E.22 shared with S-09). Released artifacts contain no fault-injection identifiers and the trigger matrix produces no Internal error/same results (AC-N3.15, joint with SR; draft `v0.1.0` release artifacts were built/verified on 2026-12-19, see `docs/RELEASE-LOG.md`, with QA acceptance pending). | AC-N3.5, AC-N3.6, AC-N3.15, AC-E.6, AC-E.23, AC-E.24, AC-E.22 | Set T live evidence for AC-N3.5/N3.6/N3.15/E.6/E.22/E.23/E.24; draft `v0.1.0` artifact evidence 2026-12-19; QA acceptance pending; joint with SR |
 | S-18 | Egress and no telemetry. With non-GitHub network blocked, the run produces the same outputs/summary as open mode and zero non-GitHub connection attempts; network logging records only the GitHub API host; across both modes no host beyond AC-N3.2 receives data, and docs state "no telemetry". Details in `docs/E2E-SANDBOX-PLAN.md` §7; Set Q Modes A/B are optional and not yet configured. | AC-F2.1, AC-N3.2, AC-R.7 | Set T live run `49951271027` evidence; Set Q optional egress Modes A/B when QA requests; local net-monitor evidence; joint with SR |
 | S-19 | Accuracy evaluation. Evaluation set lists ≥30 distinct real public repos with instruction file, pinned SHA and labels, plus synthetic fixtures for every checker and verdict; Stale precision ≥95% with ≥20 Stale verdicts; synthetic Stale recall ≥70% with ≥20 Stale-labeled fixtures; published precision/recall page shows counts, set version and method matching the evaluation output; ambiguous/conflicting/insufficient/non-Stale cases never warn. | AC-N1.1, AC-N1.2, AC-N1.3, AC-N1.4, AC-N1.5 | Project CI eval job and published eval output; QA reviews numbers and method (release-time verification as applicable) |
-| S-20 | Performance and regression benchmarks. B10k Action step wall-clock under 60 s and B500 under 15 s, each on five fresh standard `ubuntu-latest` jobs with every run under the hard limit and per-stage budgets/125% tolerance as recorded in `docs/PLAN.md`; AC-E.12 large-PR timing (shared with S-11) under the B10k limit with expected findings; PR benchmark >20% slower than the median of the last 5 successful `main` runs fails the bench gate. Record only observed hosted runs; `docs/PERFORMANCE.md` currently records T-034 as not hosted-green and the template marks all runs PENDING. | AC-N2.1, AC-N2.2, AC-N2.3, AC-E.12 | Hosted benchmark runs/artifacts; `docs/PERFORMANCE.md`; QA-REPORT benchmark tables |
+| S-20 | Performance and regression benchmarks. B10k Action step wall-clock under 60 s and B500 under 15 s, each on five fresh standard `ubuntu-latest` jobs with every run under the hard limit and per-stage budgets/125% tolerance as recorded in `docs/PLAN.md`; AC-E.12 large-PR timing (shared with S-11) under the B10k limit with expected findings; PR benchmark >20% slower than the median of the last 5 successful `main` runs fails the bench gate. Record only observed hosted runs; `docs/PERFORMANCE.md` now records CON-59 hosted project-CI green on 2026-12-18 and T-040 sandbox absolute benchmark FAILED unchanged stage budgets on 2026-12-19; the template marks QA acceptance runs PENDING. | AC-N2.1, AC-N2.2, AC-N2.3, AC-E.12 | Hosted benchmark runs/artifacts; `docs/PERFORMANCE.md`; QA-REPORT benchmark tables |
 | S-21 | Compatibility. The AC-F5.1 Action scenario passes on each supported Ubuntu runner (`ubuntu-latest`, `ubuntu-24.04`, `ubuntu-26.04`, `ubuntu-22.04`) with byte-identical JSON report and comment body across runners; the CLI test suite passes on every supported OS × Python combination (Linux/macOS/Windows × supported Python versions as reconfirmed at release), allowing only registered platform-specific skips. `qa-matrix` exact matrix rows are proposed in `docs/E2E-SANDBOX-PLAN.md` §4 step 6 and marked TBD-owner/QA. | AC-N5.1, AC-N5.2 | Set T live and project CI runner-matrix evidence for AC-N5.1; project `cli-matrix` evidence and/or `qa-matrix` for AC-N5.2 |
 | S-22 | Conflicts, no code and no Python. Conflicting overlapping rules produce a summary "Conflicting rules" entry naming both files/lines with base/head verdicts and no comment entry or annotation; scope-conflicting rules are listed and neither warns; a repo with no Python files has all five code checkers Insufficient data, summary says no Python files were found, no comment, step succeeds. | AC-E.3, AC-E.4, AC-E.18 | Local/spec/Action evidence; review TE traceability rows |
-| S-23 | Release deliverables. Runtime/build dependencies pinned with hashes and third-party actions SHA-pinned with a failing CI check; v0.1.0 artifacts carry verifiable signature and build provenance naming this repo/workflow; LICENSE is Apache-2.0; CONTRIBUTING requires DCO, unsigned PR fails and no CLA; bug, false-positive and new-checker issue templates exist; at least 5 open issues labelled "good first issue" at launch; README sections, docs pages/quickstart/how-tos/reference and full-reference items are present; SECURITY.md, CODE_OF_CONDUCT.md, CHANGELOG.md, THREAT-MODEL.md exist; v0.1.0 tag plus PyPI/Marketplace or parked STATUS.md per AC-R.9. Public issue creation for AC-R.4 requires owner approval and is not done by QA. | AC-N3.11, AC-N3.12, AC-R.1, AC-R.2, AC-R.3, AC-R.4, AC-R.5, AC-R.6, AC-R.8, AC-R.9 | Project CI/RELEASING evidence; release-time artifacts and tag/PyPI/Marketplace evidence; manual checklist; QA-REPORT |
+| S-23 | Release deliverables. Runtime/build dependencies pinned with hashes and third-party actions SHA-pinned with a failing CI check; v0.1.0 artifacts carry verifiable signature and build provenance naming this repo/workflow; LICENSE is Apache-2.0; CONTRIBUTING requires DCO, unsigned PR fails and no CLA; bug, false-positive and new-checker issue templates exist; at least 5 open issues labelled "good first issue" at launch; README sections, docs pages/quickstart/how-tos/reference and full-reference items are present; SECURITY.md, CODE_OF_CONDUCT.md, CHANGELOG.md, THREAT-MODEL.md exist; v0.1.0 tag plus PyPI/Marketplace or parked STATUS.md per AC-R.9. Public issue creation for AC-R.4 requires owner approval and is not done by QA. | AC-N3.11, AC-N3.12, AC-R.1, AC-R.2, AC-R.3, AC-R.4, AC-R.5, AC-R.6, AC-R.8, AC-R.9 | Project CI/RELEASING evidence; `v0.1.0` draft release artifacts recorded 2026-12-19; PyPI/Marketplace publication, manual checklist and QA-REPORT evidence pending |
 
 ### 4.1 S-07: real AC-F4.2 soak — draft recipe for `qa-history` (ASSUMPTION / TBD-owner/QA)
 
@@ -211,7 +217,9 @@ actual run's UTC timestamp.
   only when its requested audit has run.
 - **S-20:** do not copy local-device timings or older failing hosted runs as a QA pass. The
   QA-REPORT benchmark tables are the only QA acceptance record; `docs/PERFORMANCE.md` remains
-  the engineering evidence log and currently records T-034 as **not hosted-green**.
+  the engineering evidence log. It records CON-59 hosted project-CI green on 2026-12-18 and
+  the T-040 sandbox absolute benchmark on the released `v0.1.0` archive FAILED unchanged
+  stage budgets on 2026-12-19; QA acceptance remains PENDING.
 
 ## 5. Environments and evidence sources
 
@@ -247,7 +255,10 @@ these two repositories beforehand.
 - **Release-time:** official `v0.1.0` tag, wheel/sdist/Action archive, `SHA256SUMS`,
   `release-manifest.json`, Sigstore attestation verification, PyPI trusted publishing or
   parked note, Marketplace listing or parked note, final public README, docs site and manual
-  checklist checks. None exist yet at the time of drafting (see `docs/RELEASE-LOG.md`).
+  checklist checks. At drafting none existed; on 2026-12-19 the protected `v0.1.0` tag at
+  `main` `987470a8` and draft release artifacts were built and verified by `release.yml` run
+  `50423429799` (`docs/RELEASE-LOG.md`). Publication, final docs/manual QA checks and
+  release-gate approval remain pending.
 
 ## 6. Execution sequence, schedule and release-gate relationship
 
@@ -289,8 +300,8 @@ item. Until then the QA recommendation is `PENDING` or `BLOCKED`, never `PASS`.
 | TBD-04 | Role of `qa-fresh` versus `conventiondrift-forks/qa-fresh` in AC-F10.2 (primary clean README-only setup and/or fork/read-only check); who approves any repo creation beyond the provisioned pair. | `qa-fresh` is the README-only target; fork kept unconfigured until clarified. |
 | TBD-05 | Egress audit Modes A/B: confirm the official letter mapping, target QA repo, whether to use the existing `tests/e2e/templates/egress_audit.yml` wrapper or an OS/UID-level block, and who applies it on QA request. | Mode A = open/logging, Mode B = blocked; use existing template only if owner/QA approve; not OS-level firewall. |
 | TBD-06 | `QA-REPORT.md` approval/sign-off format, who signs QA recommendation, how updates are versioned, and where artifacts are retained. | This draft's template; append-only updates. |
-| TBD-07 | Which hosted benchmark runs count as QA acceptance for AC-N2.1/AC-N2.2/AC-E.12 (Set T `bench-10k`/`bench-500` T-040 versus project CI bench) and when the 5-run `main` baseline is ready for AC-N2.3. | Record only fresh hosted runs meeting SPEC/PLAN limits; all PENDING now; T-034 not hosted-green. |
-| TBD-08 | Resolution of official release prerequisites (promotion of the `0.1.0` bump to `main`, tag push and release artifacts, published `v1`/PyPI trusted publisher) and who confirms each date. | Version/ruleset/environment setup is recorded in `docs/RELEASE-LOG.md`; remaining release-time items stay BLOCKED/PENDING until verified; no settings changed by this docs draft. |
+| TBD-07 | Which hosted benchmark runs count as QA acceptance for AC-N2.1/AC-N2.2/AC-E.12 (Set T `bench-10k`/`bench-500` T-040 versus project CI bench) and when the 5-run `main` baseline is ready for AC-N2.3. | Record only fresh hosted runs meeting SPEC/PLAN limits; hosted CON-59 project-CI bench passed 14/14 on 2026-12-18, but T-040 sandbox absolute benchmark FAILED unchanged stage budgets on 2026-12-19 (docs/PERFORMANCE.md); QA acceptance remains TBD/PENDING. |
+| TBD-08 | Resolution of official release prerequisites (promotion of the `0.1.0` bump to `main`, tag push and release artifacts, published `v1`/PyPI trusted publisher) and who confirms each date. | Version/ruleset/environment setup is recorded in `docs/RELEASE-LOG.md`; `0.1.0` was promoted to `main` `987470a8`, the protected `v0.1.0` tag was created on 2026-12-19 and release run `50423429799` built/verified draft artifacts (isDraft=true; no PyPI/Marketplace publication). Remaining publication/QA release items stay BLOCKED/PENDING until verified; no settings changed by this docs draft. |
 | TBD-09 | AC-R.4 needs at least 5 public "good first issue" issues at launch; who approves creating them and when they are verified. | Not created by QA; remains PENDING for owner/Manager. |
 
 ## 8. Document control
