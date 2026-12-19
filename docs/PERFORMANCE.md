@@ -323,8 +323,10 @@ does not change any budget, tolerance, hard limit or threshold.
   `scripts/ci/build_release.py stage-native`; the build job downloads those artifacts and
   injects them into the Action archive under `native/<platform-tag>/` outside `src/`, so
   `src/` hash parity stays intact. Archive verification allowlists the exact native member
-  set and records their hashes in `release-manifest.json`. No hosted Action benchmark has
-  yet exercised the released archive; existing hosted bench runs measure the installed CLI.
+  set and records their hashes in `release-manifest.json`. At that point no hosted Action
+  benchmark had yet exercised the released archive; existing hosted bench runs measured the
+  installed CLI. The later T-040 sandbox run below measured the released `v0.1.0` archive
+  and FAILED unchanged stage budgets.
 - **Local measurements (same shared M1 Max host, Python 3.11.7; load varies, so pairs are
   directional, not hosted evidence):**
   - 160 B10k Python files (692,462 AST nodes, 60,212 sites, all non-experimental AST
@@ -683,7 +685,7 @@ workers. Artifacts are retained for 14 days.
 
 **Detailed values.**
 
-- **B500:** walls `5.197, 5.737, 7.776, 6.483, 6.648` s (runs 1-5). All stages within
+- **B500:** walls `5.737, 5.197, 7.776, 6.483, 6.648` s (runs 1-5). All stages within
   tolerance (largest `head-analyze` 2.286 s vs 5 s ceiling).
 - **B10k:** walls `51.108, 45.454, 40.928, 47.641, 38.427` s (runs 1-5). `head-analyze`
   values `37.732, 31.720, 27.290, 33.964, 26.619` s (runs 1-5); runs 1, 2 and 4 exceed

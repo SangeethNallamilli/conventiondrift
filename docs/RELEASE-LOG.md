@@ -75,7 +75,7 @@ All four repositories were created public with GitHub defaults and an auto-initi
 ### QA soak handoff (Q-7 / AC-F4.2)
 
 - **Release-candidate commit:** `629fbc5a2d61a2d32b45932174ab7ead1e43f19b` (latest promoted `main`, PR #243 merge commit, merged 2026-12-17T17:08:34Z).
-- **Official release-candidate tag:** not created. `.github/workflows/release.yml` requires a protected final `vX.Y.Z` tag on `main` matching `__version__`; no tag was pushed. The version and changelog bump to `0.1.0` is prepared in a PR into `release/develop` on 2026-12-18 and must still merge and reach `main` before the release-time tag.
+- **Official release-candidate tag:** not created at the 2026-12-17 handoff (blocked then by `0.1.0.dev0`, no tag ruleset or `release` environment, and no published PyPI package). Later the `0.1.0` version/changelog bump merged and was promoted to `main` `987470a8`; on 2026-12-19 the protected annotated `v0.1.0` tag was created at that commit and `release.yml` run `50423429799` built and verified the draft release artifacts (see Release artifact build below). Nothing has been published to PyPI or Marketplace.
 - **`qa-history` repository created_at (UTC):** `2026-12-17T16:50:13Z` (repository creation time; distinct from the handoff time below).
 - **Soak handoff timestamp (UTC):** `2026-12-17T17:10:52Z` (recorded after the release-candidate commit merged at 2026-12-17T17:08:34Z).
 - **Earliest release-gate date:** `2026-12-27` (at least 10 calendar days after the handoff on 2026-12-17; exactly 10×24 h after handoff is `2026-12-27T17:10:52Z`). This assumes QA records the first F4.2 run at the handoff/RC commit on 2026-12-17; if the first QA run lands later, the earliest gate date moves with that run.

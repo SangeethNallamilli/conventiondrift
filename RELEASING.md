@@ -12,9 +12,9 @@ It builds the wheel, sdist and Action archive from one tag, proves all three car
 the same `src/` contents, checks that no test code or fault-injection testkit ships,
 signs build provenance, keeps a draft GitHub release and publishes to PyPI only
 through trusted publishing after the release gate. `v0.1.0` is tagged at `main`
-`987470a8` with a draft GitHub release and verified artifacts; nothing has been published
-to PyPI or Marketplace yet, so AC-N3.12, AC-N3.15 and AC-R.9 release-time publication
-checks remain open.
+`987470a8` with a draft GitHub release and verified attestation/artifact evidence; nothing
+has been published to PyPI or Marketplace yet, so the PyPI/Marketplace and release-gate
+verification side of AC-N3.12, AC-N3.15 and AC-R.9 remains open.
 
 ### One-time GitHub and PyPI setup
 
@@ -243,10 +243,12 @@ carries labels `ci-demo` and `do-not-merge`. On that exact head, required CI run
 `50105060547` completed successfully. Bench run `50105060260` completed with failure but did
 not complete the regression comparison: the baseline resolver reported 0 usable successful
 main runs (needs 5) and the pytest timing run was canceled, so the deliberate slowdown is not
-yet demonstrated by a completed hosted regression run. A baseline of 5 successful main bench
-runs remains pending. Expected check outcomes must be recorded from fresh runs on each PR's
-exact head (and run IDs added here) before the demo evidence is marked complete; the earlier
-runs below were later cancelled.
+yet demonstrated by a completed hosted regression run. At the time of that PR #244 run the
+baseline was pending; it was later populated by five successful `main` bench runs and the
+regression gate passed in hosted bench run `50257807816` attempt 2 at `0412be83`
+(`docs/PERFORMANCE.md`). Expected check outcomes must still be recorded from fresh runs on
+each PR's exact head (and run IDs added here) before the demo evidence is marked complete;
+the earlier runs below were later cancelled.
 
 **Gate bug found by the action-pin demo:** PR #233's first `pin-lint` run passed because
 `scripts/ci/check_action_pins.py` matched `uses:` only at the start of a line and skipped the
@@ -274,7 +276,7 @@ PR on its exact head and replace these run IDs with the fresh runs.
 | Demo / PR | Workflow run | Result | What it showed |
 |---|---|---|---|
 | ci-demo PR 'benchmark slowdown' (#244) | required CI [50105060547](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/50105060547) | **success** | required `ci` and `dco` passed; expected because the `bench` workflow is non-blocking |
-| ci-demo PR 'benchmark slowdown' (#244) | bench [50105060260](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/50105060260) | **failure, not the regression comparison** | baseline resolver reported 0 usable successful main runs (needs 5) and the pytest timing run was canceled; the deliberate slowdown is not yet demonstrated by a completed hosted regression run, and the 5-run main baseline remains pending |
+| ci-demo PR 'benchmark slowdown' (#244) | bench [50105060260](https://github.com/SangeethNallamilli/conventiondrift/actions/runs/50105060260) | **failure, not the regression comparison** | baseline resolver reported 0 usable successful main runs (needs 5) and the pytest timing run was canceled; the deliberate slowdown was not yet demonstrated at that run. The baseline is now ready from five successful main runs and the regression gate passed in hosted bench run `50257807816` attempt 2 at `0412be83` (`docs/PERFORMANCE.md`) |
 
 ### What to check after creation
 
