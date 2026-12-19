@@ -48,12 +48,12 @@ recorded `FAIL`; 0 recorded `BLOCKED` outcomes (blockers and prerequisites are l
 | Item | Value / evidence |
 |---|---|
 | Repository under test | `SangeethNallamilli/conventiondrift` |
-| Candidate commit/tag | PENDING |
+| Candidate commit/tag | PENDING for QA acceptance (`v0.1.0` tag exists at `main` `987470a8`, created 2026-12-19) |
 | Required CI run on exact candidate head | PENDING (run URL not recorded in this template) |
-| Release artifacts / checksums / attestation | PENDING (release-time) |
+| Release artifacts / checksums / attestation | Draft `v0.1.0` release artifacts recorded 2026-12-19 (release run `50423429799`; `docs/RELEASE-LOG.md`); QA verification PENDING |
 | Local / CI command transcript or report | PENDING |
 | Set T historical TE evidence (context only, not QA result) | Official live run `49951271027` on `main` at `6bc2a24`: 29/29 passed, 0 skipped/failed/errored (`docs/RELEASE-LOG.md`) |
-| Engineering benchmark record (context only, not QA result) | `docs/PERFORMANCE.md`; records T-034/CON-59 as **not hosted-green** at the base of this draft |
+| Engineering benchmark record (context only, not QA result) | `docs/PERFORMANCE.md`; records hosted CON-59 project-CI bench green in run `50257807816` attempt 2 at `0412be83` (14/14, five-run `main` baseline ready), and T-040 sandbox absolute benchmark FAILED unchanged stage budgets on 2026-12-19; QA acceptance PENDING |
 
 ## 3. Set Q sandbox record and soak status (AC-F4.2 / S-07)
 
@@ -121,7 +121,7 @@ ledger is Appendix A.
 | S-17 | Fork, bot, draft and trigger security | 6 (+ shared AC-E.22) | PENDING / not run | — | AC-N3.15 artifact half release-time |
 | S-18 | Egress and no telemetry | 3 | PENDING / not run | — | Set Q egress Modes A/B not configured; optional on QA request |
 | S-19 | Accuracy evaluation | 5 | PENDING / not run | — | — |
-| S-20 | Performance and regression benchmarks | 3 (+ shared AC-E.12) | PENDING / not run | — | `docs/PERFORMANCE.md` T-034 not hosted-green; baseline pending |
+| S-20 | Performance and regression benchmarks | 3 (+ shared AC-E.12) | PENDING / not run | — | `docs/PERFORMANCE.md`: hosted CON-59 project-CI bench green 2026-12-18; T-040 sandbox absolute benchmark FAILED stage budgets 2026-12-19; QA acceptance PENDING |
 | S-21 | Compatibility matrix | 2 | PENDING / not run | — | `qa-matrix` matrix rows TBD-owner/QA; README-only now |
 | S-22 | Conflicts, no code and no Python files | 3 | PENDING / not run | — | — |
 | S-23 | Release deliverables and artifacts | 10 | PENDING / not run | — | Release-time items pending (see §7) |
@@ -137,10 +137,12 @@ head-analyze 25 s, base-analyze 5 s, history 6 s, report 3 s; B500 budgets are 1
 median than the last 5 successful `main` bench runs (or if the baseline is missing, expired
 or inconsistent). These are approved limits, not results.
 
-**Recorded context (not QA acceptance):** `docs/PERFORMANCE.md` records existing hosted
-bench evidence and states that T-034/CON-59 is **not hosted-green** at the base of this
-draft (including missing 5-run `main` baseline for AC-N2.3). Those earlier runs remain
-engineering evidence only. No QA benchmark run has been recorded here.
+**Recorded context (not QA acceptance):** at the base of this draft `docs/PERFORMANCE.md`
+recorded T-034/CON-59 as not hosted-green and the five-run `main` baseline as missing. It
+now records the hosted project-CI bench green in run `50257807816` attempt 2 at `0412be83`
+(14/14, five-run `main` baseline ready for AC-N2.3) and the T-040 sandbox absolute benchmark
+on the released `v0.1.0` archive FAILED unchanged stage budgets on 2026-12-19. Those remain
+engineering evidence only; no QA benchmark run has been recorded here.
 
 ### 5.1 AC-N2.1: B10k Action wall-clock (every run PENDING / not run)
 
@@ -236,15 +238,15 @@ required comment structure.
 
 ## 7. Release-time prerequisites and blockers (status to re-verify; no settings changed here)
 
-| Prerequisite | Recorded status at draft time (2026-12-18; handoff history noted) | Needed for | Verification owner | Status in this report |
+| Prerequisite | Recorded status (updated 2026-12-19; handoff history noted) | Needed for | Verification owner | Status in this report |
 |---|---|---|---|---|
-| Final version bump from `0.1.0.dev0` to `v0.1.0` (package and CHANGELOG) | Done in `release/develop` (PR #262 merge commit `3fc58c23f6c25de2219c10a64c9dff5eefe31421`, included in the current tip `22c430590650a772bd19b7bca686aa9d64ed7e4e`, merged 2026-12-18): `__version__` and `CHANGELOG.md` are `0.1.0`; still to promote to `main`; not independently re-verified here | Official tag, release artifacts, AC-R.9 | RD | PENDING (promotion to `main` pending) |
+| Final version bump from `0.1.0.dev0` to `v0.1.0` (package and CHANGELOG) | Done and promoted to `main` `987470a8` (PR #262 merge commit `3fc58c23f6c25de2219c10a64c9dff5eefe31421`, promotion merges `7438fa76` and `987470a8`): `__version__` and `CHANGELOG.md` are `0.1.0`; recorded in `docs/RELEASE-LOG.md` | Official tag, release artifacts, AC-R.9 | RD | Recorded done (`main` `987470a8`); QA sign-off PENDING |
 | Tag ruleset protecting `refs/tags/v*` | Recorded in `docs/RELEASE-LOG.md` as active on `refs/tags/v*` (`release-tags-protected`, id `29879409`) with admin bypass; not independently re-verified here | `release.yml` verify / `github.ref_protected` | RD / owner | PENDING (recorded configured; re-verify at release) |
 | `release` environment with required reviewers and protected tag policy | Recorded in `docs/RELEASE-LOG.md` as created (id `31252041654`) with required reviewer and custom tag policy `v*.*.*`, zero secrets; not independently re-verified here | Protected PyPI publish job | RD / owner | PENDING (recorded configured; re-verify at release) |
 | PyPI trusted publisher for `conventiondrift` | Package unpublished (PyPI returned 404 at handoff); publisher pending/private settings not anonymously verifiable | Later PyPI publish path | RD / owner | PENDING / blocked |
-| Official protected final `v0.1.0` tag, draft release, `SHA256SUMS`, release manifest, Sigstore attestation | Not created; no tag push/release publish performed. The `0.1.0` bump is merged into `release/develop` (PR #262) but still has to reach `main`. | AC-N3.12, AC-N3.15 artifact half, AC-R.9 | RD / owner / SR | PENDING / blocked |
+| Official protected final `v0.1.0` tag, draft release, `SHA256SUMS`, release manifest, Sigstore attestation | Created 2026-12-19: annotated tag `v0.1.0` at `main` `987470a8`; `release.yml` run `50423429799` SUCCESS; draft release `isDraft=true` with `attestation.json`, `SHA256SUMS`, `release-manifest.json`, wheel, sdist and Action archive SHA256 `096ee9b7d6fbb8a401a89efe2f1f65eadace77cc07805d2bfcd5d2743b1e7335`; no PyPI or Marketplace publication | AC-N3.12, AC-N3.15 artifact half, AC-R.9 | RD / owner / SR | Recorded built/draft (no publication); release-gate/QA sign-off PENDING |
 | Published `v1` release tag for the public README quickstart | README states `v1` not published yet | AC-F10.2 README-only run | Owner / RD | PENDING / blocked |
-| 5 successful `main` bench runs for AC-N2.3 baseline | Pending per `docs/PERFORMANCE.md` and `docs/RELEASING.md` | AC-N2.3 | RD | PENDING |
+| 5 successful `main` bench runs for AC-N2.3 baseline | Ready: five successful `main` bench runs recorded on `main` `7438fa76`; regression gate green in hosted bench run `50257807816` attempt 2 at `0412be83` (`docs/PERFORMANCE.md`) | AC-N2.3 | RD | Recorded green; QA sign-off PENDING |
 | Security Reviewer final sign-off | Not recorded in this template | Release gate | SR | PENDING |
 | Docs and CHANGELOG checked against real software | Not recorded in this template | Release gate | Technical Writer / Manager | PENDING |
 | AC-R.4 at least 5 open public "good first issue" issues | Not verified here; any public issue creation needs explicit owner approval | Release deliverables | Owner / Manager | PENDING |

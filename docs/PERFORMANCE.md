@@ -323,8 +323,10 @@ does not change any budget, tolerance, hard limit or threshold.
   `scripts/ci/build_release.py stage-native`; the build job downloads those artifacts and
   injects them into the Action archive under `native/<platform-tag>/` outside `src/`, so
   `src/` hash parity stays intact. Archive verification allowlists the exact native member
-  set and records their hashes in `release-manifest.json`. No hosted Action benchmark has
-  yet exercised the released archive; existing hosted bench runs measure the installed CLI.
+  set and records their hashes in `release-manifest.json`. At that point no hosted Action
+  benchmark had yet exercised the released archive; existing hosted bench runs measured the
+  installed CLI. The later T-040 sandbox run below measured the released `v0.1.0` archive
+  and FAILED unchanged stage budgets.
 - **Local measurements (same shared M1 Max host, Python 3.11.7; load varies, so pairs are
   directional, not hosted evidence):**
   - 160 B10k Python files (692,462 AST nodes, 60,212 sites, all non-experimental AST
@@ -356,9 +358,10 @@ does not change any budget, tolerance, hard limit or threshold.
   `src/`, and `entry/cd_action.py` validates that real non-symlink directory and appends it
   to `conventiondrift.__path__` before `action.main()`; `action.yml` remains the unchanged
   no-build contract and unsupported/invalid layouts keep the pure-Python fallback. Hosted
-  Action-archive performance evidence is release-time and not yet measured; the hosted
-  `bench.yml` and installed-CLI paths already compile and use the native extensions. No
-  threshold, tolerance, budget or retry rule was changed.
+  Action-archive performance was not yet measured at that point; the released `v0.1.0`
+  archive was later measured in the T-040 sandbox section below and FAILED unchanged stage
+  budgets; the hosted `bench.yml` and installed-CLI paths already compile and use the
+  native extensions. No threshold, tolerance, budget or retry rule was changed.
 
 ## Hosted exact-head evidence after CON-59 (PR #231 head `689f479f`, merged as `a3961868`)
 
@@ -477,8 +480,9 @@ hosted runs are recorded above).
     size/format, runner storage, or benchmark scope; no threshold, tolerance, limit, or
     benchmark command was changed here. Slice 2B native parser is implemented in PR #259;
     Slice 2C Action binary delivery is merged as `05e1ade1bd24b836b827593df2431ad400422438`
-    (stable-ABI release matrix, native archive members and validated Action loader), with
-    hosted Action-archive evidence still pending.
+    (stable-ABI release matrix, native archive members and validated Action loader); at
+    that time hosted Action-archive evidence was still pending, and the later released
+    `v0.1.0` archive T-040 sandbox run below FAILED unchanged stage budgets.
 - **Hosted status:** recorded run `50143975134` is the exact-head Slice 2A hosted bench run
   on PR #255 (`9d016bad`, merged as `4e362db4`) and exercised the Slice 2A native report
   extension; an earlier bench run `50140823922` on head `9caa1831` (source-identical `src/`;
@@ -644,3 +648,62 @@ wall/base on 5/5 jobs (base-analyze 13.806-23.910 s).
   sites when the head has no instruction file.
 - Trusted/compact JSON chunk boundary tests compare streamed bytes against `render_json` and
   parse them back with `json.loads`.
+
+## T-040 sandbox absolute benchmarks on released v0.1.0 Action archive (2026-12-19)
+
+**Status: T-040 FAILED the unchanged budgets.** This is evidence from the released native
+Action archive on Set T sandbox repos, separate from the CON-59 project-CI hosted bench
+above. No budget, 125% tolerance, hard limit or retry rule was changed; no rerun-to-pass was
+performed.
+
+**Release artifact used.** Protected annotated tag `v0.1.0` was created at `main`
+`9874708803015be0820e8645efafaabcc5f8739` on 2026-12-19T01:10:33Z. `release.yml` run
+`50423429799` succeeded: verify, six native matrix jobs, build/verify/attest and draft
+release all passed; `publish-pypi` was skipped. The draft release `v0.1.0` remains
+`isDraft=true`, with no PyPI publish or Marketplace change. Its verified Action archive is
+`conventiondrift-action-0.1.0.zip` (SHA256
+`096ee9b7d6fbb8a401a89efe2f1f65eadace77cc07805d2bfcd5d2743b1e7335`; manifest commit
+`987470a8`, source tree SHA256
+`081bccd6c7dbcab38ead8b018ed1f9a41a132094fde9ce92fc716a8b3faae809`), containing
+`native/linux-x86_64/_native_{walk,report,parse}.abi3.so`.
+
+**Sandbox method.** `bench-10k` and `bench-500` each carry a read-only branch
+`bench-action-v0.1.0-987470a8` with the unpacked release archive. `absolute-bench.yml`
+checks out that tree beside the benchmark PR, verifies the three native modules, runs the
+composite Action as `./cd-action` (wall clock starts immediately before the Action step and
+excludes checkout/setup), collects I-12 stats with the same native tree, and validates
+`benchlib.validate_stats` plus `benchlib.stage_budget_violations` at 125% of `b10k`/`b500`
+stage budgets and the E.12 expected finding. No secrets were added. Every job in all three
+runs printed `native_walk=True native_parse=True native_report=True`; all jobs used 4
+workers. Artifacts are retained for 14 days.
+
+| Case | Sandbox run (all 5 fresh `ubuntu-latest` jobs) | Action wall range (limit) | Stage result | Outcome |
+|---|---|---:|---|---|
+| B500 (`bench-500` PR #1) | `50423923113` | 5.197-7.776 s (<15 s) | All 125% stage ceilings pass | **5/5 pass** |
+| B10k (`bench-10k` PR #1) | `50424254358` | 38.427-51.108 s (<60 s) | `head-analyze` 26.619-37.732 s vs 31.25 s ceiling (125% of 25 s); runs 3 and 5 pass, runs 1, 2 and 4 fail | **2/5 pass, 3/5 fail** |
+| E.12 (`bench-10k` PR #2) | `50425336281` | 41.478-72.891 s (<60 s) | All five `base-analyze` values exceed 6.25 s (125% of 5 s); runs 1, 3 and 4 also exceed 60 s wall; runs 3 and 4 exceed the `head-analyze` ceiling | **0/5 pass** |
+
+**Detailed values.**
+
+- **B500:** walls `5.737, 5.197, 7.776, 6.483, 6.648` s (runs 1-5). All stages within
+  tolerance (largest `head-analyze` 2.286 s vs 5 s ceiling).
+- **B10k:** walls `51.108, 45.454, 40.928, 47.641, 38.427` s (runs 1-5). `head-analyze`
+  values `37.732, 31.720, 27.290, 33.964, 26.619` s (runs 1-5); runs 1, 2 and 4 exceed
+  the 31.25 s 125% ceiling. Failures list only `head-analyze`; walls and all other stages
+  were within limits.
+- **E.12:** walls `62.465, 53.655, 72.267, 72.891, 41.478` s (runs 1-5); runs 1, 3 and 4
+  meet or exceed the 60 s hard limit. `base-analyze` values `15.492, 11.476, 18.650,
+  18.301, 10.073` s all exceed the 6.25 s ceiling. `head-analyze` also fails on runs 3
+  and 4 (`37.068`, `37.584` s vs 31.25 s ceiling). The E.12 finding check passed
+  (`AGENTS.md:6` `made-stale-by-code`, stale=1/new_stale=1) on every job.
+- Artifacts: B500 `17281579788`, `17282831567`, `17283280664`, `17282059407`, `17282159080`;
+  B10k `17283590266`, `17283451067`, `17283580748`, `17283566003`, `17282509181`; E.12
+  `17283866015`, `17283726604`, `17283048597`, `17283822089`, `17284227313`.
+
+**Consequence.** AC-N2.2 has valid sandbox evidence (5/5 under 15 s and all stages within
+tolerance). AC-N2.1 walls passed 5/5 on B10k (<60 s), but T-040 remains failed because 3/5
+B10k jobs exceeded the unchanged `head-analyze` stage ceiling. E.12 sandbox timing failed
+on all five jobs (wall and `base-analyze`, plus `head-analyze` on two), even though its
+expected finding matched. The earlier CON-59 hosted project-CI bench result above remains
+unchanged and green; it does not replace this failed Set T absolute benchmark. T-040 stays
+open for remediation and re-evidence under unchanged budgets.
