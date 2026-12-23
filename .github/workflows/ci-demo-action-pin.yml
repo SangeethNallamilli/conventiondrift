@@ -1,0 +1,13 @@
+# Standing ci-demo PR (CON-63 / T-037): DO NOT MERGE.
+# workflow_dispatch only, so a pull request never runs this workflow.
+name: ci-demo-action-pin
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
